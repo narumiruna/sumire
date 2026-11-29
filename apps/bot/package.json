@@ -50,7 +50,7 @@
     "@narumitw/sumire-runtime-config": "0.2.3",
     "@narumitw/sumire-url-reader": "0.28.1",
     "@opentelemetry/api": "1.9.1",
-    "@pydantic/logfire-node": "0.23.1",
+    "@pydantic/logfire-node": "0.24.0",
     "@simplewebauthn/server": "14.1.0",
     "grammy": "1.46.0",
     "playwright": "1.65.1",
