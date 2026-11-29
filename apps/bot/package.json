@@ -35,7 +35,7 @@
     "@earendil-works/pi-coding-agent": "1.5.2",
     "@earendil-works/pi-durable": "1.5.2",
     "@earendil-works/pi-mcp": "1.5.2",
-    "@firecrawl/anydoc": "0.2.4",
+    "@firecrawl/anydoc": "0.2.5",
     "@grammyjs/runner": "2.0.3",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@narumitw/otter-cli": "0.5.1",
