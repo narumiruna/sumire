@@ -2,12 +2,12 @@
 
 ## Ownership and contracts
 
-Pi Durable 1.5.2 owns model turns, direct and nested tool tasks, script journals, retries, compaction, and transcript storage. Sumire owns Telegram routing, delivery intents, live authorization, MCP transport, and capability limits.
+Pi Durable 1.7.0 owns model turns, direct and nested tool tasks, script journals, retries, compaction, and transcript storage. Sumire owns Telegram routing, delivery intents, live authorization, MCP transport, and capability limits.
 
 - Coding tools use `@earendil-works/pi-durable/tools` and a Harness execution environment.
   - Bash receives an explicit shell environment with inheritance disabled. Administrator and provider credentials are excluded.
   - Bash program results use `exitCode` and `fullOutputPath`, not `exit_code` and `full_output_path`. A nonzero exit retains structured output and reports an error to the model.
-  - The read adapter declares a text-or-image output schema. Native codemode otherwise drops schema-less images. The native image processor retains model image limits and BMP conversion.
+  - Native `read` supplies text or a prepared image to codemode. The image processor retains model image limits and BMP conversion. `details.imageUnsupportedByModel` identifies a text-only model for consumers without adding a lasting diagnostic to the result.
 - Native codemode always uses `models: false`. Scripts cannot call `update_progress`, `read_image`, or hidden tools.
 - Tool discovery does not grant access. Live chat and tool permissions apply at execution, including recovery. MCP also checks server access and connection identity. Model requests and capabilities remain blocked during startup until changed-trust conversations have all been cancelled.
 - A task memo saves an absolute host deadline before discovery or VM admission. Script options can shorten, but cannot extend, that deadline. Each nested execution checks it again. Native success transactions check the deadline before and after their callback, so slow output formatting cannot commit late store writes. A success already committed before a crash remains successful after its deadline passes.
@@ -33,8 +33,9 @@ The host adapters do not schedule nested calls or implement a second model loop.
 - Recovery scans readiness independently, with at most four active deliveries per chat. Unsettled work does not occupy delivery slots or block already settled peers. There is no global/provider concurrency or performance guarantee. Existing byte, time, URL-safety, tool, and policy limits are unchanged.
 - `/cancel` is chat-wide, including branches, articles, pending inputs/deliveries, and article source loads. `/reset` also removes that chat's state and reply index. Peer chats are unchanged. Shutdown closes all observations/handles before the sole owner and preserves all admitted work.
 
-## Pi 1.5 compatibility
+## Pi version compatibility
 
+- Pi 1.7 uses transactional `Conversation.admit(tx, draft)` for atomic recovery admission and reads codemode namespaces from extensions. It uses `pi.tool` version 4 and `pi.generation` version 3; older runtimes cannot resume these task records.
 - Pi 1.5 upgrades `pi.live` documents to version 2 and renames compaction `reason` to `trigger`. It also updates the built-in generation and tool task versions. The previous runtime cannot read the upgraded documents. Take a consistent backup before starting the new runtime.
 - Sumire observes consecutive conversation views and queues listener notifications off the commit line. This preserves short tool transitions without using the removed event stream API.
 - Conversation views contain a bounded history window. Sumire reads the active transcript through `Conversation.context()` so view trimming does not remove session history and a reset does not retain old model context.
@@ -93,7 +94,7 @@ Do not delete conversations to make an upgrade pass. Do not treat tool discovery
 ## Rollback and limits
 
 - Before the upgraded process admits new work, stop it, restore the consistent pre-upgrade backup, and start the matching old image.
-- Do not run the old image directly on the migrated state. A runtime from before the Pi 1.5 upgrade cannot read upgraded `pi.live` documents, and its legacy store does not include later native writes. For the session-routing upgrade, an old Sumire reader also rejects `sumire.session` version 2; use the matching pre-upgrade backup.
+- Do not run the old image directly on the migrated state. Pi 1.5–1.5.2 cannot resume the newer built-in tasks. A runtime from before Pi 1.5 cannot read upgraded `pi.live` documents, and its legacy store does not include later native writes. For the session-routing upgrade, an old Sumire reader also rejects `sumire.session` version 2; use the matching pre-upgrade backup.
 - After external effects or deliveries, do not blindly restore an older snapshot. Reconcile effects and outbox acknowledgements first. Use a forward fix when restoring would repeat work or restore revoked access.
 - Neither native replay nor the Telegram outbox guarantees exactly-once external delivery. An external effect may finish before its receipt is committed. Inspect that effect before an explicit retry.
 - Source-level fixture tests are not production-image or operator acceptance. Record image rehearsal, deployment approval, controlled restart, and release acceptance separately in the existing operations handoff. Keep production IDs, content, private URLs, and secrets out of repository records.

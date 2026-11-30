@@ -245,7 +245,7 @@ export class DurableOutbox {
               if (saved) return saved.id
               // A saved answer without its native submission cannot authorize model replay.
               if (current.answerEntryId !== undefined) return null
-              return conversation.submit(tx, {
+              return conversation.admit(tx, {
                 type: "input",
                 requestId: pending.requestId,
                 content: pending.content as UserInput,
@@ -313,7 +313,7 @@ export class DurableOutbox {
         if (!current || isClosing()) return undefined
         const saved = await tx.submissionByRequest(pending.conversationId, pending.requestId)
         if (saved) return saved.id
-        return conversation.submit(tx, {
+        return conversation.admit(tx, {
           type: "input",
           requestId: pending.requestId,
           content: current.content as UserInput,

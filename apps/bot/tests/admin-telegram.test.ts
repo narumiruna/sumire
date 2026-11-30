@@ -1,13 +1,14 @@
 import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import type { Update, UserFromGetMe } from "grammy/types"
+import type { Update } from "grammy/types"
 import { expect, it, vi } from "vitest"
 import type { ChatSessionRegistry } from "../src/agent/session-registry.js"
 import { loadSettings } from "../src/config/settings.js"
 import type { DocumentConverter } from "../src/documents/converter.js"
 import { createTelegramAgentBot } from "../src/telegram/bot.js"
 import { TestAdminStore as AdminStore } from "./helpers/admin-store.js"
+import { createTelegramBotInfo } from "./helpers/telegram-bot-info.js"
 
 it("observes full private names, partial updates, renames, callbacks, and short-circuit commands without granting access", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "sumire-observe-telegram-"))
@@ -25,12 +26,7 @@ it("observes full private names, partial updates, renames, callbacks, and short-
     { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     {
       control: store,
-      botInfo: {
-        id: 999,
-        is_bot: true,
-        username: "fixture_bot",
-        first_name: "Fixture",
-      } as UserFromGetMe,
+      botInfo: createTelegramBotInfo({ first_name: "Fixture", username: "fixture_bot" }),
     },
   )
   telegram.bot.api.config.use(async () => ({ ok: true, result: { message_id: 99 } }) as never)
@@ -124,12 +120,7 @@ it("rejects unapproved chats before attachments, commands, callbacks, or passive
     sessions,
     logger,
     {
-      botInfo: {
-        id: 999,
-        is_bot: true,
-        username: "fixture_bot",
-        first_name: "Fixture",
-      } as UserFromGetMe,
+      botInfo: createTelegramBotInfo({ first_name: "Fixture", username: "fixture_bot" }),
       control: store,
       documentConverter: converter,
     },

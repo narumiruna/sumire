@@ -1,6 +1,10 @@
 import assert from "node:assert/strict"
 import { readdirSync, readFileSync } from "node:fs"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import test from "node:test"
+import { pathToFileURL } from "node:url"
 
 import { buildPackages, packageBuildOrder, readPackages } from "./build-packages.mjs"
 
@@ -70,6 +74,16 @@ test("issues one ordered npm invocation with recursive build hooks disabled", ()
     "packages/a",
   ])
   assert.equal(calls[0][2].stdio, "inherit")
+})
+
+test("ignores leftover directories without a workspace manifest", async (t) => {
+  const temp = await mkdtemp(join(tmpdir(), "sumire-build-packages-"))
+  t.after(() => rm(temp, { recursive: true, force: true }))
+  const fixtureRoot = pathToFileURL(`${temp}/`)
+  await mkdir(new URL("packages/removed/dist/", fixtureRoot), { recursive: true })
+  await mkdir(new URL("packages/active/", fixtureRoot), { recursive: true })
+  await writeFile(new URL("packages/active/package.json", fixtureRoot), '{"name":"active"}')
+  assert.deepEqual(readPackages(fixtureRoot), [{ directory: "packages/active", name: "active" }])
 })
 
 test("builds every repository package with its local dependencies already built", () => {

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { readdirSync, readFileSync } from "node:fs"
+import { readdirSync, readFileSync, statSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
 const root = new URL("../", import.meta.url)
@@ -7,12 +7,12 @@ const root = new URL("../", import.meta.url)
 export function readPackages(directory = root) {
   return readdirSync(new URL("packages/", directory), { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
-    .map((entry) => ({
-      directory: `packages/${entry.name}`,
-      ...JSON.parse(
-        readFileSync(new URL(`packages/${entry.name}/package.json`, directory), "utf8"),
-      ),
-    }))
+    .flatMap((entry) => {
+      const workspace = `packages/${entry.name}`
+      const manifest = new URL(`${workspace}/package.json`, directory)
+      if (!statSync(manifest, { throwIfNoEntry: false })?.isFile()) return []
+      return [{ directory: workspace, ...JSON.parse(readFileSync(manifest, "utf8")) }]
+    })
 }
 
 /** Order package builds by local dependency edges, not directory/alphabetical order. */

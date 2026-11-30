@@ -19772,7 +19772,7 @@
     "secure": true,
     "readOnly": true,
     "signature": "(request: FetchOrderRequest, options?: RequestOptions): Promise<OpenOrder>",
-    "description": "Fetches a single order for the authenticated account.",
+    "description": "Fetches a single order for the authenticated account, in any status.",
     "args": [
       {
         "name": "request",

@@ -55,8 +55,8 @@ function projectBlock(block: RichBlock): string {
         }),
       )
     case "blockquote":
-      return joinText([richMessageText(block.blocks), projectInline(block.credit ?? "")])
     case "expandable_blockquote":
+      return joinText([richMessageText(block.blocks), projectInline(block.credit ?? "")])
     case "pullquote":
       return joinText([projectInline(block.text), projectInline(block.credit ?? "")])
     case "details":
@@ -86,16 +86,16 @@ function projectBlock(block: RichBlock): string {
 export function richMessageHasMention(
   blocks: RichBlock[],
   botId: number,
-  username: string,
+  username?: string,
 ): boolean {
   const normalize = (name: string) => name.replace(/^@/, "").toLowerCase()
-  const target = normalize(username)
+  const target = username && normalize(username)
   const inlineMentions = (value: RichText): boolean => {
     if (typeof value === "string") return false
     if (Array.isArray(value)) return value.some(inlineMentions)
     switch (value.type) {
       case "mention":
-        return normalize(value.username) === target
+        return !!target && normalize(value.username) === target
       case "text_mention":
         return value.user.id === botId
       case "code":
@@ -126,8 +126,8 @@ export function richMessageHasMention(
       case "list":
         return block.items.some((item) => item.blocks.some(blockMentions))
       case "blockquote":
-        return block.blocks.some(blockMentions) || inlineMentions(block.credit ?? "")
       case "expandable_blockquote":
+        return block.blocks.some(blockMentions) || inlineMentions(block.credit ?? "")
       case "pullquote":
         return inlineMentions(block.text) || inlineMentions(block.credit ?? "")
       case "details":

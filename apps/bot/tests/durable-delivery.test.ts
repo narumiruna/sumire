@@ -1,5 +1,4 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context"
-import type { UserFromGetMe } from "grammy/types"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { DurableSession } from "../src/agent/durable/session.js"
 import { OutboxDoc } from "../src/agent/durable/state.js"
@@ -11,6 +10,7 @@ import { createTelegramAgentBot } from "../src/telegram/bot.js"
 import { runTelegramPolling } from "../src/telegram/polling.js"
 import { approvedStore } from "./helpers/admin-store.js"
 import { createPiFixture } from "./helpers/pi-fixture.js"
+import { createTelegramBotInfo } from "./helpers/telegram-bot-info.js"
 import { telegramPayloadText } from "./helpers/telegram-payload.js"
 
 vi.mock("../src/telegram/polling.js", () => ({
@@ -19,21 +19,7 @@ vi.mock("../src/telegram/polling.js", () => ({
 
 afterEach(() => vi.clearAllMocks())
 
-const botInfo: UserFromGetMe = {
-  id: 99,
-  is_bot: true,
-  first_name: "Sumire",
-  username: "sumire_bot",
-  can_join_groups: true,
-  can_read_all_group_messages: false,
-  supports_inline_queries: false,
-  can_connect_to_business: false,
-  has_main_web_app: false,
-  has_topics_enabled: false,
-  allows_users_to_create_topics: false,
-  can_manage_bots: false,
-  supports_join_request_queries: false,
-}
+const botInfo = createTelegramBotInfo({ id: 99, first_name: "Sumire", username: "sumire_bot" })
 const logger: Logger = { debug() {}, info() {}, warn() {}, error() {} }
 
 describe("Telegram durable recovery delivery", () => {

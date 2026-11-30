@@ -50,6 +50,7 @@ export interface LogfireClient {
     token: string
     serviceName: string
     console: false
+    advanced: { processHooks: false }
     nodeAutoInstrumentations: typeof safeNodeAutoInstrumentations
     scrubbing: { safeKeys: string[] }
   }): void
@@ -166,6 +167,8 @@ export function createLogger(
             token: logfireToken,
             serviceName: "sumire",
             console: false,
+            // Keep exception reporting within the privacy boundary and let the app drain first.
+            advanced: { processHooks: false },
             nodeAutoInstrumentations: safeNodeAutoInstrumentations,
             scrubbing: { safeKeys: safeLogfireKeys },
           }),

@@ -1,4 +1,5 @@
 import type { Bot } from "grammy"
+import { captionCommandArguments } from "./messages.js"
 
 /** Keep retired login commands and authorization URLs out of model input. */
 export function registerOAuthCallbackGuard(bot: Bot): void {
@@ -11,16 +12,9 @@ export function registerOAuthCallbackGuard(bot: Bot): void {
       message.reply_to_message?.text,
       message.reply_to_message?.caption,
     ].some((value) => value?.split(/\s+/u).some(isCallback))
-    const captionEntity = message.caption_entities?.find(
-      (entity) => entity.type === "bot_command" && entity.offset === 0,
-    )
-    const captionCommand = captionEntity
-      ? message.caption?.slice(0, captionEntity.length)
-      : undefined
     const retiredLogin =
       context.hasCommand("login") ||
-      captionCommand === "/login" ||
-      captionCommand === `/login@${context.me.username}`
+      captionCommandArguments(message, "login", context.me.username) !== undefined
     if (!hasCallback && !retiredLogin) return next()
     try {
       await context.deleteMessage(telegramSignal())

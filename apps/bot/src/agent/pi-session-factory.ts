@@ -32,7 +32,6 @@ import {
   createDurableCodemode,
   createToolSelectionExtension,
   guardDurableTool,
-  type ToolNamespace,
 } from "./durable/codemode.js"
 import { GeneratedMediaFiles } from "./durable/media.js"
 import { migrateCodemodeStores } from "./durable/migration.js"
@@ -337,17 +336,13 @@ export async function createPiSessionFactory(
           ...mcpTools.map((tool) => [tool.name, randomUUID()]),
         ])
       }
-      const namespaces = (): ToolNamespace[] => {
-        const entries = new Map<string, ToolNamespace>()
-        for (const tool of nativeTools) {
-          if (!tool.namespace) continue
-          entries.set(tool.namespace.name, {
-            ...tool.namespace,
-            prefix: `${tool.namespace.name}__`,
-          })
-        }
-        return [...entries.values()]
-      }
+      const mcpNamespaceAliases = () =>
+        Object.fromEntries(
+          mcpTools.flatMap(({ namespace }) =>
+            namespace ? (namespace.aliases ?? []).map((alias) => [alias, namespace.name]) : [],
+          ),
+        )
+      let mcpExtensionNames = new Set<string>()
       updateNativeTools()
       registry.install(
         createToolSelectionExtension(() => {
@@ -370,10 +365,34 @@ export async function createPiSessionFactory(
                 registry.install(
                   defineExtension({
                     name: "sumire-mcp",
-                    tools: tools.map(adaptTool).map(guardedTool),
                     sections: [section("mcp_servers", () => mcp?.summary())],
                   }),
                 )
+                // Pi Durable takes each tool's namespace from its owning extension.
+                const groups = new Map<string, typeof tools>()
+                for (const tool of tools) {
+                  const name = `sumire-mcp:${tool.namespace?.name ?? ""}`
+                  const group = groups.get(name)
+                  if (group) group.push(tool)
+                  else groups.set(name, [tool])
+                }
+                for (const [name, group] of groups) {
+                  const namespace = group[0]?.namespace
+                  registry.install(
+                    defineExtension({
+                      name,
+                      namespace: namespace && {
+                        name: namespace.name,
+                        description: namespace.description ?? "",
+                        instructions: namespace.instructions,
+                      },
+                      tools: group.map(adaptTool).map(guardedTool),
+                    }),
+                  )
+                }
+                for (const name of mcpExtensionNames)
+                  if (!groups.has(name)) registry.uninstall({ name })
+                mcpExtensionNames = new Set(groups.keys())
               },
               (server, cwd, home) => {
                 control.store.assertChat(chatId)
@@ -439,7 +458,7 @@ export async function createPiSessionFactory(
             return harness
           },
           generations,
-          namespaces,
+          mcpNamespaceAliases,
           (signal) => mcp?.ready(signal) ?? Promise.resolve(),
           () => authorize("codemode"),
         )

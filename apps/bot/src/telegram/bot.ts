@@ -3,7 +3,7 @@ import type { PublicUrlLoader } from "@narumitw/sumire-pi-url-reader"
 import type { RuntimeConfigReader } from "@narumitw/sumire-runtime-config"
 import { AudioTranscriptionError } from "@narumitw/sumire-url-reader/audio"
 import { Bot, type Context, GrammyError, HttpError } from "grammy"
-import type { UserFromGetMe } from "grammy/types"
+import type { BotFullInfo } from "grammy/types"
 
 import { ChatAccess } from "../admin/access.js"
 import { createPasskeySetup } from "../admin/auth.js"
@@ -85,7 +85,7 @@ interface TelegramBotDependencies {
   control: import("../admin/store.js").AdminStore
   runtime?: RuntimeConfigReader
   recoverChats?: () => Promise<number[]>
-  botInfo?: UserFromGetMe
+  botInfo?: BotFullInfo
   imageFetchImplementation?: typeof fetch
   documentConverter?: DocumentConverter
   marketDataQuery?: (input: string) => Promise<string | readonly string[]>
@@ -382,7 +382,7 @@ export function createTelegramAgentBot(
   registerOAuthCallbackGuard(bot)
 
   bot.on("channel_post", async (context) => {
-    const message = context.channelPost as unknown as TelegramMessageLike
+    const message = context.channelPost
     const image = selectImageReference(message)
     if (!image) return
     try {
@@ -468,11 +468,7 @@ export function createTelegramAgentBot(
   })
   bot.command("f", (context) => submitArticle(context, context.match.trim()))
   bot.on("message:caption_entities:bot_command", async (context, next) => {
-    const source = captionCommandArguments(
-      context.message as unknown as TelegramMessageLike,
-      "f",
-      context.me.username,
-    )
+    const source = captionCommandArguments(context.message, "f", context.me.username)
     if (source === undefined) {
       await next()
       return
@@ -511,7 +507,7 @@ export function createTelegramAgentBot(
   })
 
   bot.on("message", async (context) => {
-    const message = context.message as unknown as TelegramMessageLike
+    const message = context.message
     const chatType = context.chat.type
     const privateChat = chatType === "private"
     const fromBot = context.from?.is_bot === true
@@ -569,10 +565,9 @@ export function createTelegramAgentBot(
   })
 
   async function submitArticle(context: Context, source: string): Promise<void> {
-    const rawMessage = context.message
+    const message = context.message
     const chat = context.chat
-    if (!rawMessage || !chat) return
-    const message = rawMessage as unknown as TelegramMessageLike
+    if (!message || !chat) return
     await inSubmissionOrder(
       chat.id,
       async (release, isCurrent) => {
@@ -1350,9 +1345,7 @@ export function createTelegramAgentBot(
             context.message.reply_to_message?.from?.is_bot !== true
             ? prompt
             : promptWithReplyContext(
-                routing === "reply"
-                  ? boundedReplyMessage(context.message as unknown as TelegramMessageLike)
-                  : (context.message as unknown as TelegramMessageLike),
+                routing === "reply" ? boundedReplyMessage(context.message) : context.message,
                 prompt,
                 true,
               )

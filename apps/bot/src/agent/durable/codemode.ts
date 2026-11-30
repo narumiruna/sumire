@@ -15,11 +15,7 @@ import {
   type ToolExecutionApi,
   type ToolRegistration,
 } from "@earendil-works/pi-durable"
-import {
-  type CodemodeNamespace,
-  createCodemodeExtension,
-  createCodemodeTool,
-} from "@earendil-works/pi-durable/codemode"
+import { createCodemodeExtension, createCodemodeTool } from "@earendil-works/pi-durable/codemode"
 import { LegacyCodemodeCallTask } from "./migration.js"
 
 const policyMemo = "sumire.codemode-policy.v1"
@@ -76,7 +72,6 @@ type ScriptPolicy = {
   generations: Record<string, string>
   aliases: Record<string, string>
 }
-export type ToolNamespace = CodemodeNamespace & { aliases?: readonly string[] }
 
 /** Only adapt host policy. Pi owns the VM journal and all nested task scheduling. */
 class HostDeadlineSandbox extends CodemodeSandbox {
@@ -96,6 +91,8 @@ class HostDeadlineSandbox extends CodemodeSandbox {
   override start(code: string, options: CodemodeRunOptions) {
     const remaining = this.policy.deadline - Date.now()
     if (remaining <= 0) throw new Error("Codemode host deadline passed while interrupted")
+    const namespaceName = (name: string) =>
+      Object.hasOwn(this.policy.aliases, name) ? this.policy.aliases[name] : name
     const run = super.start(code, {
       ...options,
       timeoutMs: Math.min(options.timeoutMs ?? remaining, remaining),
@@ -104,13 +101,13 @@ class HostDeadlineSandbox extends CodemodeSandbox {
         if (call.target === "global" && Array.isArray(call.args)) {
           const args: unknown[] = [...call.args]
           if (call.name === "describeNamespace" && typeof args[0] === "string")
-            args[0] = this.policy.aliases[args[0]] ?? args[0]
+            args[0] = namespaceName(args[0])
           if (call.name === "searchTools" && args[1] && typeof args[1] === "object") {
             const search = args[1] as Record<string, unknown>
             if (typeof search.namespace === "string")
               args[1] = {
                 ...search,
-                namespace: this.policy.aliases[search.namespace] ?? search.namespace,
+                namespace: namespaceName(search.namespace),
               }
           }
           options.onCall({ ...call, args })
@@ -198,7 +195,7 @@ export function createDurableCodemode(
   timeoutMs: number,
   getHarness: () => Harness,
   generations: () => Record<string, string>,
-  namespaces: () => ToolNamespace[],
+  namespaceAliases: () => Record<string, string>,
   ready: (signal?: AbortSignal) => Promise<void>,
   authorize: () => void,
 ) {
@@ -246,17 +243,13 @@ export function createDurableCodemode(
             {
               ...policy,
               generations: generations(),
-              aliases: Object.fromEntries(
-                namespaces().flatMap((namespace) =>
-                  (namespace.aliases ?? []).map((alias) => [alias, namespace.name]),
-                ),
-              ),
+              aliases: namespaceAliases(),
             },
             context,
           )
           const sandbox = new HostDeadlineSandbox(admitted)
           try {
-            const tool = createCodemodeTool({ sandbox, models: false, namespaces: namespaces() })
+            const tool = createCodemodeTool({ sandbox, models: false })
             const result = await tool.execute(
               args as { code: string },
               {
@@ -305,14 +298,7 @@ export function createDurableCodemode(
       },
     ],
     sections: [
-      section("codemode", (input, context) => {
-        const extension = createCodemodeExtension({
-          sandbox: descriptionSandbox,
-          models: false,
-          namespaces: namespaces(),
-        })
-        return extension.sections?.[0]?.render(input, context)
-      }),
+      ...(native.sections ?? []),
       section(
         "codemode_policy",
         () =>

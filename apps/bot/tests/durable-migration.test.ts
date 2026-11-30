@@ -272,7 +272,11 @@ describe("codemode store migration", () => {
     registry.install(
       defineExtension({
         name: "fixture-compaction",
-        hooks: [hook(CompactionTask, { beforeCompact: () => ({ summary: "Fixture summary" }) })],
+        hooks: [
+          hook(CompactionTask, {
+            beforeCompact: () => ({ kind: "summary", summary: "Fixture summary" }),
+          }),
+        ],
       }),
     )
     const harness = await open(undefined, registry)
@@ -298,8 +302,21 @@ describe("codemode store migration", () => {
       }, context)
     }
     const compaction = await harness.waitForTask(await source.compact(undefined, context), context)
-    expect(compaction.state.outcome.status).toBe("completed")
-    expect((await history(source)).some((entry) => entry.kind === "pi.compaction")).toBe(true)
+    const { outcome } = compaction.state
+    if (outcome.status !== "completed" || outcome.result.submissionId === undefined)
+      throw new Error(`Compaction did not submit a summary: ${JSON.stringify(outcome)}`)
+    const submission = await harness.submission(outcome.result.submissionId, context)
+    expect(await submission?.wait(context)).toMatchObject({ status: "done" })
+    expect(await history(source)).toContainEqual(
+      expect.objectContaining({
+        kind: "pi.compaction",
+        model: [
+          expect.objectContaining({
+            content: [{ type: "text", text: expect.stringContaining("Fixture summary") }],
+          }),
+        ],
+      }),
+    )
     const oldFork = await forkCodemodeConversation(harness, source, old.id, context)
     const nativeFork = await forkCodemodeConversation(harness, source, native.id, context)
     expect(await nativeValues(harness, oldFork)).toEqual({ old: true })

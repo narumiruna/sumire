@@ -1,10 +1,10 @@
-import type { UserFromGetMe } from "grammy/types"
 import { afterEach, expect, it, vi } from "vitest"
 import type { ChatSessionRegistry } from "../src/agent/session-registry.js"
 import { loadSettings } from "../src/config/settings.js"
 import { createTelegramAgentBot } from "../src/telegram/bot.js"
 import { runTelegramPolling } from "../src/telegram/polling.js"
 import { approvedStore } from "./helpers/admin-store.js"
+import { createTelegramBotInfo } from "./helpers/telegram-bot-info.js"
 
 vi.mock("../src/telegram/polling.js", () => ({ runTelegramPolling: vi.fn() }))
 afterEach(() => vi.restoreAllMocks())
@@ -25,12 +25,7 @@ function setup(failNotifications = false) {
     logger,
     {
       control: approvedStore([]),
-      botInfo: {
-        id: 99,
-        is_bot: true,
-        first_name: "Sumire",
-        username: "sumire_bot",
-      } as UserFromGetMe,
+      botInfo: createTelegramBotInfo({ id: 99, first_name: "Sumire", username: "sumire_bot" }),
     },
   )
   const messages: Array<{ chat_id: number; text: string }> = []

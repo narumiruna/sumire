@@ -20,6 +20,7 @@ import { deliverGeneratedResponse } from "../src/telegram/media-delivery.js"
 import { recoverTelegramResponses } from "../src/telegram/recovery.js"
 import { createPiFixture } from "./helpers/pi-fixture.js"
 import { createTestSessionFactory } from "./helpers/session-factory.js"
+import { createTelegramBotInfo } from "./helpers/telegram-bot-info.js"
 import { telegramPayloadText } from "./helpers/telegram-payload.js"
 
 const cleanups: Array<() => Promise<void>> = []
@@ -470,21 +471,12 @@ it("preserves media delivery components across partial failure and startup recov
   })
   if (answer.kind !== "completed" || !answer.checkpoint) throw new Error("Missing fixture image")
   const bot = new Bot("123:synthetic")
-  bot.botInfo = {
+  bot.botInfo = createTelegramBotInfo({
     id: 123,
-    is_bot: true,
     first_name: "Fixture",
     username: "fixture_bot",
-    can_join_groups: true,
     can_read_all_group_messages: true,
-    supports_inline_queries: false,
-    can_connect_to_business: false,
-    has_main_web_app: false,
-    has_topics_enabled: false,
-    allows_users_to_create_topics: false,
-    can_manage_bots: false,
-    supports_join_request_queries: false,
-  }
+  })
   const sent: Array<{ method: string; data: unknown }> = []
   let failing = true
   bot.api.config.use(async (_previous, method, payload) => {
@@ -742,21 +734,12 @@ it.each([
       fixture.logger,
       {
         control: fixture.factory.control,
-        botInfo: {
+        botInfo: createTelegramBotInfo({
           id: 123,
-          is_bot: true,
           first_name: "Fixture",
           username: "fixture_bot",
-          can_join_groups: true,
           can_read_all_group_messages: true,
-          supports_inline_queries: false,
-          can_connect_to_business: false,
-          has_main_web_app: false,
-          has_topics_enabled: false,
-          allows_users_to_create_topics: false,
-          can_manage_bots: false,
-          supports_join_request_queries: false,
-        },
+        }),
       },
     )
     const sent: Array<{ method: string; payload: Record<string, unknown> }> = []

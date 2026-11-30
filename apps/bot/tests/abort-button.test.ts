@@ -1,6 +1,6 @@
 import type { PublicUrlLoader } from "@narumitw/sumire-pi-url-reader"
 import type { Transformer } from "grammy"
-import type { InlineKeyboardMarkup, Update, UserFromGetMe } from "grammy/types"
+import type { InlineKeyboardMarkup, Update } from "grammy/types"
 import { describe, expect, it, vi } from "vitest"
 
 import type {
@@ -12,23 +12,10 @@ import { loadSettings } from "../src/config/settings.js"
 import type { Logger } from "../src/logging.js"
 import { createTelegramAgentBot } from "../src/telegram/bot.js"
 import { approvedStore } from "./helpers/admin-store.js"
+import { createTelegramBotInfo } from "./helpers/telegram-bot-info.js"
 import { telegramPayloadText } from "./helpers/telegram-payload.js"
 
-const botInfo: UserFromGetMe = {
-  id: 999,
-  is_bot: true,
-  first_name: "Test Bot",
-  username: "test_bot",
-  can_join_groups: true,
-  can_read_all_group_messages: false,
-  supports_inline_queries: false,
-  can_connect_to_business: false,
-  has_main_web_app: false,
-  has_topics_enabled: false,
-  allows_users_to_create_topics: false,
-  can_manage_bots: false,
-  supports_join_request_queries: false,
-}
+const botInfo = createTelegramBotInfo()
 
 function deferred<T>() {
   let resolve!: (value: T) => void

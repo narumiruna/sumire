@@ -42,23 +42,25 @@ export function messageText(message: TelegramMessageLike): string {
 export function isBotAddressed(
   message: TelegramMessageLike,
   botId: number,
-  botUsername: string,
+  botUsername?: string,
 ): boolean {
-  const repliedToBot = message.reply_to_message?.from?.id === botId
-  const mention = message.rich_message
-    ? richMessageHasMention(message.rich_message.blocks, botId, botUsername)
-    : new RegExp(`@${escapeRegExp(botUsername)}\\b`, "iu").test(messageText(message))
-  return repliedToBot || mention
+  if (message.reply_to_message?.from?.id === botId) return true
+  if (message.rich_message) {
+    return richMessageHasMention(message.rich_message.blocks, botId, botUsername)
+  }
+  if (!botUsername) return false
+  return new RegExp(`@${escapeRegExp(botUsername)}\\b`, "iu").test(messageText(message))
 }
 
-export function stripBotMention(text: string, botUsername: string): string {
+export function stripBotMention(text: string, botUsername?: string): string {
+  if (!botUsername) return text.trim()
   return text.replace(new RegExp(`@${escapeRegExp(botUsername)}\\b`, "giu"), "").trim()
 }
 
 export function captionCommandArguments(
   message: TelegramMessageLike,
   command: string,
-  botUsername: string,
+  botUsername?: string,
 ): string | undefined {
   const caption = message.caption
   const entity = message.caption_entities?.find(
@@ -72,7 +74,7 @@ export function captionCommandArguments(
   const target = separator === -1 ? undefined : commandText.slice(separator + 1)
   if (
     name !== command ||
-    (target !== undefined && target.toLowerCase() !== botUsername.toLowerCase())
+    (target !== undefined && (!botUsername || target.toLowerCase() !== botUsername.toLowerCase()))
   ) {
     return undefined
   }

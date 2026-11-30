@@ -11,21 +11,29 @@ const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
-async function setup(exposure = "codemode", environment: Record<string, string> = {}) {
+async function setup(
+  exposure = "codemode",
+  environment: Record<string, string> = {},
+  includePeer = false,
+) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "sumire-mcp-session-"))
   cleanups.push(() => rm(directory, { recursive: true, force: true }))
   const config = path.join(directory, "mcp.json")
   const effects = path.join(directory, "effects.txt")
+  const server = {
+    command: process.execPath,
+    args: [new URL("./fixtures/mcp-server.mjs", import.meta.url).pathname, effects],
+    exposure,
+    env: { SECRET_KEY: "session-secret", ...environment },
+  }
   await writeFile(
     config,
     JSON.stringify({
       mcpServers: {
-        fake: {
-          command: process.execPath,
-          args: [new URL("./fixtures/mcp-server.mjs", import.meta.url).pathname, effects],
-          exposure,
-          env: { SECRET_KEY: "session-secret", ...environment },
-        },
+        fake: server,
+        ...(includePeer
+          ? { fake_peer: { ...server, env: { ...server.env, MCP_TEST_TOOLS: "echo" } } }
+          : {}),
       },
     }),
   )
@@ -61,7 +69,9 @@ describe("MCP through durable sessions", () => {
 
       const result = await fixture.script(
         session,
-        'text(await searchTools("echo", { namespace: "fake" })); text(await tools.mcp__fake__echo({ value: "recovered" }));',
+        `const [echo] = await searchTools("echo", { namespace: "fake", limit: 1 });
+        text(echo.name);
+        text(await tools[echo.name]({ value: "recovered" }));`,
       )
       expect(result.isError).toBe(false)
       expect(toolResultText(result)).toContain("mcp__fake__echo")
@@ -133,8 +143,8 @@ describe("MCP through durable sessions", () => {
     },
   )
 
-  it("discovers MCP tools and namespaces through default codemode and keeps model-only tools out of scripts", async () => {
-    const { fixture } = await setup()
+  it("discovers MCP tools in separate namespaces and keeps model-only tools out of scripts", async () => {
+    const { fixture } = await setup("codemode", {}, true)
     const session = await fixture.createSession()
     expect(session.getActiveToolNames()).toContain("codemode")
     expect(session.getActiveToolNames()).not.toContain("mcp__fake__echo")
@@ -142,11 +152,25 @@ describe("MCP through durable sessions", () => {
     session.subscribe((event) => events.push(event))
     const result = await fixture.script(
       session,
-      'text(await searchTools("echo", { namespace: "fake" })); text(await describeNamespace("fake")); text(ALL_TOOLS); text(await tools.mcp__fake__echo({ returnSecret: true }));',
+      `const [echo] = await searchTools("echo", { namespace: "fake", limit: 1 });
+      const peers = await searchTools("echo", { namespace: "mcp__fake_peer" });
+      const alias = await describeNamespace("fake_peer");
+      const current = await describeNamespace("fake");
+      text({ echo: echo.name, peers: peers.map(tool => tool.name), alias: alias?.name });
+      text(current);
+      text(await tools[echo.name]({ returnSecret: true }));`,
     )
     const text = toolResultText(result)
-    expect(text).toContain("mcp__fake__echo")
+    expect(result.isError, text).toBe(false)
+    expect(text).toContain(
+      '{"echo":"mcp__fake__echo","peers":["mcp__fake_peer__echo"],"alias":"mcp__fake_peer"}',
+    )
+    expect(text).toContain('"name":"mcp__fake"')
     expect(text).toContain("Use echo for testing")
+    const prompt = JSON.stringify(fixture.requests[0]?.messages)
+    expect(prompt).toContain("## mcp__fake_peer")
+    expect(prompt).not.toContain("declare const tools: { mcp__fake__echo")
+    expect(prompt).not.toContain("Use echo for testing")
     expect(text).toContain("structuredContent")
     expect(text).toContain("[redacted]")
     expect(text).not.toContain("session-secret")
@@ -174,6 +198,13 @@ describe("MCP through durable sessions", () => {
       'text(await searchTools("new_tool", { namespace: "fake" }));',
     )
     expect(toolResultText(result)).toContain("mcp__fake__new_tool")
+    expect(toolResultText(result)).not.toContain("mcp__fake__echo")
+    await fixture.call(session, "mcp__fake__change_tools", { names: [] })
+    await vi.waitFor(() =>
+      expect(session.getActiveToolNames()).not.toContain("mcp__fake__new_tool"),
+    )
+    const empty = await fixture.script(session, 'text(typeof await describeNamespace("fake"));')
+    expect(toolResultText(empty)).toContain("undefined")
     expect(JSON.stringify(fixture.requests)).not.toContain("session-secret")
   })
 
@@ -209,9 +240,13 @@ describe("MCP through durable sessions", () => {
     const session = await fixture.createSession()
     const result = await fixture.script(
       session,
-      'text(await searchTools("echo", { namespace: "fake" })); text(ALL_TOOLS.filter(t => t.name.includes("mcp_resource")));',
+      `return {
+        tools: await searchTools("echo", { namespace: "fake" }),
+        namespace: typeof await describeNamespace("fake"),
+        resources: ALL_TOOLS.filter(tool => tool.name.includes("mcp_resource"))
+      };`,
     )
-    expect(toolResultText(result)).toContain("[]")
+    expect(toolResultText(result)).toContain('{"tools":[],"namespace":"undefined","resources":[]}')
     expect(session.getActiveToolNames().some((name) => name.startsWith("mcp__"))).toBe(false)
   })
 

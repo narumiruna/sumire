@@ -40,6 +40,31 @@ describe("Telegram message normalization", () => {
     expect(stripBotMention(message.text, "fakebot")).toBe("請回答")
   })
 
+  it("uses reply IDs but not username syntax when the bot has no username", () => {
+    const message = { message_id: 2, text: " @undefined 請回答 " }
+    expect(isBotAddressed(message, 42)).toBe(false)
+    expect(
+      isBotAddressed({ ...message, reply_to_message: { message_id: 1, from: { id: 42 } } }, 42),
+    ).toBe(true)
+    expect(stripBotMention(message.text)).toBe("@undefined 請回答")
+  })
+
+  it.each([
+    ["/f 整理文件", "整理文件"],
+    ["/f@undefined 整理文件", undefined],
+  ])("matches only unqualified caption commands without a bot username: %s", (caption, result) => {
+    expect(
+      captionCommandArguments(
+        {
+          message_id: 1,
+          caption,
+          caption_entities: [{ type: "bot_command", offset: 0, length: caption.indexOf(" ") }],
+        },
+        "f",
+      ),
+    ).toBe(result)
+  })
+
   it("extracts /f arguments from media captions addressed to this bot", () => {
     const directCaption = "/f 整理圖片"
     const addressedCaption = "/f@Test_Bot 整理文件"
