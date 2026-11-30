@@ -49,6 +49,17 @@ describe("loadSettings", () => {
     expect(settings.botUrlAllowedSchemes).toEqual(new Set(["http", "https"]))
   })
 
+  it.each([undefined, "", "   ", "qemu", " qemu "])("accepts the QEMU setting %j", (backend) => {
+    expect(loadSettings({ BOT_VM_BACKEND: backend })).toEqual(loadSettings())
+  })
+
+  it.each(["libkrun", " libkrun ", "krun", "QEMU", "invalid"])(
+    "rejects unsupported VM backend %j at startup",
+    (backend) => {
+      expect(() => loadSettings({ BOT_VM_BACKEND: backend })).toThrow(/BOT_VM_BACKEND/)
+    },
+  )
+
   it("parses retained credentials and Telegram authorization", () => {
     const settings = loadSettings({
       BOT_TOKEN: "test-token",
@@ -121,6 +132,7 @@ describe("loadSettings", () => {
     expect(names).toEqual([
       "BOT_TOKEN",
       "BOT_ADMIN_ID",
+      "BOT_VM_BACKEND",
       "ADMIN_ORIGIN",
       "ADMIN_HOST",
       "ADMIN_PORT",

@@ -20,9 +20,12 @@ const optionalTelegramUserId = z.preprocess(
     .optional(),
 )
 
+export const vmBackendSchema = optionalString.pipe(z.literal("qemu").default("qemu"))
+
 const environmentSchema = z.object({
   BOT_TOKEN: z.string().default(""),
   BOT_ADMIN_ID: optionalTelegramUserId,
+  BOT_VM_BACKEND: vmBackendSchema,
   LOGFIRE_TOKEN: optionalString,
   ADMIN_ORIGIN: optionalString,
   ADMIN_PORT: z.unknown().optional(),

@@ -184,6 +184,7 @@ export class GondolinSandbox {
         startTimeoutMs: 30_000,
         sessionLabel: "sumire coding tool",
         sandbox: {
+          vmm: "qemu",
           imagePath: this.options.image ?? bundledGuestImage,
           netEnabled: name === "bash",
         },

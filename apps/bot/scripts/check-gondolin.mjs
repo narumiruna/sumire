@@ -5,8 +5,11 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { GondolinSandbox, SandboxCapacity } from "../dist/agent/gondolin.js"
+import { vmBackendSchema } from "../dist/config/settings.js"
 
 const namedImage = process.argv[2]
+const backend = vmBackendSchema.parse(process.env.BOT_VM_BACKEND)
+console.log(`VM backend: ${backend}`)
 const directory = await mkdtemp(path.join(tmpdir(), "sumire-gondolin-smoke-"))
 const workspace = path.join(directory, "workspace")
 await mkdir(workspace)

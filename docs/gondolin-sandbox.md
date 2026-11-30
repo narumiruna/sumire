@@ -35,11 +35,21 @@ Secret substitution is not API authorization: an agent with `bash` permission ca
 
 ## Image and deployment
 
-The dependency is pinned to the published `@earendil-works/gondolin@0.14.0`. Its QEMU-based JavaScript controller is **not** the newer, unreleased native-daemon architecture on the upstream `main` branch. This change does not require or claim to install `gondolind`.
+The dependency is pinned to the published `@earendil-works/gondolin@0.14.0`. Its JavaScript controller is **not** the newer, unreleased native-daemon architecture on the upstream `main` branch. This integration does not require or claim to install `gondolind`.
+
+### VM backend
+
+Sumire explicitly requests QEMU for every coding-tool VM. The SDK's `GONDOLIN_VMM` variable cannot override this choice. Sumire does not support libkrun because the Gondolin 0.14.0 runner does not guarantee that file-tool VMs stay offline.
+
+Leave `BOT_VM_BACKEND` unset or set it to `qemu`. Blank values are also accepted. Other values, including `libkrun`, stop startup and fail the offline smoke check.
+
+- **Direct run:** After updating `.env`, restart the bot.
+- **Docker Compose:** After updating `.env`, run `docker compose up -d --force-recreate sumire` from the repository root. `docker compose restart` does not reload the container environment.
+- **GitHub Actions:** Remove the repository variable `BOT_VM_BACKEND` or set it to `qemu`. The deployment workflow writes the value to `.env` and recreates the container. No secret is needed.
 
 Docker builds a guest image from `apps/bot/resources/gondolin/image.json`, using the SDK-matched sandbox helpers and Alpine 3.23.7. It includes Bash, Node/npm, Python/uv, curl, Git, GitHub CLI, ripgrep, file utilities, ffmpeg, and the root-lockfile's Otter CLI with its license. On ARM64, the build extracts the raw Linux Image from Alpine's EFI zboot kernel and updates the Gondolin manifest before packaging. Without this step, QEMU 7.2 direct boot never reaches guest readiness. The x86-64 kernel is unchanged.
 
-The trusted container includes architecture-matched QEMU, `qemu-img`, and the required iPXE device ROMs; it does not receive a privileged flag or Docker socket. Guest assets are copied into `/opt/gondolin/guest`, the fixed path the bot uses. No sandbox environment variables or GitHub Actions settings are required. A separate cache volume stores Gondolin image metadata and its private TLS CA, never mounted in the guest.
+The trusted container includes architecture-matched QEMU, `qemu-img`, and the required iPXE device ROMs; it does not receive a privileged flag or Docker socket. Guest assets are copied into `/opt/gondolin/guest`, the fixed path the bot uses. A separate cache volume stores Gondolin image metadata and its private TLS CA, never mounted in the guest.
 
 Docker initializes new `gondolin-cache` volumes from the image's `app`-owned `/app/.cache/gondolin` directory. If an existing volume has a root-owned cache directory and Gondolin reports `EACCES` when creating `ssl`, repair the directory from the repository root. This preserves the volume and does not restart the bot.
 
@@ -60,7 +70,7 @@ When running the bot directly, install QEMU, `qemu-img`, and the required device
 
 Do not build using real secrets in the image configuration. Review/pin guest package inputs and image checksums for a stricter supply-chain policy; this config pins the Alpine release and SDK/helper version, not every APK dependency.
 
-KVM is not enabled by this change. Without accessible hardware acceleration, QEMU uses TCG and can be substantially slower or incompatible with a particular host/image combination. Granting `/dev/kvm` requires an operator-reviewed Compose override with the device and its group, not `privileged: true`. Validate the exact host, seccomp profile, guest image and backend before rollout. Do not weaken isolation or enable host execution to pass a health check.
+KVM is not enabled by the default Compose configuration. Without accessible hardware acceleration, QEMU uses TCG and can be substantially slower or incompatible with a particular host/image combination. Granting `/dev/kvm` requires an operator-reviewed Compose override with the device and its group, not `privileged: true`. Validate the exact host, seccomp profile, guest image and backend before rollout. Do not weaken isolation or enable host execution to pass a health check.
 
 ## What remains trusted
 

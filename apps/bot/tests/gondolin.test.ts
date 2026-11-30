@@ -56,12 +56,14 @@ it("closes every invocation on success and failure, with no host fallback", asyn
     expect(vm.start).toHaveBeenCalledOnce()
     expect(vm.close).toHaveBeenCalledOnce()
   }
-  const unavailable = new GondolinSandbox(await options(), async () => {
+  const unavailableCreate = vi.fn(async () => {
     throw new Error("no VMM")
   })
+  const unavailable = new GondolinSandbox(await options(), unavailableCreate)
   const action = vi.fn()
   await expect(unavailable.run("bash", undefined, 5, action)).rejects.toThrow("no VMM")
   expect(action).not.toHaveBeenCalled()
+  expect(unavailableCreate).toHaveBeenCalledOnce()
 })
 
 it("puts placeholders, not ambient credentials or host paths, into VM options", async () => {
@@ -89,6 +91,7 @@ it("puts placeholders, not ambient credentials or host paths, into VM options", 
     allowWebSockets: false,
     rootfs: { mode: "cow" },
     dns: { mode: "synthetic" },
+    sandbox: { vmm: "qemu" },
   })
   expect(captured?.env).toMatchObject({ HOME: "/root", GH_PROMPT_DISABLED: "1" })
   const env = captured?.env as Record<string, string>
@@ -246,7 +249,8 @@ it("uses Gondolin's actual host provider to reject escaping symlinks", async () 
 })
 
 /** Only the VM transport is mocked; factory, durable tools and nested CodeMode are real. */
-it("routes production direct and CodeMode coding tools to the same chat-only mount", async () => {
+it("keeps direct and CodeMode tools on QEMU with the same chat-only mount", async () => {
+  vi.stubEnv("GONDOLIN_VMM", "krun")
   const fixture = await createPiFixture()
   cleanup.push(() => fixture.cleanup())
   const getModel = fixture.modelRuntime.getModel.bind(fixture.modelRuntime)
@@ -370,7 +374,9 @@ it("routes production direct and CodeMode coding tools to the same chat-only mou
   expect(rejected.isError).toBe(true)
   expect(rejected.content.some((block) => block.type === "image")).toBe(false)
   expect(closes.every((close) => close.mock.calls.length === 1)).toBe(true)
-  const bashVm = vmOptions.find(({ sandbox }) => sandbox?.netEnabled)
+  const onlineVms = vmOptions.filter(({ sandbox }) => sandbox?.netEnabled)
+  expect(onlineVms).toHaveLength(1)
+  const [bashVm] = onlineVms
   const isIpAllowed = bashVm?.httpHooks?.isIpAllowed
   for (const [hostname, allowed] of [
     ["api.github.com", true],
@@ -387,6 +393,7 @@ it("routes production direct and CodeMode coding tools to the same chat-only mou
     ).toBe(allowed)
   }
   for (const o of vmOptions) {
+    expect(o.sandbox).toMatchObject({ vmm: "qemu", netEnabled: o === bashVm })
     expect(o.sandbox?.imagePath).toBe("/opt/gondolin/guest")
     for (const [target, mount] of Object.entries(o.vfs?.mounts ?? {})) {
       if (target !== "/workspace") {
