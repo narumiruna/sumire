@@ -38,6 +38,10 @@ docker compose logs -f sumire
 docker compose down
 ```
 
+### Error tracking
+
+The bot keeps Logfire logs and traces when `LOGFIRE_TOKEN` is configured. Set `SENTRY_DSN` separately to send selected errors to Rustrak or another Sentry-compatible project. See [Sentry-compatible error reporting](apps/bot/README.md#sentry-compatible-error-reporting).
+
 ### Coding sandbox
 
 Production coding tools, including CodeMode calls, use disposable Gondolin micro-VMs with per-chat workspaces. Docker still hosts the trusted bot and MCP services. See [sandbox boundaries, deployment requirements, compatibility and rollout gates](docs/gondolin-sandbox.md) before upgrading; previous shared host paths are not automatically exposed.

@@ -33,6 +33,7 @@ jobs:
           ADMIN_ORIGIN: ${{ vars.ADMIN_ORIGIN }}
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
           LOGFIRE_TOKEN: ${{ secrets.LOGFIRE_TOKEN }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           MORSEL_API_KEY: ${{ secrets.MORSEL_API_KEY }}
           OTTER_TOKEN: ${{ secrets.OTTER_TOKEN }}
         run: |
@@ -45,6 +46,7 @@ jobs:
             "ADMIN_ORIGIN=${ADMIN_ORIGIN}" \
             "FIRECRAWL_API_KEY=${FIRECRAWL_API_KEY}" \
             "LOGFIRE_TOKEN=${LOGFIRE_TOKEN}" \
+            "SENTRY_DSN=${SENTRY_DSN}" \
             "MORSEL_API_KEY=${MORSEL_API_KEY}" \
             "OTTER_TOKEN=${OTTER_TOKEN}" >> .env
 

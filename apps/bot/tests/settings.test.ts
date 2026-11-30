@@ -140,6 +140,7 @@ describe("loadSettings", () => {
       "FIRECRAWL_API_KEY",
       "OTTER_TOKEN",
       "LOGFIRE_TOKEN",
+      "SENTRY_DSN",
       "MORSEL_API_KEY",
     ])
   })

@@ -49,7 +49,7 @@ export function runtimeValueErrorKey(
 ): MessageKey | "" {
   if (!/^[A-Z][A-Z0-9_]{0,127}$/.test(name)) return "runtime.nameInvalid"
   if (
-    ["BOT_TOKEN", "BOT_ADMIN_ID", "LOGFIRE_TOKEN", "ENCRYPTION_KEY"].includes(name) ||
+    ["BOT_TOKEN", "BOT_ADMIN_ID", "LOGFIRE_TOKEN", "SENTRY_DSN", "ENCRYPTION_KEY"].includes(name) ||
     name.startsWith("ADMIN_")
   )
     return "runtime.nameReserved"

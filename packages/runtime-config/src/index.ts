@@ -49,7 +49,7 @@ function hasNameFormat(name: string): boolean {
 export function validateRuntimeConfigName(name: string): void {
   if (
     !hasNameFormat(name) ||
-    /^(BOT_TOKEN|BOT_ADMIN_ID|LOGFIRE_TOKEN|ENCRYPTION_KEY)$/.test(name) ||
+    /^(BOT_TOKEN|BOT_ADMIN_ID|LOGFIRE_TOKEN|SENTRY_DSN|ENCRYPTION_KEY)$/.test(name) ||
     name.startsWith("ADMIN_")
   )
     throw new RuntimeConfigError("invalid")

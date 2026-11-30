@@ -14,7 +14,7 @@ assert.ok(!(firecrawlOnly && chromeOnly), "Choose only one server filter")
 const telemetry = process.argv.includes("--telemetry")
 if (telemetry)
   assert.ok(process.env.LOGFIRE_TOKEN, "LOGFIRE_TOKEN is required for telemetry verification")
-const logger = createLogger(false, telemetry ? process.env.LOGFIRE_TOKEN : undefined)
+const logger = createLogger({ logfireToken: telemetry ? process.env.LOGFIRE_TOKEN : undefined })
 const directory = await mkdtemp("/tmp/sumire-mcp-smoke-")
 let capability
 try {

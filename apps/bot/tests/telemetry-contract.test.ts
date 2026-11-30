@@ -56,7 +56,7 @@ function offlineLogger() {
       })
     },
   }
-  const logger = createLogger(false, "offline-fixture", client)
+  const logger = createLogger({ logfireToken: "offline-fixture" }, client)
   loggers.push(logger)
   return { logger, spans }
 }

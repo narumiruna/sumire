@@ -12,6 +12,7 @@ import {
   safeLogfireKeys,
 } from "./logging-attributes.js"
 import { createLocalDiagnostics, ownSdkRuntime } from "./logging-runtime.js"
+import { createSentryErrorReporter } from "./logging-sentry.js"
 
 export { errorAttributes, isCancellation, redactLogMessage }
 
@@ -110,8 +111,11 @@ function eventName(value: unknown, fallback: string): string {
 }
 
 export function createLogger(
-  verbose = false,
-  logfireToken?: string,
+  {
+    verbose = false,
+    logfireToken,
+    sentryDsn,
+  }: { verbose?: boolean; logfireToken?: string; sentryDsn?: string } = {},
   logfireClient: LogfireClient = logfire,
 ): Logger {
   const redact = (message: string) => {
@@ -130,6 +134,10 @@ export function createLogger(
   const diagnose = createLocalDiagnostics((event, attributes) =>
     writeLocal("WARN", event, attributes),
   )
+  const sentry = createSentryErrorReporter(
+    sentryDsn,
+    createLocalDiagnostics((event, attributes) => writeLocal("WARN", event, attributes)),
+  )
   let logfireEnabled = false
   let configured = false
   let releaseRuntime: (() => void) | undefined
@@ -146,6 +154,7 @@ export function createLogger(
     // or inspected errors. New callers supply structured facts separately.
     attributes.sumire_message = redact(message.split(/[\r\n]/u, 1)[0] ?? "").slice(0, 1_024)
     writeLocal(level, attributes.sumire_message, attributes)
+    if (level === "ERROR") sentry?.capture(attributes)
     if (!logfireEnabled) return
     try {
       // A constant template tolerates literal braces in application messages.
@@ -267,14 +276,17 @@ export function createLogger(
     error: (message, details) => write("ERROR", message, details),
     shutdown() {
       shutdownPromise ??= (async () => {
-        if (!configured) return
-        try {
-          await logfireClient.shutdown({ timeoutMillis: 5_000 })
-        } catch (error) {
-          diagnose("telemetry.shutdown.failed", error)
-        } finally {
-          releaseRuntime?.()
+        const sentryShutdown = sentry?.shutdown()
+        if (configured) {
+          try {
+            await logfireClient.shutdown({ timeoutMillis: 5_000 })
+          } catch (error) {
+            diagnose("telemetry.shutdown.failed", error)
+          } finally {
+            releaseRuntime?.()
+          }
         }
+        await sentryShutdown
       })()
       return shutdownPromise
     },

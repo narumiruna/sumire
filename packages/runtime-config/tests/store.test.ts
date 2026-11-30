@@ -47,6 +47,7 @@ describe("runtime configuration storage", () => {
     "BOT_TOKEN",
     "BOT_ADMIN_ID",
     "LOGFIRE_TOKEN",
+    "SENTRY_DSN",
     "ENCRYPTION_KEY",
     "ADMIN_ORIGIN",
     "",
