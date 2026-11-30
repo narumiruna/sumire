@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import type { Update, UserFromGetMe } from "grammy/types"
+import type { Update } from "grammy/types"
 import { afterEach, expect, it, vi } from "vitest"
 import { createPasskeySetup, PasskeyAdminLogin } from "../src/admin/auth.js"
 import type { ChatSessionRegistry } from "../src/agent/session-registry.js"
@@ -9,6 +9,7 @@ import { loadSettings } from "../src/config/settings.js"
 import { createTelegramAgentBot } from "../src/telegram/bot.js"
 import { TestAdminStore as AdminStore } from "./helpers/admin-store.js"
 import { createPasskeyFixture } from "./helpers/passkey-fixture.js"
+import { createTelegramBotInfo } from "./helpers/telegram-bot-info.js"
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -39,12 +40,7 @@ async function setup(enabled = true, administrator = true) {
     sessions,
     { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     {
-      botInfo: {
-        id: 999,
-        is_bot: true,
-        username: "fixture_bot",
-        first_name: "Fixture",
-      } as UserFromGetMe,
+      botInfo: createTelegramBotInfo({ first_name: "Fixture", username: "fixture_bot" }),
       control: store,
     },
   )

@@ -32,12 +32,13 @@ function offlineLogger() {
       logfire.configure({
         ...options,
         sendToLogfire: false,
+        fleet: false,
         metrics: false,
         variables: false,
         apiKey: "",
         minLevel: null,
         sampling: { head: 1 },
-        advanced: { pendingSpans: false },
+        advanced: { ...options.advanced, pendingSpans: false },
         additionalSpanProcessors: [
           {
             onStart() {},

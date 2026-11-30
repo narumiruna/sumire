@@ -20,7 +20,7 @@ describe("native codemode host policy", () => {
         throw new Error("not open")
       },
       () => ({}),
-      () => [],
+      () => ({}),
       async () => {},
       () => {},
     )

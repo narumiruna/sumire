@@ -531,24 +531,38 @@ describe("native coding tools", () => {
     expect(fixture.reports).toEqual([])
   })
 
-  it("retains native unsupported-model diagnostics and rejects unpreparable images", async () => {
+  it("keeps images and model compatibility details separate from read diagnostics", async () => {
     const fixture = await setup(await nativeCodingTools())
-    vi.spyOn(fixture.models, "getModel").mockReturnValue({ ...model, input: ["text"] })
+    const getModel = vi
+      .spyOn(fixture.models, "getModel")
+      .mockReturnValue({ ...model, input: ["text"] })
     await fixture.root.configure({ model: { provider: "fixture", modelId: "fixture" } }, context)
     await writeFile(path.join(fixture.cwd, "image.bmp"), bmp(2, 2))
-    const read = await fixture.nested("read", { path: "image.bmp" })
-    expect(read.diagnostics).toContainEqual(
-      expect.objectContaining({
-        code: "image",
-        message: expect.stringContaining("does not support images"),
-      }),
-    )
-    // Native read keeps the image; pi-ai substitutes the model-facing placeholder.
-    expect(read.structuredOutput).toMatchObject({ type: "image" })
-    vi.mocked(fixture.models.getModel).mockReturnValue({
+    const args = { path: "image.bmp" }
+    const read = await fixture.nested("read", args)
+    expect(read.details).toEqual({ imageUnsupportedByModel: model.id })
+    expect(read.diagnostics).toEqual([
+      expect.objectContaining({ code: "image", message: expect.stringContaining("Converted") }),
+    ])
+    expect(read.structuredOutput).toMatchObject({ type: "image", mimeType: "image/png" })
+
+    // Keep the image in the transcript without a warning that survives a model switch.
+    const { message } = await fixture.run("read", args)
+    expect(message.content).toContainEqual(read.structuredOutput)
+    expect(textOf(message.content)).not.toContain("does not support images")
+
+    getModel.mockReturnValue(model)
+    expect((await fixture.nested("read", args)).details).toBeUndefined()
+  })
+
+  it("rejects images that cannot be prepared within model limits", async () => {
+    const fixture = await setup(await nativeCodingTools())
+    vi.spyOn(fixture.models, "getModel").mockReturnValue({
       ...model,
       inputLimits: { images: { resize: { maxBytes: 1 } } },
     })
+    await fixture.root.configure({ model: { provider: "fixture", modelId: "fixture" } }, context)
+    await writeFile(path.join(fixture.cwd, "image.bmp"), bmp(2, 2))
     const rejected = await fixture.nested("read", { path: "image.bmp" })
     expect(rejected.isError).toBe(true)
     expect(rejected.structuredOutput).toBeUndefined()

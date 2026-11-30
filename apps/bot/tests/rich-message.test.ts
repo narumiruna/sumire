@@ -120,8 +120,23 @@ describe("native structured mentions", () => {
     ]
     expect(richMessageHasMention(blocks, 999, "test_bot")).toBe(true)
     expect(richMessageHasMention(blocks, 999, "other_bot")).toBe(false)
+    expect(richMessageHasMention(blocks, 999)).toBe(false)
   })
-  it("matches user-ID mentions by the ID, not the user-controlled label", () => {
+
+  it("checks pull quote text and quote credits for structured mentions", () => {
+    expect(richMessageHasMention([{ type: "pullquote", text: mention }], 999, "test_bot")).toBe(
+      true,
+    )
+    expect(
+      richMessageHasMention(
+        [{ type: "expandable_blockquote", blocks: [], credit: mention }],
+        999,
+        "test_bot",
+      ),
+    ).toBe(true)
+  })
+
+  it("matches user-ID mentions by the ID without a bot username, not by the label", () => {
     const blocks: RichBlock[] = [
       {
         type: "paragraph",
@@ -132,8 +147,8 @@ describe("native structured mentions", () => {
         },
       },
     ]
-    expect(richMessageHasMention(blocks, 999, "test_bot")).toBe(true)
-    expect(richMessageHasMention(blocks, 998, "test_bot")).toBe(false)
+    expect(richMessageHasMention(blocks, 999)).toBe(true)
+    expect(richMessageHasMention(blocks, 998)).toBe(false)
   })
   it("does not ping for plain text, URL metadata, inline code or preformatted examples", () => {
     const blocks: RichBlock[] = [
@@ -142,8 +157,13 @@ describe("native structured mentions", () => {
         type: "paragraph",
         text: { type: "url", text: "example", url: "https://example.test/@test_bot" },
       },
-      { type: "paragraph", text: { type: "code", text: mention } },
-      { type: "pre", text: mention },
+      {
+        type: "expandable_blockquote",
+        blocks: [
+          { type: "pullquote", text: { type: "code", text: mention } },
+          { type: "pre", text: mention },
+        ],
+      },
     ]
     expect(richMessageHasMention(blocks, 999, "test_bot")).toBe(false)
   })

@@ -16,7 +16,7 @@ import {
   createReadTool,
   createWriteTool,
 } from "@earendil-works/pi-durable/tools"
-import { type TSchema, Type } from "typebox"
+import type { TSchema } from "typebox"
 
 export type NativeTool = ToolDefinition<TSchema>
 
@@ -98,31 +98,11 @@ export async function nativeCodingTools(
     | ((signal?: AbortSignal) => NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>) = {},
   authorizeShell?: () => (environment: NodeJS.ProcessEnv) => void,
 ): Promise<ToolRegistration[]> {
-  const read = createReadTool({ images: await createNodePhotonImages({ worker: false }) })
   return [
-    defineTool({
-      ...read,
+    {
+      ...createReadTool({ images: await createNodePhotonImages({ worker: false }) }),
       replay: "safe",
-      // Native codemode drops images from schema-less results. Keep read's bounded
-      // text or prepared image as its program value, without changing model output.
-      structuredOutputSchema: Type.Union([
-        Type.String(),
-        Type.Object({
-          type: Type.Literal("image"),
-          data: Type.String(),
-          mimeType: Type.String(),
-        }),
-      ]),
-      async execute(args, api, context) {
-        const result = await read.execute(args, api, context)
-        if (result.isError) return result
-        const block = result.output?.[0]
-        return {
-          ...result,
-          structuredOutput: block?.type === "image" ? jsonValue(block) : (block?.text ?? ""),
-        }
-      },
-    }),
+    },
     {
       ...createBashTool({
         async prepare(execution, _api, context) {

@@ -19,7 +19,7 @@ Start with `../pi-session-factory.ts` for runtime construction and `session.ts` 
 - Harness owns model turns, retries, compaction, transcript persistence, and tool scheduling.
 - One chat owner manages one Harness and SQLite storage. Main, reply, and article handles share this owner, not another model loop.
 - Each request selects its conversation explicitly. Its capture, subscriptions, progress, media, delivery mode, source message, and status message stay with that request.
-- Record delivery intent before submission. Use the same request ID during recovery.
+- Record delivery intent before submission. Keep the same request ID during recovery. For an unsent intent, check that it is still pending and admit it with `Conversation.admit(tx, draft)` in the same commit.
 - Foreground and recovery use only the native input submission's `settled.answer`. Validate that its entry exists in the request's conversation. Save that entry ID before delivery; do not wait for conversation idle or select the last assistant entry to determine answer ownership.
   - Missing, empty, or unanswered results use the existing unavailable/no-response path. Partial media stays with its original request.
   - Private legacy steering/follow-up can wait for explicitly related work to collect its media. This does not change the original native answer. Independent group, reply, and article requests do not acquire these relationships.
@@ -63,7 +63,7 @@ Group branches do not replace main. Private ordinary navigation retains the acti
 
 ## Storage Decision
 
-Retain shared administration storage and one Harness with independent SQLite storage for each loaded Telegram chat. This is a Sumire design choice, not a Pi Durable requirement. Pi Durable 1.5 supports multiple conversations in one Harness and table prefixes for separate logical storages in one SQLite file.
+Retain shared administration storage and one Harness with independent SQLite storage for each loaded Telegram chat. This is a Sumire design choice, not a Pi Durable requirement. Pi Durable supports multiple conversations in one Harness and table prefixes for separate logical storages in one SQLite file.
 
 ```mermaid
 flowchart TD

@@ -2,13 +2,6 @@ import { DiagLogLevel, diag } from "@opentelemetry/api"
 import type { SpanAttributes } from "./logging.js"
 import { errorAttributes } from "./logging-attributes.js"
 
-const sdkEvents = [
-  "SIGTERM",
-  "beforeExit",
-  "uncaughtExceptionMonitor",
-  "unhandledRejection",
-] as const
-
 let releaseCurrentOwner: (() => void) | undefined
 
 /** stderr-only, fixed identifiers, no SDK text, no recursive telemetry writes. */
@@ -61,20 +54,11 @@ export function ownSdkRuntime(options: {
     },
     { logLevel: DiagLogLevel.WARN, suppressOverrideMessage: true },
   )
-  const before = sdkEvents.map((event) => new Set(process.listeners(event)))
   try {
     options.configure()
   } catch (error) {
     diag.disable()
     throw error
-  } finally {
-    // SDK 0.23 has no public switch for these hooks. configure() adds them
-    // synchronously. Remove only newly added identities, including on failure.
-    for (const [index, event] of sdkEvents.entries()) {
-      for (const listener of process.listeners(event)) {
-        if (!before[index]?.has(listener)) process.removeListener(event, listener)
-      }
-    }
   }
 
   const flush = () => {
@@ -89,8 +73,8 @@ export function ownSdkRuntime(options: {
     flush()
   }
   const rejected = (error: unknown) => {
-    // Preserve SDK 0.23's observe-and-continue policy for unhandled rejections.
-    // The monitor below does not suppress Node's fatal uncaught-exception path.
+    // Report unhandled rejections without exiting. The uncaught exception
+    // monitor above does not suppress Node's fatal behavior.
     options.reportProcessError("process.unhandled_rejection", error)
     flush()
   }

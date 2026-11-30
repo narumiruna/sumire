@@ -111,6 +111,9 @@ staged YAML files for security issues in GitHub Actions, Dependabot, and
 pre-commit configuration. It uses upstream defaults without automatic fixes.
 Run `prek run zizmor --all-files` to check all tracked supported configurations.
 
+Install `ffmpeg` and make sure it is on `PATH` before running `npm test`.
+The audio tests use it to decode local samples; they do not download a model.
+
 ```bash
 npm ci
 prek install
@@ -143,6 +146,7 @@ or is skipped. The container application build remains a separate check.
 
 Each runner executes `npm run build:packages` once, building shared packages in
 local dependency order without recursively running their `prebuild` hooks. It
+ignores directories in `packages/` that do not contain a `package.json` file. It
 then runs tests/type checks or application builds with `--ignore-scripts` so
 those operations do not build the same dependencies again. This deliberately
 builds once **per runner**, not once for the entire workflow; it avoids an

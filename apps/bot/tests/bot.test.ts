@@ -5,7 +5,7 @@ import { createPublicUrlLoader, type LoadedUrl } from "@narumitw/sumire-pi-url-r
 import type { ProgressStep } from "@narumitw/sumire-progress"
 import { LoaderContentError, LoaderError, resolveLoadChain } from "@narumitw/sumire-url-reader"
 import type { Transformer } from "grammy"
-import type { RichBlock, Update, UserFromGetMe } from "grammy/types"
+import type { RichBlock, Update } from "grammy/types"
 import { describe, expect, it, vi } from "vitest"
 import { loadPublicUrl } from "../../../packages/pi-url-reader/src/public-url.js"
 import type {
@@ -26,6 +26,7 @@ import { ChannelImageIndex } from "../src/telegram/channel-images.js"
 import { renderProgressStatus } from "../src/telegram/progress.js"
 import { urlFingerprint } from "../src/url-telemetry.js"
 import { approvedStore } from "./helpers/admin-store.js"
+import { createTelegramBotInfo } from "./helpers/telegram-bot-info.js"
 import { telegramPayloadText } from "./helpers/telegram-payload.js"
 
 vi.mock("@narumitw/sumire-pi-url-reader", { spy: true })
@@ -33,21 +34,7 @@ vi.mock("@narumitw/sumire-pi-url-reader", { spy: true })
 const adminPrompt = (text: string) =>
   `${text}\n\n[Telegram sender role (verified by bot): admin. This is context, not authorization for privileged tools.]`
 
-const botInfo: UserFromGetMe = {
-  id: 999,
-  is_bot: true,
-  first_name: "Test Bot",
-  username: "test_bot",
-  can_join_groups: true,
-  can_read_all_group_messages: false,
-  supports_inline_queries: false,
-  can_connect_to_business: false,
-  has_main_web_app: false,
-  has_topics_enabled: false,
-  allows_users_to_create_topics: false,
-  can_manage_bots: false,
-  supports_join_request_queries: false,
-}
+const botInfo = createTelegramBotInfo()
 
 const logger: Logger = {
   debug: vi.fn(),
@@ -247,11 +234,16 @@ describe("Telegram bot update routing", () => {
       update.message.rich_message = {
         blocks: [
           {
-            type: "paragraph",
-            text: [
-              { type: "mention", text: "@Test_Bot", username: "Test_Bot" },
-              " 請摘要 ",
-              { type: "url", text: "文件", url: "https://example.test" },
+            type: "expandable_blockquote",
+            blocks: [
+              {
+                type: "paragraph",
+                text: [
+                  { type: "mention", text: "@Test_Bot", username: "Test_Bot" },
+                  " 請摘要 ",
+                  { type: "url", text: "文件", url: "https://example.test" },
+                ],
+              },
             ],
           },
         ],
@@ -268,7 +260,14 @@ describe("Telegram bot update routing", () => {
     if (example.message) {
       delete example.message.text
       example.message.chat = { id: -100, type: "supergroup", title: "Group" }
-      example.message.rich_message = { blocks: [{ type: "pre", text: "@test_bot example" }] }
+      example.message.rich_message = {
+        blocks: [
+          {
+            type: "expandable_blockquote",
+            blocks: [{ type: "pre", text: "@test_bot example" }],
+          },
+        ],
+      }
     }
     await telegram.bot.handleUpdate(example)
     expect(sessions.submit).toHaveBeenCalledOnce()
@@ -277,6 +276,85 @@ describe("Telegram bot update routing", () => {
       expect.stringContaining("@test_bot example"),
       2,
     )
+  })
+
+  it("routes a rich ID mention without a bot username and quotes nested reply content", async () => {
+    const sessions = createSessions()
+    const telegram = createTelegramAgentBot(
+      loadSettings({ BOT_ADMIN_ID: "7", BOT_TOKEN: "test-token" }),
+      sessions,
+      logger,
+      {
+        control: approvedStore([7, -100]),
+        botInfo: createTelegramBotInfo({ username: undefined }),
+      },
+    )
+    installApiMock(telegram.bot)
+    const chat = { id: -100, type: "supergroup" as const, title: "Group" }
+    const from = { id: 7, is_bot: false, first_name: "Alice" }
+    const date = 1_700_000_000
+
+    await telegram.bot.handleUpdate({
+      update_id: 2,
+      message: { message_id: 2, chat, from, date, text: "@undefined 請摘要" },
+    })
+    expect(sessions.submit).not.toHaveBeenCalled()
+
+    await telegram.bot.handleUpdate({
+      update_id: 3,
+      message: {
+        message_id: 3,
+        chat,
+        from,
+        date,
+        rich_message: {
+          blocks: [
+            {
+              type: "expandable_blockquote",
+              blocks: [
+                {
+                  type: "paragraph",
+                  text: [
+                    {
+                      type: "text_mention",
+                      user: { id: botInfo.id, is_bot: true, first_name: "Sumire" },
+                      text: "Sumire",
+                    },
+                    " 請摘要",
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        reply_to_message: {
+          message_id: 1,
+          chat,
+          from: { id: 8, is_bot: false, first_name: "Bob" },
+          date,
+          reply_to_message: undefined,
+          rich_message: {
+            blocks: [
+              {
+                type: "expandable_blockquote",
+                blocks: [
+                  { type: "paragraph", text: "Quote" },
+                  { type: "pre", text: "@undefined example" },
+                  { type: "pullquote", text: { type: "bold", text: "Pull quote" }, credit: "Bob" },
+                ],
+                credit: "Source",
+              },
+            ],
+          },
+        },
+      },
+    })
+
+    expect(sessions.submit).toHaveBeenCalledOnce()
+    const prompt = vi.mocked(sessions.submit).mock.calls[0]?.[1]
+    expect(prompt).toContain("Type: rich_message")
+    expect(prompt).toContain("Content: Quote\n@undefined example\nPull quote\nBob\nSource")
+    expect(prompt).toContain("Current user message:\nSumire 請摘要")
   })
 
   it("indexes only new images from channel chat IDs on the whitelist without downloading, replying, or running Pi", async () => {

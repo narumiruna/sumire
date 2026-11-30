@@ -1,11 +1,12 @@
 import { Bot } from "grammy"
-import type { Update, UserFromGetMe } from "grammy/types"
+import type { Update } from "grammy/types"
 import { describe, expect, it, vi } from "vitest"
 import type { ChatSessionRegistry } from "../src/agent/session-registry.js"
 import { loadSettings } from "../src/config/settings.js"
 import { createTelegramAgentBot } from "../src/telegram/bot.js"
 import { registerOAuthCallbackGuard } from "../src/telegram/oauth-callbacks.js"
 import { approvedStore } from "./helpers/admin-store.js"
+import { createTelegramBotInfo } from "./helpers/telegram-bot-info.js"
 
 const authorizationUrl = "http://127.0.0.1:1455/auth/callback?code=fixture-secret"
 
@@ -38,7 +39,7 @@ function loginCommand(text: string, caption = false): Update {
 
 function setup(deletionFails = false, replyFails = false) {
   const bot = new Bot("1:test", {
-    botInfo: { id: 999, is_bot: true, first_name: "Test", username: "test_bot" } as UserFromGetMe,
+    botInfo: createTelegramBotInfo({ first_name: "Test" }),
   })
   registerOAuthCallbackGuard(bot)
   const forwarded = vi.fn()
@@ -126,12 +127,7 @@ describe("Retired Telegram OAuth callback protection", () => {
         {
           control: approvedStore([7, -100]),
 
-          botInfo: {
-            id: 999,
-            is_bot: true,
-            first_name: "Test",
-            username: "test_bot",
-          } as UserFromGetMe,
+          botInfo: createTelegramBotInfo({ first_name: "Test" }),
           morselPublisher: { isConfigured: true, publish },
         },
       )

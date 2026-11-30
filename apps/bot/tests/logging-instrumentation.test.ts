@@ -1,6 +1,6 @@
 import { createServer, get } from "node:http"
 
-import { SpanStatusCode } from "@opentelemetry/api"
+import { diag, SpanStatusCode } from "@opentelemetry/api"
 import { BatchSpanProcessor, type ReadableSpan, type SpanProcessor } from "@opentelemetry/sdk-trace"
 import * as logfire from "@pydantic/logfire-node"
 import { GrammyError, HttpError } from "grammy"
@@ -42,12 +42,13 @@ function offlineClient(records: Record[], processors: SpanProcessor[] = []): Log
       logfire.configure({
         ...options,
         sendToLogfire: false,
+        fleet: false,
         metrics: false,
         variables: false,
         apiKey: "",
         minLevel: null,
         sampling: { head: 1 },
-        advanced: { pendingSpans: false },
+        advanced: { ...options.advanced, pendingSpans: false },
         additionalSpanProcessors: [capture(records), ...processors],
       })
     },
@@ -61,11 +62,12 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-describe("real offline Logfire 0.23 regressions", () => {
+describe("real offline Logfire contracts", () => {
   it("reproduces default session_id scrubbing and preserves reviewed correlation, policy words and braces", async () => {
     const records: Record[] = []
     logfire.configure({
       sendToLogfire: false,
+      fleet: false,
       metrics: false,
       variables: false,
       apiKey: "",
@@ -73,7 +75,7 @@ describe("real offline Logfire 0.23 regressions", () => {
       minLevel: null,
       sampling: { head: 1 },
       scrubbing: {},
-      advanced: { pendingSpans: false },
+      advanced: { pendingSpans: false, processHooks: false },
       additionalSpanProcessors: [capture(records)],
     })
     const sessionId = "019b3124-7d5e-7e13-8ad2-f16808049bb3"
@@ -273,20 +275,27 @@ describe("real offline Logfire 0.23 regressions", () => {
   it("reports real asynchronous exporter errors and queue warnings only to bounded stderr diagnostics", async () => {
     const records: Record[] = []
     let exports = 0
+    const pendingExports = new Set<Promise<void>>()
     const exporter = new BatchSpanProcessor({
       exporter: {
         export(_spans, callback) {
           exports++
-          setTimeout(
-            () =>
+          const pending = new Promise<void>((resolve) => {
+            setTimeout(() => {
               callback({
                 code: 1,
                 error: new Error("https://private.test/?token=private-export-body"),
-              }),
-            5,
-          )
+              })
+              resolve()
+            }, 5)
+          })
+          pendingExports.add(pending)
+          void pending.then(() => pendingExports.delete(pending))
         },
-        async shutdown() {},
+        async shutdown() {
+          // Like the OTLP exporter, wait for sends already in flight.
+          await Promise.all(pendingExports)
+        },
       },
       maxQueueSize: 2,
       maxExportBatchSize: 1,
@@ -298,19 +307,18 @@ describe("real offline Logfire 0.23 regressions", () => {
     loggers.push(logger)
     for (let count = 0; count < 20; count++)
       logger.info("Work complete", { "event.name": "app.work.complete" })
-    await vi.waitFor(() =>
-      expect(stderr.mock.calls.flat().join(" ")).toContain("telemetry.sdk.error"),
-    )
-    await new Promise((resolve) => setTimeout(resolve, 30))
+    await vi.waitFor(() => {
+      expect(stderr.mock.calls.flat().join(" ")).toContain("telemetry.sdk.error")
+      // Wait for another batch to leave the queue so adding a span reports the drops.
+      expect(exports).toBeGreaterThan(1)
+    })
     logger.info("Work complete", { "event.name": "app.work.complete" })
     expect(stderr.mock.calls.flat().join(" ")).toContain("telemetry.sdk.warning")
     for (let count = 0; count < 20; count++) {
-      // Public diag, no text classification and no forwarding raw arguments.
-      const { diag } = await import("@opentelemetry/api")
       diag.error("private-diagnostic-message", { payload: "private-diagnostic-payload" })
     }
     await logger.shutdown?.()
-    expect(exports).toBeGreaterThan(0)
+    expect(pendingExports.size).toBe(0)
     const diagnosticLines = stderr.mock.calls
       .map((call) => String(call[0]))
       .filter((line) => line.includes("| WARN | telemetry."))

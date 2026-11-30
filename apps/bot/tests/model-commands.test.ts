@@ -1,31 +1,18 @@
-import type { InlineKeyboardMarkup, Update, UserFromGetMe } from "grammy/types"
+import type { InlineKeyboardMarkup, Update } from "grammy/types"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChatSessionRegistry } from "../src/agent/session-registry.js"
 import { loadSettings } from "../src/config/settings.js"
 import { createTelegramAgentBot } from "../src/telegram/bot.js"
 import { runTelegramPolling } from "../src/telegram/polling.js"
 import { approvedStore } from "./helpers/admin-store.js"
+import { createTelegramBotInfo } from "./helpers/telegram-bot-info.js"
 import { telegramPayloadText } from "./helpers/telegram-payload.js"
 
 vi.mock("../src/telegram/polling.js", () => ({
   runTelegramPolling: vi.fn(() => ({ task: async () => {}, stop: async () => {} })),
 }))
 
-const botInfo: UserFromGetMe = {
-  id: 999,
-  is_bot: true,
-  first_name: "Test Bot",
-  username: "test_bot",
-  can_join_groups: true,
-  can_read_all_group_messages: false,
-  supports_inline_queries: false,
-  can_connect_to_business: false,
-  has_main_web_app: false,
-  has_topics_enabled: false,
-  allows_users_to_create_topics: false,
-  can_manage_bots: false,
-  supports_join_request_queries: false,
-}
+const botInfo = createTelegramBotInfo()
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 
 function command(text: string, userId = 7, groupId?: number): Update {

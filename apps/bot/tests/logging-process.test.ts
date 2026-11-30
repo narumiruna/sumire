@@ -4,19 +4,22 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const loggingUrl = new URL("../src/logging.ts", import.meta.url).href
-const root = fileURLToPath(new URL("../../../", import.meta.url))
+const workspace = fileURLToPath(new URL("../", import.meta.url))
+const processTimeoutMs = 20_000
 const fixture = `
   import * as logfire from '@pydantic/logfire-node';
   import { GrammyError } from 'grammy';
   import { createLogger } from ${JSON.stringify(loggingUrl)};
   const records = [];
   let closed = 0;
+  const flushTimeouts = [];
   const client = {
     ...logfire,
     configure(options) {
       logfire.configure({
-        ...options, sendToLogfire: false, metrics: false, variables: false, apiKey: '',
-        minLevel: null, sampling: {head: 1}, advanced: {pendingSpans: false},
+        ...options, sendToLogfire: false, fleet: false, metrics: false, variables: false, apiKey: '',
+        minLevel: null, sampling: {head: 1},
+        advanced: {...options.advanced, pendingSpans: false},
         additionalSpanProcessors: [{
           onStart() {},
           onEnd(span) { records.push({name: span.name, attributes: span.attributes, status: span.status, events: span.events}); },
@@ -24,6 +27,7 @@ const fixture = `
         }],
       });
     },
+    async forceFlush(options) { flushTimeouts.push(options.timeoutMillis); await logfire.forceFlush(options); },
     async shutdown(options) { closed++; await logfire.shutdown(options); },
   };
   const failure = () => new GrammyError(
@@ -39,18 +43,19 @@ function run(script: string) {
     process.execPath,
     ["--import", "tsx", "--input-type=module", "-e", fixture + script],
     {
-      cwd: root,
+      cwd: workspace,
       env: { PATH: process.env.PATH },
       encoding: "utf8",
-      timeout: 20_000,
+      timeout: processTimeoutMs,
     },
   )
   if (result.error) throw result.error
   return { ...result, data: JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "null") }
 }
 
-describe("isolated SDK process lifecycle", () => {
-  it("replaces only SDK-owned hooks and releases application-owned hooks on shutdown/reconfiguration", () => {
+// Give the child-process watchdog time to fire, including SDK startup under load.
+describe("isolated SDK process lifecycle", { timeout: processTimeoutMs + 5_000 }, () => {
+  it("disables SDK hooks and releases application-owned hooks on shutdown and reconfiguration", () => {
     const result = run(`
       const events = ['SIGTERM', 'beforeExit', 'uncaughtExceptionMonitor', 'unhandledRejection'];
       const handlers = events.map(() => () => {});
@@ -125,10 +130,15 @@ describe("isolated SDK process lifecycle", () => {
       await new Promise(resolve => setTimeout(resolve, 20));
       logger.info('Application continued', {'event.name': 'app.continued'});
       await logger.shutdown();
-      output({records, closed, listeners: process.listenerCount('unhandledRejection'), exitCode: process.exitCode ?? 0});
+      output({records, closed, flushTimeouts, listeners: process.listenerCount('unhandledRejection'), exitCode: process.exitCode ?? 0});
     `)
     expect(result.status).toBe(0)
-    expect(result.data).toMatchObject({ closed: 1, listeners: 0, exitCode: 0 })
+    expect(result.data).toMatchObject({
+      closed: 1,
+      flushTimeouts: [1_000],
+      listeners: 0,
+      exitCode: 0,
+    })
     const record = result.data.records.find(
       (value: { attributes: { "event.name": string } }) =>
         value.attributes["event.name"] === "process.unhandled_rejection",
@@ -147,10 +157,11 @@ describe("isolated SDK process lifecycle", () => {
   it("reports real uncaught exceptions safely without suppressing Node's fatal behavior", () => {
     const result = run(`
       const logger = createLogger(false, 'offline-token', client);
-      process.on('uncaughtExceptionMonitor', () => output({records, closed}));
+      process.on('uncaughtExceptionMonitor', () => output({records, closed, flushTimeouts}));
       setImmediate(() => { throw failure(); });
     `)
     expect(result.status).toBe(1)
+    expect(result.data).toMatchObject({ closed: 0, flushTimeouts: [1_000] })
     const record = result.data.records.find(
       (value: { attributes: { "event.name": string } }) =>
         value.attributes["event.name"] === "process.uncaught_exception",
