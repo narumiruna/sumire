@@ -90,7 +90,10 @@ describe("real offline Logfire contracts", () => {
     records.length = 0
     const warning = vi.spyOn(console, "warn").mockImplementation(() => {})
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
-    const logger = createLogger(true, "offline-write-token", offlineClient(records))
+    const logger = createLogger(
+      { verbose: true, logfireToken: "offline-write-token" },
+      offlineClient(records),
+    )
     loggers.push(logger)
     const message =
       'Created session_id=normal-session; API key and Cookie policy {source} {{literal}} {} {"phase":"download"}'
@@ -156,7 +159,7 @@ describe("real offline Logfire contracts", () => {
 
   it("preserves the existing browser smoke-verification contract", async () => {
     const records: Record[] = []
-    const logger = createLogger(false, "offline-write-token", offlineClient(records))
+    const logger = createLogger({ logfireToken: "offline-write-token" }, offlineClient(records))
     loggers.push(logger)
     await logger.span?.(
       "browser.verify",
@@ -178,7 +181,7 @@ describe("real offline Logfire contracts", () => {
   it("exports real ERROR status/level and safe error facts, never GrammyError response content or credential URLs", async () => {
     const records: Record[] = []
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
-    const logger = createLogger(false, "offline-write-token", offlineClient(records))
+    const logger = createLogger({ logfireToken: "offline-write-token" }, offlineClient(records))
     loggers.push(logger)
     const failure = new GrammyError(
       "https://api.telegram.org/bot123456:private-token/sendMessage?signature=private-query",
@@ -248,7 +251,7 @@ describe("real offline Logfire contracts", () => {
     async (outcome) => {
       const records: Record[] = []
       vi.spyOn(process.stderr, "write").mockImplementation(() => true)
-      const logger = createLogger(false, "offline-write-token", offlineClient(records))
+      const logger = createLogger({ logfireToken: "offline-write-token" }, offlineClient(records))
       loggers.push(logger)
       const failure = new Error("https://private.test/?secret=private-classified-error")
       await expect(
@@ -303,7 +306,10 @@ describe("real offline Logfire contracts", () => {
       exportTimeoutMillis: 1_000,
     })
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
-    const logger = createLogger(false, "offline-write-token", offlineClient(records, [exporter]))
+    const logger = createLogger(
+      { logfireToken: "offline-write-token" },
+      offlineClient(records, [exporter]),
+    )
     loggers.push(logger)
     for (let count = 0; count < 20; count++)
       logger.info("Work complete", { "event.name": "app.work.complete" })
@@ -340,7 +346,7 @@ describe("real offline Logfire contracts", () => {
     const address = server.address()
     if (!address || typeof address === "string") throw new Error("Missing test server port")
     try {
-      const logger = createLogger(false, "offline-write-token", offlineClient(records))
+      const logger = createLogger({ logfireToken: "offline-write-token" }, offlineClient(records))
       loggers.push(logger)
       const endpoint = `http://127.0.0.1:${address.port}`
       await logger.span?.("telegram.request", { "telegram.message_id": 42 }, async () => {

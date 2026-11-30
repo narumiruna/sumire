@@ -16,10 +16,11 @@ import { createTelegramAgentBot } from "./telegram/bot.js"
 import { ChannelImageIndex } from "./telegram/channel-images.js"
 
 export async function startApplication(): Promise<void> {
-  const logger = createLogger(
-    process.argv.includes("--verbose") || process.argv.includes("-v"),
-    process.env.LOGFIRE_TOKEN?.trim() || undefined,
-  )
+  const logger = createLogger({
+    verbose: process.argv.includes("--verbose") || process.argv.includes("-v"),
+    logfireToken: process.env.LOGFIRE_TOKEN?.trim(),
+    sentryDsn: process.env.SENTRY_DSN?.trim(),
+  })
   let adminStore: AdminStore | undefined
   let mcp: McpAdmin | undefined
   let githubAuth: GitHubAuth | undefined

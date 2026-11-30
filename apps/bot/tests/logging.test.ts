@@ -35,7 +35,7 @@ function setup(verbose = true, token: string | undefined = "write-token") {
     ) => options.callback({ setAttribute() {}, setStatus() {} }),
   } satisfies LogfireClient
   const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true)
-  const logger = createLogger(verbose, token, client)
+  const logger = createLogger({ verbose, logfireToken: token }, client)
   loggers.push(logger)
   return { client, logger, stderr, output: () => stderr.mock.calls.flat().join(" ") }
 }
@@ -407,7 +407,7 @@ describe("logging boundary", () => {
     client.configure.mockImplementation(() => {
       throw new Error("private-config")
     })
-    const fallback = createLogger(false, "write-token", client)
+    const fallback = createLogger({ logfireToken: "write-token" }, client)
     loggers.push(fallback)
     await expect(fallback.span?.("app.work", {}, async () => 123)).resolves.toBe(123)
     await fallback.shutdown?.()

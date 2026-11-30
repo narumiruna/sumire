@@ -301,7 +301,21 @@ Store `MORSEL_API_KEY` on **Secrets & variables** and apply it to enable publica
 
 ## Logging
 
-Set `LOGFIRE_TOKEN` to send application telemetry to Pydantic Logfire under the `sumire` service. Without it, application logs use stderr only. The logger keeps fixed event identifiers and allowlisted typed metadata; it does not serialize arbitrary error, request, or response objects. Application summaries are single-line and bounded. Complete HTTP(S) URLs, Telegram bot tokens, bearer values, and named secrets are redacted. Raw error messages, stacks, request payloads, reply text, image bytes, Telegram file IDs, and instruction bodies are excluded. In particular, a failed Telegram edit cannot export its original Markdown payload.
+Set `LOGFIRE_TOKEN` to send application telemetry to Pydantic Logfire under the `sumire` service. Without it, application logs still use stderr. The separate `SENTRY_DSN` setting can send selected errors to a Sentry-compatible project. The logger keeps fixed event identifiers and allowlisted typed metadata; it does not serialize arbitrary error, request, or response objects. Application summaries are single-line and bounded. Complete HTTP(S) URLs, Telegram bot tokens, bearer values, and named secrets are redacted. Raw error messages, stacks, request payloads, reply text, image bytes, Telegram file IDs, and instruction bodies are excluded. In particular, a failed Telegram edit cannot export its original Markdown payload.
+
+### Sentry-compatible error reporting
+
+Set the optional `SENTRY_DSN` in the ignored root `.env` (Compose already passes it to the bot), or configure the `SENTRY_DSN` GitHub Actions secret for the deploy workflow. Use the DSN from a dedicated bot project and prefer an approved HTTPS endpoint reachable from the bot container. The DSN alone is sufficient; do not supply an API token or store the DSN in the Web UI. Recreate the container to apply changes. A blank or invalid DSN disables this export without disabling Logfire.
+
+Only these error log events are exported:
+
+- Application lifecycle: `application.failed`, `application.cleanup.failed`, `application.shutdown.failed`
+- Durable sessions: `pi.session.initialization_failed`, `pi.session.cleanup_failed`
+- Telegram: `telegram.api.failed`, `telegram.request.failed`, `telegram.transport.failed`, `telegram.update.failed`
+
+The fixed event name is the message and grouping key. An approved network error code and an HTTP response status can be included when available. No raw error text, stacks, request data, chat or session IDs, attachments, general logs, or traces are sent. Sentry does not install automatic error or signal handlers, and Logfire retains its existing logs, spans, and process policy. Sentry requests have a two-second timeout, do not follow redirects, and are not required for bot health. On shutdown, the application closes both exporters after cleanup. Sentry configuration, transport, and shutdown failures use bounded, stderr-only `telemetry.sentry.*` diagnostics.
+
+To verify after an authorized rollout, use an isolated instance and an approved test project. Start the released image with only its test `SENTRY_DSN` and without `BOT_ADMIN_ID`; the bot must exit with code 1, and the test project must display an `application.failed` event without exception text. With the test DSN already supplied securely in the shell environment, an isolated run is `docker run --rm --env SENTRY_DSN sumire:local`. Do not inject faults in the production container. Confirm that production is healthy and that Logfire still receives its normal telemetry. To stop the new export, remove `SENTRY_DSN` and recreate the bot while keeping `LOGFIRE_TOKEN` and its data volumes unchanged.
 
 ### Event and outcome contract
 
@@ -649,7 +663,8 @@ The root [`.env.example`](../../.env.example) lists bot credentials and optional
 | `ENCRYPTION_KEY` | Host-only 32-byte encryption key as 64 hex characters; back up separately from state. |
 | `FIRECRAWL_API_KEY` | One-time legacy import source for the managed Firecrawl fallback and MCP credential. |
 | `OTTER_TOKEN` | Credential for the Otter expense skill. |
-| `LOGFIRE_TOKEN` | Optional redacted telemetry export. |
+| `LOGFIRE_TOKEN` | Optional redacted logs and traces in Logfire. |
+| `SENTRY_DSN` | Optional bootstrap DSN for selected error events. Does not enable logs or traces in the error tracker. |
 | `MORSEL_API_KEY` | One-time legacy import source for the managed Morsel publication credential. |
 
 `BOT_ADMIN_ID` is required and the WebUI is always enabled. It defaults to `http://localhost:17465`; no `ADMIN_ORIGIN` is required for local access. `ADMIN_HOST` and `ADMIN_PORT` set the backend binding. Set an HTTPS `ADMIN_ORIGIN` for remote access. The database owns access rules, tools, MCP configuration, and model selections. The configured `BOT_ADMIN_ID` can request the first passkey setup link with `/admin` in a private chat. Later sign-ins use the passkey. Telegram Web Login and BotFather login credentials are not required.

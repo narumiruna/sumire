@@ -107,6 +107,7 @@ describe("runtime management metadata", () => {
       "BOT_TOKEN",
       "BOT_ADMIN_ID",
       "LOGFIRE_TOKEN",
+      "SENTRY_DSN",
       "ADMIN_PORT",
       "ENCRYPTION_KEY",
     ])

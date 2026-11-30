@@ -62,10 +62,10 @@ describe("isolated SDK process lifecycle", { timeout: processTimeoutMs + 5_000 }
       events.forEach((event, index) => process.on(event, handlers[index]));
       const initialListeners = events.map(event => process.listeners(event));
       const initial = initialListeners.map(listeners => listeners.length);
-      const first = createLogger(false, 'offline-token', client);
+      const first = createLogger({ logfireToken: 'offline-token' }, client);
       const afterFirst = events.map(event => process.listeners(event).length);
       const ownedFirst = events.map((event, index) => process.listeners(event).filter(listener => !initialListeners[index].includes(listener)));
-      const second = createLogger(false, 'offline-token', client);
+      const second = createLogger({ logfireToken: 'offline-token' }, client);
       const oldRemoved = events.every((event, index) => ownedFirst[index].every(listener => !process.listeners(event).includes(listener)));
       const afterSecond = events.map(event => process.listeners(event).length);
       await first.shutdown();
@@ -103,7 +103,7 @@ describe("isolated SDK process lifecycle", { timeout: processTimeoutMs + 5_000 }
         await logger.shutdown();
         resolve(closedBeforeDrain);
       }));
-      logger = createLogger(false, 'offline-token', client);
+      logger = createLogger({ logfireToken: 'offline-token' }, client);
       process.kill(process.pid, 'SIGTERM');
       const closedBeforeDrain = await drained;
       output({closedBeforeDrain, closed, records, baseline, listeners: process.listenerCount('SIGTERM')});
@@ -125,7 +125,7 @@ describe("isolated SDK process lifecycle", { timeout: processTimeoutMs + 5_000 }
 
   it("reports actual unhandled rejections safely and keeps SDK observe-and-continue behavior explicit", () => {
     const result = run(`
-      const logger = createLogger(false, 'offline-token', client);
+      const logger = createLogger({ logfireToken: 'offline-token' }, client);
       Promise.reject(failure());
       await new Promise(resolve => setTimeout(resolve, 20));
       logger.info('Application continued', {'event.name': 'app.continued'});
@@ -156,7 +156,7 @@ describe("isolated SDK process lifecycle", { timeout: processTimeoutMs + 5_000 }
 
   it("reports real uncaught exceptions safely without suppressing Node's fatal behavior", () => {
     const result = run(`
-      const logger = createLogger(false, 'offline-token', client);
+      const logger = createLogger({ logfireToken: 'offline-token' }, client);
       process.on('uncaughtExceptionMonitor', () => output({records, closed, flushTimeouts}));
       setImmediate(() => { throw failure(); });
     `)

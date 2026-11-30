@@ -13,7 +13,7 @@ The administrator manages service credentials and non-confidential values on **S
 - Names use uppercase ASCII letters, digits, and underscores, start with a letter, and have at most 128 characters. Names must not contain sensitive values.
 - The installation supports at most 256 entries and 8 KiB of UTF-8 per value. Empty variables are valid; empty secrets are not. Values retain whitespace and are not expanded.
 - Names are unique across kinds. To convert a secret into a public variable, delete the secret and explicitly create a variable after reviewing the disclosure warning.
-- `BOT_TOKEN`, `BOT_ADMIN_ID`, `LOGFIRE_TOKEN`, `ADMIN_*`, and `ENCRYPTION_KEY` remain host bootstrap settings. Model-provider authentication stays in Pi's existing credential store.
+- `BOT_TOKEN`, `BOT_ADMIN_ID`, `LOGFIRE_TOKEN`, `SENTRY_DSN`, `ADMIN_*`, and `ENCRYPTION_KEY` remain host bootstrap settings. Model-provider authentication stays in Pi's existing credential store.
 
 The package is [`@narumitw/sumire-runtime-config`](../packages/runtime-config/README.md). The bot owns authorization, audit, transactions, and application. The frontend does not import the Node-only store.
 
