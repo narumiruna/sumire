@@ -1,4 +1,4 @@
-import type { ThreeSceneSpec } from "@narumitw/sumire-contracts"
+import type { ThreeSceneSpec } from "@narumitw/sumire-contracts/three-scenes"
 import {
   AmbientLight,
   BoxGeometry,

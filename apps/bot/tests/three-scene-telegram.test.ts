@@ -196,6 +196,7 @@ function message(id: number, text: string, reply?: number): Update {
               chat,
               from: botInfo,
               text: "An existing scene",
+              reply_to_message: undefined,
             },
           }),
     },

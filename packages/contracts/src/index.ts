@@ -39,25 +39,6 @@ export type {
   ScheduleState,
 } from "./schedules.js"
 
-export {
-  THREE_SCENE_MAX_BYTES,
-  THREE_SCENE_MAX_OBJECTS,
-  type ThreeSceneAdminRow,
-  type ThreeSceneList,
-  type ThreeSceneListQuery,
-  type ThreeSceneSpec,
-  type ThreeSceneStatus,
-  type ThreeSceneVisibilityInput,
-  threeSceneAdminRowSchema,
-  threeSceneIdSchema,
-  threeSceneListQuerySchema,
-  threeSceneListSchema,
-  threeSceneSpecSchema,
-  threeSceneStatusSchema,
-  threeSceneUrl,
-  threeSceneVisibilitySchema,
-} from "./three-scenes.js"
-
 export type Snapshot = {
   revision: number
   applied: number

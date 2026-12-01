@@ -6,7 +6,7 @@ import {
   threeSceneAdminRowSchema,
   threeSceneListQuerySchema,
   threeSceneListSchema,
-} from "@narumitw/sumire-contracts"
+} from "@narumitw/sumire-contracts/three-scenes"
 import { ReloadIcon } from "@radix-ui/react-icons"
 import { AlertDialog, Button, Flex, Heading, Text, TextField } from "@radix-ui/themes"
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react"

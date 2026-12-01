@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { readdirSync, readFileSync } from "node:fs"
+import { readdirSync, readFileSync, statSync } from "node:fs"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -112,8 +112,11 @@ test("partitions bot tests into both shards and covers every other test workspac
     ["--shard=1/2", "--shard=2/2"],
   )
   for (const entry of readdirSync(new URL("apps/", root), { withFileTypes: true })) {
-    if (entry.isDirectory() && manifest(`apps/${entry.name}`).scripts?.test)
-      assert.ok(matrix.includes(`workspace: apps/${entry.name}`))
+    if (!entry.isDirectory()) continue
+    const workspace = `apps/${entry.name}`
+    if (!statSync(new URL(`${workspace}/package.json`, root), { throwIfNoEntry: false })?.isFile())
+      continue
+    if (manifest(workspace).scripts?.test) assert.ok(matrix.includes(`workspace: ${workspace}`))
   }
   assert.ok(matrix.includes("workspace: packages\n"))
   assert.ok(workflow.includes("fail-fast: false"))

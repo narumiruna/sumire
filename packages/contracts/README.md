@@ -6,7 +6,7 @@ Policy types and policy validation belong to `@narumitw/sumire-policy`. This pac
 
 ## 3D scenes
 
-Use `threeSceneSpecSchema` to validate the public scene payload. The schema accepts only the declared camera, light, and primitive fields. It limits a scene to 128 objects and 32 KiB of UTF-8 JSON. Rotation values are in radians. Use `threeSceneUrl` with the configured origin to construct a share link. Administrator list and visibility contracts contain no scene payloads or creator information.
+Import scene types and validators from `@narumitw/sumire-contracts/three-scenes`. The root entry point remains type-only. Use `threeSceneSpecSchema` to validate the public scene payload. The schema accepts only the declared camera, light, and primitive fields. It limits a scene to 128 objects and 32 KiB of UTF-8 JSON. Rotation values are in radians. Use `threeSceneUrl` with the configured origin to construct a share link. Administrator list and visibility contracts contain no scene payloads or creator information.
 
 ## MCP observations
 

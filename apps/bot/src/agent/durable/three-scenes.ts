@@ -1,5 +1,5 @@
 import { defineTool, LiveDoc, type ToolExecutionApi, type Tx } from "@earendil-works/pi-durable"
-import { threeSceneSpecSchema, threeSceneUrl } from "@narumitw/sumire-contracts"
+import { threeSceneSpecSchema, threeSceneUrl } from "@narumitw/sumire-contracts/three-scenes"
 import { z } from "zod"
 import { type SceneRecord, type SceneStore, SceneStoreError } from "../../scenes/store.js"
 import {

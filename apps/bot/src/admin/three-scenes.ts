@@ -4,7 +4,7 @@ import {
   type ThreeSceneList,
   threeSceneIdSchema,
   threeSceneUrl,
-} from "@narumitw/sumire-contracts"
+} from "@narumitw/sumire-contracts/three-scenes"
 import { type SceneStore, SceneStoreError, type SceneSummary } from "../scenes/store.js"
 import { AdminError, type AdminStore } from "./store.js"
 

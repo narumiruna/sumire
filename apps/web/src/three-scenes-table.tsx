@@ -1,4 +1,4 @@
-import type { ThreeSceneAdminRow } from "@narumitw/sumire-contracts"
+import type { ThreeSceneAdminRow } from "@narumitw/sumire-contracts/three-scenes"
 import { DotsHorizontalIcon } from "@radix-ui/react-icons"
 import { Badge, Button, DropdownMenu, Flex } from "@radix-ui/themes"
 import { getLocale, type MessageKey, t } from "./i18n.js"

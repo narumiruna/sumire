@@ -1,5 +1,9 @@
 import { expect, it } from "vitest"
-import { THREE_SCENE_MAX_OBJECTS, threeSceneSpecSchema, threeSceneUrl } from "../src/index.js"
+import {
+  THREE_SCENE_MAX_OBJECTS,
+  threeSceneSpecSchema,
+  threeSceneUrl,
+} from "../src/three-scenes.js"
 
 const box = { shape: "box", position: [0, 1, 0], size: [4, 2, 3], color: "#ffbb99" }
 const spec = {

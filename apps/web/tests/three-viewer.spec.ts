@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url"
-import type { ThreeSceneSpec } from "@narumitw/sumire-contracts"
+import type { ThreeSceneSpec } from "@narumitw/sumire-contracts/three-scenes"
 import { expect, type Page, test } from "@playwright/test"
 import { build } from "vite"
 

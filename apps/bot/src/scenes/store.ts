@@ -11,7 +11,7 @@ import {
   threeSceneListQuerySchema,
   threeSceneSpecSchema,
   threeSceneVisibilitySchema,
-} from "@narumitw/sumire-contracts"
+} from "@narumitw/sumire-contracts/three-scenes"
 import { z } from "zod"
 
 export interface SceneOwner {

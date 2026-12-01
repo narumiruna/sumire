@@ -1,4 +1,4 @@
-import type { ThreeSceneSpec } from "@narumitw/sumire-contracts"
+import type { ThreeSceneSpec } from "@narumitw/sumire-contracts/three-scenes"
 
 export const house: ThreeSceneSpec = {
   title: "Small house",

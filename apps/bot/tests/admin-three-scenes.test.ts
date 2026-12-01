@@ -9,7 +9,7 @@ import {
   threeSceneAdminRowSchema,
   threeSceneListSchema,
   threeSceneUrl,
-} from "@narumitw/sumire-contracts"
+} from "@narumitw/sumire-contracts/three-scenes"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { McpAdmin } from "../src/admin/mcp.js"
 import { ProviderAdmin } from "../src/admin/providers.js"

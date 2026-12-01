@@ -11,6 +11,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./three-scenes": {
+      "types": "./dist/three-scenes.d.ts",
+      "import": "./dist/three-scenes.js"
     }
   },
   "files": [

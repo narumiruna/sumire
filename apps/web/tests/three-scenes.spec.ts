@@ -2,7 +2,7 @@ import type {
   ThreeSceneAdminRow,
   ThreeSceneList,
   ThreeSceneVisibilityInput,
-} from "@narumitw/sumire-contracts"
+} from "@narumitw/sumire-contracts/three-scenes"
 import { expect, type Page, test } from "@playwright/test"
 import { adminFixture, navigate, openDisclosure } from "./admin-fixture.js"
 
