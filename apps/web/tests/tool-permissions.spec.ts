@@ -464,7 +464,9 @@ test("bulk expansion persists per user and new groups start collapsed", async ({
   ).toHaveAttribute("aria-expanded", "false")
 })
 
-test("groups tool bundles and MCP server gates without changing permissions", async ({ page }) => {
+test("groups each MCP gate with its tools and keeps zero-tool servers visible", async ({
+  page,
+}) => {
   const polymarket = ["polymarket_discovery_query", "polymarket_handle"]
   const scenes = [
     "create_three_scene",
@@ -502,18 +504,32 @@ test("groups tool bundles and MCP server gates without changing permissions", as
       scenesGroup.getByRole("checkbox", { name: `Globally allow tool ${name}` }),
     ).toBeVisible()
   }
-  await expect(page.getByRole("button", { name: "MCP: fresh · 1 tool" })).toBeVisible()
-
   const gates = page.getByRole("region", { name: "MCP server permissions", exact: true })
-  for (const [group, name] of [
-    ["Enabled connections", "fresh"],
-    ["Disabled connections", "paused"],
-    ["Not in inventory", "fixture"],
-  ]) {
+  const group = (name: string) => gates.getByRole("region", { name: `MCP: ${name}`, exact: true })
+  const freshToggle = group("fresh").getByRole("button", { name: "MCP: fresh · 1 tool" })
+  await expect(freshToggle).toHaveAttribute("aria-expanded", "false")
+  await freshToggle.click()
+  const freshRows = group("fresh").getByRole("listitem")
+  await expect(freshRows).toHaveCount(2)
+  await expect(freshRows.first()).toContainText("Server permission")
+  await expect(freshRows.last()).toContainText("mcp__fresh__read")
+  await expect(
+    page
+      .getByRole("region", { name: "Individual tool permissions" })
+      .getByText("mcp__fresh__read", { exact: true }),
+  ).toHaveCount(0)
+
+  for (const [name, status] of [
+    ["paused", "Connection disabled"],
+    ["fixture", "Not in inventory"],
+  ] as const) {
+    await expect(group(name).getByText(status, { exact: true })).toBeVisible()
+    await group(name)
+      .getByRole("button", { name: `MCP: ${name} · 0 tools` })
+      .click()
+    await expect(group(name).getByRole("listitem")).toHaveCount(1)
     await expect(
-      gates
-        .getByRole("region", { name: group, exact: true })
-        .getByRole("checkbox", { name: `Globally allow server ${name}` }),
+      group(name).getByRole("checkbox", { name: `Globally allow server ${name}` }),
     ).toBeVisible()
   }
   await expect(gates.getByRole("checkbox", { name: "Globally allow server fixture" })).toBeChecked()
@@ -522,14 +538,85 @@ test("groups tool bundles and MCP server gates without changing permissions", as
   await search.fill("Three.js")
   await expect(scenesGroup.getByRole("listitem")).toHaveCount(4)
   await expect(polymarketGroup).not.toBeVisible()
-  await search.fill("Disabled connections")
-  await expect(gates.getByRole("checkbox", { name: "Globally allow server paused" })).toBeVisible()
-  await expect(
-    gates.getByRole("checkbox", { name: "Globally allow server fresh" }),
-  ).not.toBeVisible()
+  await search.fill("MCP: fresh")
+  await expect(freshRows).toHaveCount(2)
+  await expect(group("fresh").getByRole("button", { name: "Allow group globally" })).toHaveCount(0)
+  await expect(group("paused")).not.toBeVisible()
+  await search.fill("mcp__fresh__read")
+  await expect(freshRows).toHaveCount(1)
+  await expect(freshRows.first()).toContainText("mcp__fresh__read")
   await search.clear()
   await expect(scenesToggle).toHaveAttribute("aria-expanded", "true")
   expect(state.writes).toEqual([])
+})
+
+test("selects or clears one entire MCP group at the chosen scope", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 })
+  const known = "mcp__fixture__read"
+  const other = "mcp__fixture__new"
+  const server = {
+    name: "fixture",
+    tools: [known, other],
+    connection: "not tested",
+    env: {},
+    headers: {},
+  }
+  const state = await setup(page, {
+    inventory: {
+      tools: ["read", "bash", known, other],
+      builtInTools: ["read", "bash"],
+      providers: [],
+      mcp: [server],
+    },
+  })
+  await navigate(page, "Tool permissions")
+  const group = page.getByRole("region", { name: "MCP: fixture", exact: true })
+  await group.getByRole("button", { name: "MCP: fixture · 2 tools", exact: true }).click()
+  const gate = group.getByRole("checkbox", { name: "Default chat permission for server fixture" })
+  const tool = group.getByRole("checkbox", { name: `Default chat permission for tool ${known}` })
+  const denied = group.getByRole("checkbox", { name: `Default chat permission for tool ${other}` })
+  const allowGroup = group.getByRole("button", { name: "Allow group globally", exact: true })
+  const removeGroup = group.getByRole("button", { name: "Remove group globally", exact: true })
+  const selectDefaults = group.getByRole("button", { name: "Select group by default", exact: true })
+  const clearDefaults = group.getByRole("button", { name: "Clear group defaults", exact: true })
+
+  await expect(denied).toBeDisabled()
+  await clearDefaults.click()
+  await expect(gate).not.toBeChecked()
+  await expect(tool).not.toBeChecked()
+  await selectDefaults.click()
+  await expect(gate).toBeChecked()
+  await expect(tool).toBeChecked()
+  await expect(denied).toBeDisabled()
+  await expect(selectDefaults).toBeDisabled()
+
+  await allowGroup.click()
+  await expect(denied).toBeEnabled()
+  await expect(denied).not.toBeChecked()
+  await selectDefaults.click()
+  await expect(denied).toBeChecked()
+  await removeGroup.click()
+  await expect(gate).toBeChecked()
+  await expect(tool).toBeChecked()
+  await expect(denied).toBeChecked()
+  await expect(page.getByRole("region", { name: "Retained permission conflicts" })).toBeVisible()
+  await clearDefaults.click()
+  await expect(gate).not.toBeChecked()
+  await expect(tool).not.toBeChecked()
+  await expect(denied).not.toBeChecked()
+  await expect(page.getByRole("region", { name: "Retained permission conflicts" })).toHaveCount(0)
+  await expect(
+    page.getByRole("checkbox", { name: "Default chat permission for tool read" }),
+  ).toBeChecked()
+  expect(state.writes).toEqual([])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await savePolicy(page)
+  await expect(page.getByText("Settings saved and applied.", { exact: true })).toBeVisible()
+  expect(state.saved().tools).toEqual(["read", "bash"])
+  expect(state.saved().servers).toEqual([])
+  expect(state.saved().defaults.tools).toEqual(["read"])
+  expect(state.saved().defaults.servers).toEqual([])
+  expect(state.saved().chats).toEqual(state.initial.chats)
 })
 
 test("duplicate tool names appear under both metadata servers and share existing name-based permissions", async ({

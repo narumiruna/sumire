@@ -1865,7 +1865,6 @@ html {
     align-items: center;
   }
   .permission-section > .section-heading,
-  .permission-section > .permission-toolbar,
   .permission-section > .rt-Text {
     margin-block: 0;
   }

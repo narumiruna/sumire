@@ -12,6 +12,8 @@ import type { Inventory } from "./api.js"
 import { setLocale } from "./i18n.js"
 import {
   defaultPermissionSummary,
+  groupPermissionActions,
+  mcpPermissionGroups,
   permissionChangeCounts,
   permissionConflicts,
   permissionMatches,
@@ -236,24 +238,71 @@ describe("tool permission presentation and existing policy rules", () => {
     expect(draft).toEqual(before)
     expect(effectivePolicy(draft, 42).tools).toEqual([])
   })
-  it("groups inventory tools by server and leaves built-in and unknown names visible", () => {
+  it("places gates first, retains missing servers, and groups tools only by explicit metadata", () => {
     const other = {
       ...inventory,
       mcp: [
         ...inventory.mcp,
         { ...server, name: "other", tools: ["other-tool", "mcp__fixture__new"] },
-        { ...server, name: "empty", tools: [] },
+        { ...server, name: "empty", enabled: false, tools: [] },
       ],
     }
     const names = ["read", "mcp__fixture__new", "manual", "other-tool"]
     expect(toolPermissionGroups(names, other)).toEqual([
-      { id: "built-in", label: "Built-in tools", names: ["read"] },
-      { id: "mcp:fixture", label: "MCP: fixture", names: ["mcp__fixture__new"] },
-      { id: "mcp:other", label: "MCP: other", names: ["mcp__fixture__new", "other-tool"] },
-      { id: "unknown", label: "Unknown source", names: ["manual"] },
+      { id: "built-in", label: "Built-in tools", rows: [{ key: "tools", name: "read" }] },
+      { id: "unknown", label: "Unknown source", rows: [{ key: "tools", name: "manual" }] },
+    ])
+    const mcp = mcpPermissionGroups(["fixture", "other", "empty", "missing"], other)
+    expect(mcp.map(({ connection }) => connection)).toEqual([
+      "enabled",
+      "enabled",
+      "disabled",
+      "missing",
+    ])
+    expect(mcp.map(({ rows }) => rows.map(({ key, name }) => `${key}:${name}`))).toEqual([
+      ["servers:fixture", "tools:mcp__fixture__new"],
+      ["servers:other", "tools:other-tool", "tools:mcp__fixture__new"],
+      ["servers:empty"],
+      ["servers:missing"],
     ])
     expect(toolPermissionGroups([], other)).toEqual([])
     expect(names).toEqual(["read", "mcp__fixture__new", "manual", "other-tool"])
+  })
+
+  it("sets or clears only the selected group and scope, including a mixed MCP group", () => {
+    const policy = initialPolicy()
+    policy.tools = ["read", "other"]
+    policy.servers = ["fixture", "other"]
+    policy.defaults.tools = ["retained", "other"]
+    policy.defaults.servers = ["other"]
+    policy.chats["42"] = { ...inherited, enabled: true, tools: ["read"] }
+    const rows =
+      mcpPermissionGroups(["fixture"], {
+        ...inventory,
+        mcp: [{ ...server, tools: ["read", "retained", "blocked"] }],
+      })[0]?.rows ?? []
+    const before = structuredClone(policy)
+    const defaults = groupPermissionActions(policy, rows, "defaults")
+    expect(defaults).toMatchObject({ canSelect: true, canClear: true })
+    expect(defaults.change(true)).toEqual({
+      ...policy,
+      defaults: {
+        ...policy.defaults,
+        tools: ["retained", "other", "read"],
+        servers: ["other", "fixture"],
+      },
+    })
+    expect(defaults.change(false)).toEqual({
+      ...policy,
+      defaults: { ...policy.defaults, tools: ["other"] },
+    })
+    const global = groupPermissionActions(policy, rows, "global")
+    expect(global.change(true)).toEqual({
+      ...policy,
+      tools: ["read", "other", "retained", "blocked"],
+    })
+    expect(global.change(false)).toEqual({ ...policy, tools: ["other"], servers: ["other"] })
+    expect(policy).toEqual(before)
   })
   it("splits named built-in bundles from the rest of the built-in inventory", () => {
     const polymarket = ["polymarket_discovery_query", "polymarket_handle"]
@@ -267,13 +316,25 @@ describe("tool permission presentation and existing policy rules", () => {
         builtInToolGroups: { polymarket, "three-scenes": threeScenes },
       }),
     ).toEqual([
-      { id: "built-in", label: "Built-in tools", names: ["read"] },
-      { id: "built-in:polymarket", label: "Polymarket", names: polymarket },
-      { id: "built-in:three-scenes", label: "Three.js scenes", names: threeScenes },
-      { id: "unknown", label: "Unknown source", names: [savedOnly] },
+      { id: "built-in", label: "Built-in tools", rows: [{ key: "tools", name: "read" }] },
+      {
+        id: "built-in:polymarket",
+        label: "Polymarket",
+        rows: polymarket.map((name) => ({ key: "tools", name })),
+      },
+      {
+        id: "built-in:three-scenes",
+        label: "Three.js scenes",
+        rows: threeScenes.map((name) => ({ key: "tools", name })),
+      },
+      { id: "unknown", label: "Unknown source", rows: [{ key: "tools", name: savedOnly }] },
     ])
     expect(toolPermissionGroups(builtInTools, { ...inventory, builtInTools })).toEqual([
-      { id: "built-in", label: "Built-in tools", names: builtInTools },
+      {
+        id: "built-in",
+        label: "Built-in tools",
+        rows: builtInTools.map((name) => ({ key: "tools", name })),
+      },
     ])
   })
 
@@ -284,15 +345,15 @@ describe("tool permission presentation and existing policy rules", () => {
         builtInTools: undefined,
         mcp: [],
       }),
-    ).toEqual([{ id: "unknown", label: "Unknown source", names: ["mcp__missing__read", "read"] }])
-    expect(
-      toolPermissionGroups(["read"], {
-        ...inventory,
-        mcp: [{ ...server, tools: ["read"] }],
-      }),
     ).toEqual([
-      { id: "built-in", label: "Built-in tools", names: ["read"] },
-      { id: "mcp:fixture", label: "MCP: fixture", names: ["read"] },
+      {
+        id: "unknown",
+        label: "Unknown source",
+        rows: [
+          { key: "tools", name: "mcp__missing__read" },
+          { key: "tools", name: "read" },
+        ],
+      },
     ])
   })
   it("counts only inherited default selections within the global ceiling", () => {
