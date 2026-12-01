@@ -55,6 +55,7 @@ import {
   OutboxDoc,
   type PendingResponse,
   type ResponseDelivery,
+  type SceneAdmission,
   validateBotSessionState,
 } from "./state.js"
 import { jsonValue, type NativeTool } from "./tools.js"
@@ -340,6 +341,7 @@ export class DurableSession implements SessionHandle {
       images?: ImageContent[]
       onAccepted?: () => void
       delivery?: ResponseDelivery
+      sceneAdmission?: SceneAdmission
     } = {},
   ): Promise<SessionAnswer> {
     if (this.closing) return { text: "", settlement: { status: "unanswered", reason: "aborted" } }
@@ -354,6 +356,7 @@ export class DurableSession implements SessionHandle {
           conversationId: this.#conversation.id,
           content: jsonValue(content),
           delivery: jsonValue(options.delivery),
+          ...(options.sceneAdmission ? { sceneAdmission: jsonValue(options.sceneAdmission) } : {}),
         }
       : undefined
     const owner = this.rootOwner

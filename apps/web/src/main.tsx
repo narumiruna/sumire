@@ -72,6 +72,7 @@ import { SharedDefaults } from "./shared-defaults.js"
 import { Skills } from "./skills.js"
 import { countText } from "./status-text.js"
 import { PageHeader, Panel, Prose, SettingsSection } from "./surfaces.js"
+import { ThreeScenes } from "./three-scenes.js"
 import { ToolPermissions } from "./tool-permissions.js"
 
 initializeLocale()
@@ -508,6 +509,7 @@ function App() {
           actions={
             page !== "Durable" &&
             page !== "Issues" &&
+            page !== "3D scenes" &&
             page !== "Schedule" && (
               <Button
                 variant="ghost"
@@ -710,6 +712,15 @@ function App() {
             onConsumed={() => setCreatedIssue(undefined)}
             onExpired={expireSession}
           />
+        )}
+        {page === "3D scenes" && (
+          <SectionErrorBoundary label={pageTitle(page)}>
+            <ThreeScenes
+              key={session.csrf}
+              csrf={session.csrf}
+              onExpired={expireInspectorSession}
+            />
+          </SectionErrorBoundary>
         )}
         <fieldset disabled={busy} className="editor-panel" aria-label={t("app.editors")}>
           <EditorSection active={page === "Schedule"} aria-label={t("nav.schedule")}>

@@ -20,7 +20,7 @@ Add presentation text through the typed `t()` helper in `apps/web/src/i18n.ts`; 
 
 ## Workspace layout
 
-The flat navigation order is **Chats**, **Conversation logs**, **Shared defaults**, **Providers & models**, **Tool permissions**, **Skills**, **MCP servers**, **Secrets & variables**, **GitHub mentions**, **Schedule**, **Issues**, and **Audit log**. Existing section IDs, aliases, anchors, and selected-chat URLs remain valid. There is no notification settings page in this build. Telegram lifecycle notices are a separate feature, not a polling-service dashboard.
+The flat navigation order is **Chats**, **Conversation logs**, **Shared defaults**, **Providers & models**, **Tool permissions**, **Skills**, **MCP servers**, **Secrets & variables**, **GitHub mentions**, **Schedule**, **Issues**, **3D scenes**, and **Audit log**. Existing section IDs, aliases, anchors, and selected-chat URLs remain valid. There is no notification settings page in this build. Telegram lifecycle notices are a separate feature, not a polling-service dashboard.
 
 Desktop navigation starts as a slim icon rail. **Expand navigation** restores the page labels; **Collapse navigation** restores the rail. Each icon keeps an accessible name and a pointer tooltip. The native language selector remains keyboard-accessible. This browser stores only the compact/expanded preference as `sumire.admin.navigation`; blocked storage does not prevent navigation. Narrow screens retain the **Sections** menu.
 
@@ -309,6 +309,14 @@ A successful settings response records its saved revision and application status
 Access tables search every ID in their policy list, not only the current 20-row page. Counts show matches and pending approvals or revocations. Enter a positive private-user ID or a negative group/channel ID before either list. **Review approval** stages that one ID and opens the settings review. No write occurs before **Save changes**; any other staged policy changes are included in that transaction. Access-list name search uses only cached directory metadata; it is not a remote name lookup. Shared chat-directory name/ID search runs on the server before pagination.
 
 Defaults summarizes saved model, thinking, allowed-model, tool, MCP, and skill defaults. A model draft summary appears only when those model settings differ from saved settings. Its model and thinking controls edit the policy draft directly. Selecting an already globally approved model also adds that exact reference to shared Allowed models if needed; review shows the addition. Explicit chat overrides and global availability do not change. Missing inventory or unsupported thinking remains visible without an automatic model replacement. **Clear shared default model** requires confirmation, then stages only model and thinking as unset; the shared review saves that change. Tool and skill links lead to their editors. Bulk reset is unavailable when all chats already inherit defaults; saving also disables configuration controls. Explicit empty lists deny that category rather than inherit it.
+
+## 3D scenes
+
+Sign in and open **3D scenes**. Search by title or part of a scene ID, or filter by **Published** or **Unpublished**. The list shows the most recently updated scenes first. **Refresh scenes** reloads this list only. Open or copy a published scene's permanent URL from its row.
+
+Select **Unpublish** to stop public access without deleting the scene. Select **Restore publication** to make the same URL public again. Both actions require confirmation and take effect immediately, without saving policy drafts. A scene edit does not restore its visibility. Old copies that visitors saved are not recalled. Publication changes from this page appear in **Audit log**. A creator can retain up to 50 scenes, and an installation can retain up to 2,000. Unpublished scenes count toward these limits. Reaching a limit blocks new scenes, not edits to existing ones.
+
+Use the same HTTPS `ADMIN_ORIGIN` and proxy for `/three/<id>` and `/three/<id>/data`. Keep the backend private and do not override `Cache-Control: no-store` for these responses, including not-found responses. There is no public directory. Do not record scene bodies or share paths in public ingress logs. Keep the original hostname and back up `.telegramagent/three-scenes.sqlite` with the rest of the state volume. Check visibility before reopening ingress if you restore an older backup.
 
 ## Audit filters and grouped records
 

@@ -12,6 +12,7 @@ import { loadSettings } from "./config/settings.js"
 import { AnyDocConverter, type DocumentConverter } from "./documents/converter.js"
 import { type GithubMentionWorker, startGithubMentionWorker } from "./github/runtime.js"
 import { createLogger, type Logger } from "./logging.js"
+import { SceneStore } from "./scenes/store.js"
 import { createTelegramAgentBot } from "./telegram/bot.js"
 import { ChannelImageIndex } from "./telegram/channel-images.js"
 
@@ -22,6 +23,7 @@ export async function startApplication(): Promise<void> {
     sentryDsn: process.env.SENTRY_DSN?.trim(),
   })
   let adminStore: AdminStore | undefined
+  let scenes: SceneStore | undefined
   let mcp: McpAdmin | undefined
   let githubAuth: GitHubAuth | undefined
   let adminServer: Awaited<ReturnType<typeof startAdmin>> | undefined
@@ -48,7 +50,8 @@ export async function startApplication(): Promise<void> {
       runtime.importLegacy(process.env)
       mcp = new McpAdmin(store, settings.botWorkdir, runtime)
       githubAuth = new GitHubAuth(store, runtime)
-      const control = { store, mcp, runtime, github: githubAuth }
+      scenes = new SceneStore(path.join(settings.projectRoot, ".telegramagent/three-scenes.sqlite"))
+      const control = { store, mcp, runtime, github: githubAuth, scenes }
       await mcp.import(settings.botMcpConfigPath)
       const documentConverter = await createConfiguredDocumentConverter(settings)
       const channelImages = new ChannelImageIndex(settings.botSessionLogDir, logger)
@@ -125,6 +128,7 @@ export async function startApplication(): Promise<void> {
                 { name: "admin_server", close: () => adminServer?.stop() },
                 { name: "sessions", close: () => sessions?.dispose() },
               ]),
+          { name: "scene_store", close: () => scenes?.close() },
           { name: "audio", close: closeAudioTranscriber },
           { name: "github_auth", close: () => githubAuth?.close() },
           { name: "mcp", close: () => mcp?.close() },

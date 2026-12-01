@@ -13,7 +13,7 @@ import { isCancellation, type Logger, setSpanError, withLogSpan } from "../loggi
 import type { durableReason } from "./durable/events.js"
 import type { GeneratedMedia } from "./durable/media.js"
 import { type DurableAnswer, NO_RESPONSE_TEXT } from "./durable/outbox.js"
-import type { ResponseDelivery } from "./durable/state.js"
+import type { ResponseDelivery, SceneActor, SceneAdmission } from "./durable/state.js"
 import { type PiReplyCheckpoint, TelegramReplyIndex } from "./reply-index.js"
 
 export interface SubmissionCheckpoint extends PiReplyCheckpoint {
@@ -31,6 +31,7 @@ export type SessionAnswer = DurableAnswer & { settlement?: SessionSettlement }
 export interface SubmissionOptions {
   images?: ImageContent[]
   delivery?: ResponseDelivery
+  sceneActor?: SceneActor & { hasReply: boolean }
   intent?: SubmissionIntent
   routing?: "main" | "reply" | "article"
   replyToMessageId?: number
@@ -86,7 +87,12 @@ export interface SessionHandle {
   subscribe(listener: AgentSessionEventListener): () => void
   prompt(
     text: string,
-    options?: { images?: ImageContent[]; onAccepted?: () => void; delivery?: ResponseDelivery },
+    options?: {
+      images?: ImageContent[]
+      onAccepted?: () => void
+      delivery?: ResponseDelivery
+      sceneAdmission?: SceneAdmission
+    },
   ): Promise<SessionAnswer>
   steer(text: string, images?: ImageContent[]): Promise<"queued">
   followUp(text: string, images?: ImageContent[]): Promise<"queued">
@@ -322,7 +328,7 @@ export class ChatSessionRegistry {
     const owner = await this.#getOrCreate(chatId)
     assertCurrent()
     let session = owner
-    let restoredBranch = false
+    let restoredCheckpoint: string | undefined
     if (options.routing === "article" || options.routing === "reply") {
       if (!owner.createConversation) throw new Error("Independent conversations are unavailable")
       const target =
@@ -331,9 +337,9 @@ export class ChatSessionRegistry {
           : undefined
       assertCurrent()
       session = await owner.createConversation(target?.entryId, options.routing)
-      restoredBranch = target !== undefined
+      restoredCheckpoint = target?.entryId
     } else if (!options.routing) {
-      restoredBranch = await this.#restoreReplyBranch(
+      restoredCheckpoint = await this.#restoreReplyBranch(
         chatId,
         session,
         options.replyToBotMessageId,
@@ -342,6 +348,20 @@ export class ChatSessionRegistry {
       )
     }
     assertCurrent()
+    const restoredBranch = restoredCheckpoint !== undefined
+    const actor = options.sceneActor
+    const sceneAdmission: SceneAdmission | undefined =
+      actor && options.delivery && options.routing !== "article"
+        ? {
+            userId: actor.userId,
+            topicId: actor.topicId,
+            selection: restoredCheckpoint
+              ? { kind: "reply", checkpoint: restoredCheckpoint }
+              : !options.routing && !actor.hasReply
+                ? { kind: "private" }
+                : { kind: "none" },
+          }
+        : undefined
     this.logger.info("Pi submission", {
       "event.name": "pi.submission",
       "telegram.chat_id": chatId,
@@ -413,6 +433,7 @@ export class ChatSessionRegistry {
       const answer = await session.prompt(submissionPrompt, {
         ...(images.length > 0 ? { images } : {}),
         ...(options.delivery ? { delivery: options.delivery } : {}),
+        ...(sceneAdmission ? { sceneAdmission } : {}),
         onAccepted: options.onAccepted,
       })
       const text = answer.text
@@ -980,8 +1001,8 @@ export class ChatSessionRegistry {
     telegramMessageId: number | undefined,
     generation: number,
     assertCurrent: () => void,
-  ): Promise<boolean> {
-    if (!this.#replyTreeEnabled || telegramMessageId === undefined) return false
+  ): Promise<string | undefined> {
+    if (!this.#replyTreeEnabled || telegramMessageId === undefined) return undefined
     const target =
       this.#pendingReplyCheckpoints.get(chatId)?.get(telegramMessageId) ??
       (await this.#replyIndex.resolve(chatId, telegramMessageId))
@@ -991,7 +1012,7 @@ export class ChatSessionRegistry {
       target.sessionId !== session.sessionId ||
       !(await session.hasCheckpoint(target.entryId))
     ) {
-      return false
+      return undefined
     }
     // Pi can signal idle before prompt() unwinds. Preserve the finishing response
     // and checkpoint before navigation replaces the shared messages and leaf.
@@ -1003,7 +1024,7 @@ export class ChatSessionRegistry {
     if (!session.isIdle) await session.waitForIdle()
     assertCurrent()
     const previousLeafId = session.getCheckpoint()
-    if (previousLeafId === target.entryId) return true
+    if (previousLeafId === target.entryId) return target.entryId
     // Carry only recent passive context, not older prompts from the branch we leave.
     const recentPassiveContexts = session.recentPassiveContext()
     const navigation = (async () => {
@@ -1032,7 +1053,7 @@ export class ChatSessionRegistry {
     this.#branchNavigations.set(chatId, settledNavigation)
     try {
       await navigation
-      return true
+      return target.entryId
     } finally {
       if (this.#branchNavigations.get(chatId) === settledNavigation) {
         this.#branchNavigations.delete(chatId)

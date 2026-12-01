@@ -11,6 +11,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./three-scenes": {
+      "types": "./dist/three-scenes.d.ts",
+      "import": "./dist/three-scenes.js"
     }
   },
   "files": [
@@ -29,7 +33,8 @@
     "pretest": "npm run build --workspace @narumitw/sumire-policy"
   },
   "dependencies": {
-    "@narumitw/sumire-policy": "0.5.3"
+    "@narumitw/sumire-policy": "0.5.3",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "26.6.11",

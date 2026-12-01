@@ -17,7 +17,11 @@ interface CompletionRequest {
   messages: Array<{ role: string; content: unknown }>
 }
 
-type Reply = { tool: string; args: unknown } | { text: string } | { error: string; status: number }
+type AnswerText = string | ((request: CompletionRequest) => string)
+type Reply =
+  | { tool: string; args: unknown }
+  | { text: AnswerText }
+  | { error: string; status: number }
 
 /** A local fixture speaks the real Chat Completions wire contract, without calling a model. */
 export async function createPiFixture(overrides: Partial<Settings> = {}) {
@@ -84,7 +88,9 @@ export async function createPiFixture(overrides: Partial<Settings> = {}) {
         )
         emit(chunk({}, "tool_calls"))
       } else {
-        emit(chunk({ content: reply.text }))
+        emit(
+          chunk({ content: typeof reply.text === "function" ? reply.text(payload) : reply.text }),
+        )
         emit(chunk({}, "stop"))
       }
       response.end("data: [DONE]\n\n")
@@ -157,7 +163,7 @@ export async function createPiFixture(overrides: Partial<Settings> = {}) {
       logger,
       requests,
       enqueue,
-      enqueueAnswer: (text = "Recovered answer.") => {
+      enqueueAnswer: (text: AnswerText = "Recovered answer.") => {
         replies.push({ text })
       },
       enqueueFailure: (status = 400) => {

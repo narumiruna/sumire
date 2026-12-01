@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="referrer" content="no-referrer">
+    <title>3D scene | Sumire</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <p class="eyebrow">Sumire · Shared 3D scene</p>
+        <h1 id="scene-title">3D scene</h1>
+        <p id="scene-description" hidden></p>
+      </header>
+      <div id="scene-viewport" class="viewport">
+        <canvas id="scene-view" tabindex="0" aria-label="Interactive 3D view" aria-describedby="scene-description view-help" hidden>
+          This browser cannot display the 3D view.
+        </canvas>
+        <p id="status" role="status">This scene needs JavaScript to load.</p>
+      </div>
+      <div id="view-actions" hidden>
+        <div class="buttons">
+          <button id="zoom-in" type="button">Zoom in</button>
+          <button id="zoom-out" type="button">Zoom out</button>
+          <button id="reset-view" type="button">Reset view</button>
+        </div>
+        <p id="view-help">Drag or use the arrow keys on the 3D view to orbit. Scroll, pinch, or use + and − to zoom.</p>
+      </div>
+    </main>
+    <script type="module" src="/src/three-viewer.ts"></script>
+  </body>
+</html>

@@ -1190,7 +1190,17 @@ export function createTelegramAgentBot(
     if (!isCurrent()) return { outcome: "cancelled" }
     const chatId = context.chat?.id
     if (chatId === undefined) return { outcome: "unavailable" }
-    const sourceMessageId = context.message?.message_id
+    const message = context.message
+    const sourceMessageId = message?.message_id
+    const sender = message?.from
+    const sceneActor =
+      sender && !sender.is_bot && !message?.sender_chat
+        ? {
+            userId: sender.id,
+            topicId: message?.message_thread_id ?? null,
+            hasReply: message?.reply_to_message !== undefined,
+          }
+        : undefined
     const replyOptions = {
       ...(sourceMessageId
         ? {
@@ -1374,6 +1384,7 @@ export function createTelegramAgentBot(
                   },
                 }
               : {}),
+            ...(sceneActor && routing !== "article" ? { sceneActor } : {}),
             ...(submissionIntent ? { intent: submissionIntent } : {}),
             ...(routing ? { routing } : {}),
             ...(replyToMessageId !== undefined ? { replyToMessageId } : {}),

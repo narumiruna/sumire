@@ -6,6 +6,7 @@ import { RuntimeConfigAdmin } from "../src/admin/runtime-config.js"
 import { createPiSessionFactory } from "../src/agent/pi-session-factory.js"
 import { loadSettings } from "../src/config/settings.js"
 import { createLogger } from "../src/logging.js"
+import { SceneStore } from "../src/scenes/store.js"
 import { startApplication } from "../src/startup.js"
 import { createTelegramAgentBot } from "../src/telegram/bot.js"
 
@@ -42,9 +43,17 @@ it.each(["hex", "base64"] as const)(
       shutdown: vi.fn(async () => {}),
     })
     vi.mocked(createPiSessionFactory).mockRejectedValueOnce(new Error("Stop before model creation"))
+    const closeScenes = vi.spyOn(SceneStore.prototype, "close")
     try {
       await expect(startApplication()).rejects.toThrow("Stop before model creation")
       expect(RuntimeConfigAdmin).toHaveBeenLastCalledWith(expect.anything(), key)
+      expect(createPiSessionFactory).toHaveBeenLastCalledWith(
+        settings,
+        expect.anything(),
+        expect.objectContaining({ scenes: expect.any(SceneStore) }),
+        expect.anything(),
+      )
+      expect(closeScenes).toHaveBeenCalledOnce()
       expect(createTelegramAgentBot).not.toHaveBeenCalled()
     } finally {
       rmSync(root, { recursive: true, force: true })

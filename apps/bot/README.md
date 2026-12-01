@@ -38,6 +38,7 @@ Available now:
 - stable group main conversations, checkpoint forks for group replies to user or bot messages, and isolated article conversations
 - public HTTP(S)-only URL loading as a Pi tool, with automatic source-aware extraction and bounded output
 - Morsel rich-rendering tool and mandatory routing for general replies over 1000 characters (excluding `/t` market data)
+- Permanent Three.js scene links, with edits from Telegram and visibility controls in the WebUI
 - live multi-step progress as the first Telegram reply
 - Native Telegram Rich Message delivery with a 1000-character general reply limit and a separate bounded `/t` delivery path
 - secret-redacted logs
@@ -288,6 +289,16 @@ Use the administration Web UI to configure provider credentials and OAuth login.
 Keep credential storage private, writable, and out of Git. Trusted bot users have coding tools and can access files with the bot process's permissions; provider login is not a filesystem sandbox.
 
 The reusable Pi login client and `/provider-login` extension remain in `packages/login/`.
+
+## Share a 3D scene
+
+Configure an HTTPS `ADMIN_ORIGIN` and approve `create_three_scene`, `read_three_scene`, `update_three_scene`, and `unpublish_three_scene` for the intended chats in **Tool permissions**. Allow only chats whose users can publish public content.
+
+1. Ask Sumire to draw a scene, for example: “Draw a 3D house with a red gable roof.” A successful publication returns `https://sumire.example.com/three/<id>`. Anyone with the link can open it without signing in. Do not include private information in a scene.
+2. Reply to the scene message, for example: “Make the roof blue and add two windows.” In a private conversation with only one scene, an ordinary continuation can also select it. Only the creator in the original chat and topic can edit. Reload the same URL to see the latest version.
+3. To stop sharing, ask Sumire to unpublish the scene in the original chat and topic. If the conversation was reset, include the exact link. A pasted link does not authorize editing. The administrator can restore public access at the same URL in [3D scenes](../../docs/admin-webui.md#3d-scenes).
+
+Links have no automatic expiry. The scene and its visibility persist across restarts and `/reset`; `/reset` removes the conversation's editing context, not the published copy. Sumire validates scene data for its built-in viewer. The viewer does not run generated JavaScript or load external objects, textures, or scripts. It needs WebGL 2 to show the scene. Busy private steering and unattended work without an attributable active input cannot publish or mutate scenes.
 
 ## Telegram message length and Morsel
 

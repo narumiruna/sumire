@@ -124,7 +124,7 @@ COPY --from=policy-build /build/packages/policy/dist /build/packages/policy/dist
 COPY --from=contracts-build /build/packages/contracts/dist /build/packages/contracts/dist
 COPY --from=issues-build /build/packages/issues/dist /build/packages/issues/dist
 
-COPY apps/web/tsconfig.json apps/web/vite.config.ts apps/web/index.html apps/web/
+COPY apps/web/tsconfig.json apps/web/vite.config.ts apps/web/index.html apps/web/three.html apps/web/
 COPY apps/web/src/ apps/web/src/
 RUN npm --ignore-scripts run build --workspace @narumitw/sumire-admin
 

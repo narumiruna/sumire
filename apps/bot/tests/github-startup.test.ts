@@ -43,6 +43,13 @@ vi.mock("../src/admin/store.js", () => ({
     }
   },
 }))
+vi.mock("../src/scenes/store.js", () => ({
+  SceneStore: class {
+    close() {
+      f.events.push("scene-store-close")
+    }
+  },
+}))
 vi.mock("../src/admin/github-auth.js", () => ({
   GitHubAuth: class {
     close = f.githubAuth.close
@@ -132,7 +139,9 @@ it("starts GitHub after applied provider setup and closes it before sessions and
   ])
   expect(f.events.indexOf("github-close")).toBeLessThan(f.events.indexOf("sessions-close"))
   expect(f.events.lastIndexOf("github-close")).toBeLessThan(f.events.indexOf("github-auth-close"))
-  expect(f.events.lastIndexOf("sessions-close")).toBeLessThan(f.events.indexOf("github-auth-close"))
+  expect(f.events.lastIndexOf("sessions-close")).toBeLessThan(f.events.indexOf("scene-store-close"))
+  expect(f.events.lastIndexOf("admin-close")).toBeLessThan(f.events.indexOf("scene-store-close"))
+  expect(f.events.indexOf("scene-store-close")).toBeLessThan(f.events.indexOf("github-auth-close"))
   expect(f.events.slice(-4)).toEqual([
     "github-auth-close",
     "mcp-close",
@@ -148,6 +157,7 @@ it("closes transport, sessions, and stores even if the GitHub worker close fails
   await expect(startApplication()).rejects.toThrow("Application cleanup failed")
   expect(f.events).toContain("telegram-close")
   expect(f.events).toContain("sessions-close")
+  expect(f.events).toContain("scene-store-close")
   expect(f.events).toContain("github-auth-close")
   expect(f.events).toContain("mcp-close")
   expect(f.events).toContain("store-close")
@@ -179,6 +189,7 @@ it("closes GitHub authentication when startup fails before the mention worker st
   await expect(startApplication()).rejects.toThrow("fixture factory failure")
   expect(f.events).toEqual([
     "factory",
+    "scene-store-close",
     "github-auth-close",
     "mcp-close",
     "store-close",

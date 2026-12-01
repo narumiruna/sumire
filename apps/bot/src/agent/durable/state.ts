@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto"
 
 import type { JsonValue } from "@earendil-works/chord/json"
-import { type ConversationId, defineDoc, type EntryId } from "@earendil-works/pi-durable"
+import {
+  type ConversationId,
+  defineDoc,
+  defineDocFamily,
+  type EntryId,
+  type Tx,
+} from "@earendil-works/pi-durable"
 import type { GeneratedMedia } from "./media.js"
 
 export type BotSessionState = {
@@ -88,15 +94,61 @@ export type ResponseDelivery = {
   mode: "default" | "publish"
 }
 
+export type SceneActor = { userId: number; topicId: number | null }
+export type SceneAdmission = SceneActor & {
+  selection: { kind: "reply"; checkpoint: string } | { kind: "private" } | { kind: "none" }
+}
+
+export const SceneAnswerDoc = defineDocFamily({
+  checkpointWhen: () => false,
+  kind: "sumire.three-scene-answer",
+  version: 1,
+  family: true,
+  scope: "session",
+  initial: (sceneId: string | null) => ({ sceneId }),
+})
+
+export const SceneConversationDoc = defineDocFamily({
+  checkpointWhen: () => false,
+  kind: "sumire.three-scenes",
+  version: 1,
+  family: true,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: (_seed: null) => ({ sceneIds: [] as string[] }),
+})
+
 export type PendingResponse = {
   requestId: string
   conversationId: ConversationId
   content: JsonValue
   delivery: ResponseDelivery
   answerEntryId?: EntryId
+  sceneAdmission?: SceneAdmission
+  sceneIds?: string[]
   media?: GeneratedMedia[]
   textMessageIds?: number[]
   relatedRequestIds?: string[]
+}
+
+export const sceneTopicKey = (topicId: number | null) => String(topicId ?? 0)
+
+export async function captureSceneAnswer(tx: Tx, pending: PendingResponse, entryId: EntryId) {
+  const admission = pending.sceneAdmission
+  const ids = pending.sceneIds
+  if (!admission || !ids?.length) return
+  if (ids.length === 1 && ids[0]) {
+    const scene = await tx.doc(SceneAnswerDoc, `${pending.conversationId}:${entryId}`, null)
+    scene.sceneId = ids[0]
+  }
+  const conversation = await tx.doc(
+    SceneConversationDoc,
+    pending.conversationId,
+    sceneTopicKey(admission.topicId),
+    null,
+  )
+  conversation.sceneIds = [...new Set([...conversation.sceneIds, ...ids])].slice(0, 2)
 }
 
 export const OutboxDoc = defineDoc({

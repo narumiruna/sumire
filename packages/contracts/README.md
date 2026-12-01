@@ -2,7 +2,11 @@
 
 Shared management API data types for the bot and administration frontend: Snapshot, Inventory, Chat, ChatResponse, AuditEntry, ImportReport, and runtime configuration entries/mutations/responses. Runtime configuration responses include secret metadata only; variable values are non-confidential.
 
-Policy types belong to `@narumitw/sumire-policy`. This package imports them only as types and provides no runtime validation, HTTP client, database access, or UI components. Runtime policy validation remains in the policy package.
+Policy types and policy validation belong to `@narumitw/sumire-policy`. This package imports policy types only. It does not provide an HTTP client, database access, or UI components.
+
+## 3D scenes
+
+Import scene types and validators from `@narumitw/sumire-contracts/three-scenes`. The root entry point remains type-only. Use `threeSceneSpecSchema` to validate the public scene payload. The schema accepts only the declared camera, light, and primitive fields. It limits a scene to 128 objects and 32 KiB of UTF-8 JSON. Rotation values are in radians. Use `threeSceneUrl` with the configured origin to construct a share link. Administrator list and visibility contracts contain no scene payloads or creator information.
 
 ## MCP observations
 
