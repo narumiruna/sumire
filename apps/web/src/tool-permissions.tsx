@@ -179,18 +179,30 @@ export function permissionChangeCounts(policy: Policy, saved: Policy, inventory:
   return { global, defaults }
 }
 
-export type ToolPermissionGroup = { id: string; label: string; names: string[] }
+type PermissionGroupData = { id: string; label: string; names: string[] }
 
-export function toolPermissionGroups(names: string[], inventory: Inventory): ToolPermissionGroup[] {
-  const known = new Set([
-    ...(inventory.builtInTools ?? []),
-    ...inventory.mcp.flatMap((server) => server.tools),
-  ])
+export function toolPermissionGroups(names: string[], inventory: Inventory): PermissionGroupData[] {
+  const builtIns = new Set(inventory.builtInTools)
+  const polymarket = new Set(inventory.builtInToolGroups?.polymarket)
+  const threeScenes = new Set(inventory.builtInToolGroups?.["three-scenes"])
+  const known = new Set([...builtIns, ...inventory.mcp.flatMap((server) => server.tools)])
   return [
     {
       id: "built-in",
       label: t("permissions.builtIn"),
-      names: names.filter((name) => inventory.builtInTools?.includes(name)),
+      names: names.filter(
+        (name) => builtIns.has(name) && !polymarket.has(name) && !threeScenes.has(name),
+      ),
+    },
+    {
+      id: "built-in:polymarket",
+      label: "Polymarket",
+      names: names.filter((name) => builtIns.has(name) && polymarket.has(name)),
+    },
+    {
+      id: "built-in:three-scenes",
+      label: t("permissions.threeScenes"),
+      names: names.filter((name) => builtIns.has(name) && threeScenes.has(name)),
     },
     ...inventory.mcp.map((server) => ({
       id: `mcp:${server.name}`,
@@ -203,6 +215,27 @@ export function toolPermissionGroups(names: string[], inventory: Inventory): Too
       names: names.filter((name) => !known.has(name)),
     },
   ].filter((group) => group.names.length > 0)
+}
+
+function serverPermissionGroups(names: string[], inventory: Inventory): PermissionGroupData[] {
+  const enabled = new Map(inventory.mcp.map((server) => [server.name, server.enabled !== false]))
+  return [
+    {
+      id: "servers:enabled",
+      label: t("permissions.enabledServers"),
+      names: names.filter((name) => enabled.get(name) === true),
+    },
+    {
+      id: "servers:disabled",
+      label: t("permissions.disabledServers"),
+      names: names.filter((name) => enabled.get(name) === false),
+    },
+    {
+      id: "servers:missing",
+      label: t("permissions.notInventory"),
+      names: names.filter((name) => !enabled.has(name)),
+    },
+  ]
 }
 
 export function expansionStorageKey(actor: string) {
@@ -224,45 +257,27 @@ function readExpansion(actor: string): string[] | undefined {
 
 function PermissionGroup({
   group,
+  permissionKey,
   expanded,
   globalEditing,
-  searching,
   onToggle,
   children,
 }: {
-  group?: ToolPermissionGroup
+  group: PermissionGroupData
+  permissionKey: "tools" | "servers"
   expanded: boolean
   globalEditing: boolean
-  searching: boolean
-  onToggle(): void
+  onToggle?(): void
   children: ReactNode
 }) {
   const id = useId()
-  const columns = (
-    <div className="permission-matrix-heading" aria-hidden="true">
-      <strong>{group ? t("permissions.toolName") : t("permissions.serverName")}</strong>
-      <strong hidden={!globalEditing}>{t("permissions.globalAllowed")}</strong>
-      <strong>{t("permissions.defaultChat")}</strong>
-      <strong>{t("permissions.effective")}</strong>
-    </div>
-  )
-  const content = <ul className="permission-list">{children}</ul>
-  if (!group)
-    return (
-      <>
-        {columns}
-        {content}
-      </>
-    )
+  const isTool = permissionKey === "tools"
+  const count = countText(group.names.length, isTool ? "tool" : "server")
   return (
     <section className="permission-group" aria-label={group.label}>
       <div className="permission-group-heading">
         <Heading as="h4" size="2">
-          {searching ? (
-            <Text>
-              {group.label} · {countText(group.names.length, "tool")}
-            </Text>
-          ) : (
+          {onToggle ? (
             <Button
               variant="ghost"
               className="permission-group-toggle"
@@ -277,15 +292,26 @@ function PermissionGroup({
               )}
               <Text>{group.label} ·</Text>
               <Badge color="gray" variant="soft">
-                {countText(group.names.length, "tool")}
+                {count}
               </Badge>
             </Button>
+          ) : (
+            <>
+              {group.label} · {count}
+            </>
           )}
         </Heading>
-        {expanded && columns}
+        {expanded && (
+          <div className="permission-matrix-heading" aria-hidden="true">
+            <strong>{t(isTool ? "permissions.toolName" : "permissions.serverName")}</strong>
+            <strong hidden={!globalEditing}>{t("permissions.globalAllowed")}</strong>
+            <strong>{t("permissions.defaultChat")}</strong>
+            <strong>{t("permissions.effective")}</strong>
+          </div>
+        )}
       </div>
       <div id={id} hidden={!expanded}>
-        {content}
+        <ul className="permission-list">{children}</ul>
       </div>
     </section>
   )
@@ -352,25 +378,22 @@ export function ToolPermissions({
     return () => observer.disconnect()
   }, [])
   const term = query.trim().toLowerCase()
-  const allGroups = toolPermissionGroups(
-    permissionNames("tools", policy, saved, inventory),
-    inventory,
-  )
-  const groups = allGroups
-    .map((group) => ({
-      ...group,
-      names: group.names.filter(
-        (name) =>
-          `${name} ${group.label}`.toLowerCase().includes(term) &&
-          permissionMatches("tools", name, inventory, filter, policy, saved),
-      ),
-    }))
-    .filter((group) => group.names.length > 0)
-  const servers = permissionNames("servers", policy, saved, inventory).filter(
-    (name) =>
-      name.toLowerCase().includes(term) &&
-      permissionMatches("servers", name, inventory, filter, policy, saved),
-  )
+  const toolNames = permissionNames("tools", policy, saved, inventory)
+  const serverNames = permissionNames("servers", policy, saved, inventory)
+  const allGroups = toolPermissionGroups(toolNames, inventory)
+  const matchingGroups = (key: "tools" | "servers", groups: PermissionGroupData[]) =>
+    groups
+      .map((group) => ({
+        ...group,
+        names: group.names.filter(
+          (name) =>
+            `${name} ${group.label}`.toLowerCase().includes(term) &&
+            permissionMatches(key, name, inventory, filter, policy, saved),
+        ),
+      }))
+      .filter((group) => group.names.length > 0)
+  const groups = matchingGroups("tools", allGroups)
+  const serverGroups = matchingGroups("servers", serverPermissionGroups(serverNames, inventory))
   const [expansion, setExpansion] = useState(() => readExpansion(actor))
   const expanded = expansion ?? allGroups.slice(0, 1).map((group) => group.id)
   function changeExpansion(next: string[]) {
@@ -531,7 +554,10 @@ export function ToolPermissions({
                 new Set(groups.flatMap((group) => group.names)).size,
                 "matching tool",
               ),
-              servers: countText(servers.length, "matching server"),
+              servers: countText(
+                serverGroups.flatMap((group) => group.names).length,
+                "matching server",
+              ),
             })}
           </Text>
           <Button
@@ -545,14 +571,14 @@ export function ToolPermissions({
           </Button>
         </Flex>
       )}
-      {filtering && !groups.length && !servers.length && (
+      {filtering && !groups.length && !serverGroups.length && (
         <Prose role="status">{t("permissions.noMatches")}</Prose>
       )}
       {(["tools", "servers"] as const).map((key) => (
         <Panel
           key={key}
           className="permission-section"
-          hidden={filtering && (key === "tools" ? !groups.length : !servers.length)}
+          hidden={filtering && (key === "tools" ? !groups.length : !serverGroups.length)}
           aria-label={
             key === "tools"
               ? t("permissions.individualPermissions")
@@ -567,7 +593,7 @@ export function ToolPermissions({
               {t("permissions.gateHelp")}
             </Text>
           )}
-          {!permissionNames(key, policy, saved, inventory).length && (
+          {!(key === "tools" ? toolNames : serverNames).length && (
             <Text as="p" size="2" className="empty-state">
               {t(key === "tools" ? "permissions.noKnownTools" : "permissions.noKnownServers")}
             </Text>
@@ -584,10 +610,7 @@ export function ToolPermissions({
             >
               <Text size="2" color="gray">
                 {t("permissions.groupCounts", {
-                  tools: countText(
-                    permissionNames(key, policy, saved, inventory).length,
-                    "tool name",
-                  ),
+                  tools: countText(toolNames.length, "tool name"),
                   groups: countText(groups.length, "source group"),
                 })}
               </Text>
@@ -604,28 +627,22 @@ export function ToolPermissions({
               </Flex>
             </Flex>
           )}
-          {(key === "tools"
-            ? groups
-            : [
-                {
-                  id: "servers",
-                  label: t("permissions.serverGates"),
-                  names: servers,
-                },
-              ]
-          ).map((group, groupIndex) => (
+          {(key === "tools" ? groups : serverGroups).map((group, groupIndex) => (
             <PermissionGroup
               key={group.id}
-              group={key === "tools" ? group : undefined}
-              expanded={filtering || expanded.includes(group.id)}
+              group={group}
+              permissionKey={key}
+              expanded={key === "servers" || filtering || expanded.includes(group.id)}
               globalEditing={globalEditing}
-              searching={filtering}
-              onToggle={() =>
-                changeExpansion(
-                  expanded.includes(group.id)
-                    ? expanded.filter((id) => id !== group.id)
-                    : [...expanded, group.id],
-                )
+              onToggle={
+                key === "tools" && !filtering
+                  ? () =>
+                      changeExpansion(
+                        expanded.includes(group.id)
+                          ? expanded.filter((id) => id !== group.id)
+                          : [...expanded, group.id],
+                      )
+                  : undefined
               }
             >
               {group.names.map((name, index) => {

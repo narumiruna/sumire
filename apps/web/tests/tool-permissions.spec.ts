@@ -464,6 +464,74 @@ test("bulk expansion persists per user and new groups start collapsed", async ({
   ).toHaveAttribute("aria-expanded", "false")
 })
 
+test("groups tool bundles and MCP server gates without changing permissions", async ({ page }) => {
+  const polymarket = ["polymarket_discovery_query", "polymarket_handle"]
+  const scenes = [
+    "create_three_scene",
+    "read_three_scene",
+    "update_three_scene",
+    "unpublish_three_scene",
+  ]
+  const builtInTools = ["read", "bash", ...polymarket, ...scenes]
+  const fresh = {
+    name: "fresh",
+    tools: ["mcp__fresh__read"],
+    connection: "not tested",
+    enabled: true,
+    env: {},
+    headers: {},
+  }
+  const state = await setup(page, {
+    inventory: {
+      tools: builtInTools,
+      builtInTools,
+      builtInToolGroups: { polymarket, "three-scenes": scenes },
+      providers: [],
+      mcp: [fresh, { ...fresh, name: "paused", enabled: false, tools: [] }],
+    },
+  })
+  await navigate(page, "Tool permissions")
+  const polymarketGroup = page.getByRole("region", { name: "Polymarket", exact: true })
+  const scenesGroup = page.getByRole("region", { name: "Three.js scenes", exact: true })
+  const scenesToggle = scenesGroup.getByRole("button", { name: "Three.js scenes · 4 tools" })
+  await expect(polymarketGroup.getByRole("button", { name: "Polymarket · 2 tools" })).toBeVisible()
+  await expect(scenesToggle).toHaveAttribute("aria-expanded", "false")
+  await scenesToggle.click()
+  for (const name of scenes) {
+    await expect(
+      scenesGroup.getByRole("checkbox", { name: `Globally allow tool ${name}` }),
+    ).toBeVisible()
+  }
+  await expect(page.getByRole("button", { name: "MCP: fresh · 1 tool" })).toBeVisible()
+
+  const gates = page.getByRole("region", { name: "MCP server permissions", exact: true })
+  for (const [group, name] of [
+    ["Enabled connections", "fresh"],
+    ["Disabled connections", "paused"],
+    ["Not in inventory", "fixture"],
+  ]) {
+    await expect(
+      gates
+        .getByRole("region", { name: group, exact: true })
+        .getByRole("checkbox", { name: `Globally allow server ${name}` }),
+    ).toBeVisible()
+  }
+  await expect(gates.getByRole("checkbox", { name: "Globally allow server fixture" })).toBeChecked()
+
+  const search = page.getByRole("textbox", { name: "Search tools and servers" })
+  await search.fill("Three.js")
+  await expect(scenesGroup.getByRole("listitem")).toHaveCount(4)
+  await expect(polymarketGroup).not.toBeVisible()
+  await search.fill("Disabled connections")
+  await expect(gates.getByRole("checkbox", { name: "Globally allow server paused" })).toBeVisible()
+  await expect(
+    gates.getByRole("checkbox", { name: "Globally allow server fresh" }),
+  ).not.toBeVisible()
+  await search.clear()
+  await expect(scenesToggle).toHaveAttribute("aria-expanded", "true")
+  expect(state.writes).toEqual([])
+})
+
 test("duplicate tool names appear under both metadata servers and share existing name-based permissions", async ({
   page,
 }) => {

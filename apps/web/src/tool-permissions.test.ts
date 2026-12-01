@@ -255,6 +255,28 @@ describe("tool permission presentation and existing policy rules", () => {
     expect(toolPermissionGroups([], other)).toEqual([])
     expect(names).toEqual(["read", "mcp__fixture__new", "manual", "other-tool"])
   })
+  it("splits named built-in bundles from the rest of the built-in inventory", () => {
+    const polymarket = ["polymarket_discovery_query", "polymarket_handle"]
+    const threeScenes = ["create_three_scene", "read_three_scene"]
+    const builtInTools = ["read", ...polymarket, ...threeScenes]
+    const savedOnly = "polymarket_saved_only"
+    expect(
+      toolPermissionGroups([...builtInTools, savedOnly], {
+        ...inventory,
+        builtInTools,
+        builtInToolGroups: { polymarket, "three-scenes": threeScenes },
+      }),
+    ).toEqual([
+      { id: "built-in", label: "Built-in tools", names: ["read"] },
+      { id: "built-in:polymarket", label: "Polymarket", names: polymarket },
+      { id: "built-in:three-scenes", label: "Three.js scenes", names: threeScenes },
+      { id: "unknown", label: "Unknown source", names: [savedOnly] },
+    ])
+    expect(toolPermissionGroups(builtInTools, { ...inventory, builtInTools })).toEqual([
+      { id: "built-in", label: "Built-in tools", names: builtInTools },
+    ])
+  })
+
   it("does not infer source from tool prefixes or a legacy combined inventory", () => {
     expect(
       toolPermissionGroups(["mcp__missing__read", "read"], {

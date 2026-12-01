@@ -581,8 +581,7 @@ pre {
 .permission-scope p {
   margin: 4px 0 0;
 }
-.permission-group-heading,
-:where(.permission-section) > .permission-matrix-heading {
+.permission-group-heading {
   position: sticky;
   top: var(--permission-scope-height, 0px);
   z-index: 4;
@@ -1870,9 +1869,7 @@ html {
   .permission-section > .rt-Text {
     margin-block: 0;
   }
-  .permission-section > .permission-group,
-  .permission-section > .permission-list,
-  .permission-section > .permission-matrix-heading {
+  .permission-section > .permission-group {
     grid-column: 1 / -1;
   }
   .tool-permissions > .permission-section > .permission-group {

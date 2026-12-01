@@ -68,6 +68,7 @@ interface AdminServices {
   scenes?: SceneStore
   apply(): Promise<void>
   tools(): string[]
+  builtInToolGroups?: Inventory["builtInToolGroups"]
   toolAvailability?(): Promise<Inventory["toolAvailability"]>
   skills?(): Inventory["skills"]
   inspectDurable?(
@@ -888,6 +889,7 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
           ...new Set([...services.tools(), ...mcp.inventory().flatMap((entry) => entry.tools)]),
         ],
         builtInTools: services.tools(),
+        builtInToolGroups: services.builtInToolGroups,
         toolAvailability: await services.toolAvailability?.(),
         skills: services.skills?.(),
         providers: await providers.inventory(),

@@ -3,6 +3,7 @@ import { request } from "node:http"
 import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
+import { publicPolymarketToolNames } from "@narumitw/sumire-pi-polymarket"
 import { afterEach, expect, it, vi } from "vitest"
 import { createPolicyApplier, startAdmin } from "../src/admin/application.js"
 import { McpAdmin } from "../src/admin/mcp.js"
@@ -116,7 +117,25 @@ it("preserves observed metadata across repeated actual administration startup", 
             req.end()
           })
         const metadata = (id: number) => get(`/api/chats?id=${id}`)
-        expect(await get("/api/inventory")).toMatchObject({ skills: factory.skills })
+        expect(await get("/api/inventory")).toMatchObject({
+          skills: factory.skills,
+          builtInTools: expect.arrayContaining([
+            ...publicPolymarketToolNames,
+            "create_three_scene",
+            "read_three_scene",
+            "update_three_scene",
+            "unpublish_three_scene",
+          ]),
+          builtInToolGroups: {
+            polymarket: publicPolymarketToolNames,
+            "three-scenes": [
+              "create_three_scene",
+              "read_three_scene",
+              "update_three_scene",
+              "unpublish_three_scene",
+            ],
+          },
+        })
         expect(factory.skills).toContainEqual(expect.objectContaining({ name: "load-public-url" }))
         expect(await metadata(-100)).toEqual([
           expect.objectContaining({ name: expectedName, type: "supergroup" }),

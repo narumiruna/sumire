@@ -74,6 +74,11 @@ export interface Inventory {
   toolAvailability?: Record<string, ToolAvailability>
   skills?: { name: string; description: string }[]
   builtInTools?: string[]
+  /** Named subsets of the built-in inventory, not permission settings. */
+  builtInToolGroups?: {
+    polymarket: readonly string[]
+    "three-scenes": readonly string[]
+  }
   providers: {
     id: string
     name: string
