@@ -148,7 +148,14 @@ test("filters compose with search and do not overwrite expansion, capabilities, 
   await search.fill("unknown")
   await expect(page.getByText("No matching tools or servers.", { exact: true })).toBeVisible()
   await page.getByRole("button", { name: "Clear tool filters", exact: true }).click()
-  await expect(page.locator(".permission-group .permission-row:visible")).toHaveCount(0)
+  await expect(
+    page
+      .getByRole("region", { name: "Individual tool permissions", exact: true })
+      .getByRole("listitem"),
+  ).toHaveCount(0)
+  await expect(
+    page.getByRole("region", { name: "MCP server permissions", exact: true }).getByRole("listitem"),
+  ).toHaveCount(2)
   await page.getByRole("button", { name: "Expand all", exact: true }).click()
   await expect(
     page.getByRole("checkbox", { name: "Default chat permission for tool builtin_0", exact: true }),

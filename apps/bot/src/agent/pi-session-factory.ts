@@ -61,6 +61,7 @@ const soulSectionPlaceholder = "{{SOUL_SECTION}}"
 export interface PiSessionFactory {
   modelRuntime?: ModelRuntime
   toolNames?: string[]
+  builtInToolGroups?: Inventory["builtInToolGroups"]
   toolAvailability?(): Promise<Inventory["toolAvailability"]>
   skills?: { name: string; description: string }[]
   create(chatId: number): Promise<DurableSession>
@@ -152,11 +153,15 @@ export async function createPiSessionFactory(
       : []),
   ]
 
+  const builtInToolGroups = {
+    polymarket: publicPolymarketToolNames,
+    "three-scenes": threeSceneToolNames,
+  }
   const toolNames = [
     ...coding.map((tool) => tool.name),
     ...baseTools.map((tool) => tool.name),
-    ...publicPolymarketToolNames,
-    ...threeSceneToolNames,
+    ...builtInToolGroups.polymarket,
+    ...builtInToolGroups["three-scenes"],
     IMAGEGEN_TOOL,
     "codemode",
     "update_progress",
@@ -176,6 +181,7 @@ export async function createPiSessionFactory(
   return {
     modelRuntime,
     toolNames,
+    builtInToolGroups,
     skills,
     async toolAvailability() {
       return {
