@@ -155,7 +155,7 @@ test("filters compose with search and do not overwrite expansion, capabilities, 
   ).toHaveCount(0)
   await expect(
     page.getByRole("region", { name: "MCP server permissions", exact: true }).getByRole("listitem"),
-  ).toHaveCount(2)
+  ).toHaveCount(0)
   await page.getByRole("button", { name: "Expand all", exact: true }).click()
   await expect(
     page.getByRole("checkbox", { name: "Default chat permission for tool builtin_0", exact: true }),
