@@ -1,0 +1,115 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  color: #f2f5fa;
+  background: #101724;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  box-sizing: border-box;
+  max-inline-size: 74rem;
+  margin-inline: auto;
+  padding: clamp(0.75rem, 3vw, 2rem);
+}
+
+header {
+  margin-block-end: 1rem;
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  margin-block: 0.25rem 0;
+  font-size: clamp(1.5rem, 5vw, 2.5rem);
+  line-height: 1.15;
+}
+
+.eyebrow,
+#scene-description,
+#view-help {
+  color: #c3cedc;
+  line-height: 1.5;
+}
+
+.eyebrow {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+#scene-description {
+  margin-block: 0.75rem 0;
+  white-space: pre-wrap;
+}
+
+.viewport {
+  position: relative;
+  display: grid;
+  place-items: center;
+  block-size: clamp(15rem, 62vh, 44rem);
+  border: 1px solid #65758a;
+  border-radius: 0.75rem;
+  background: #1b2535;
+}
+
+canvas {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: inherit;
+  cursor: grab;
+  touch-action: none;
+}
+
+canvas:active {
+  cursor: grabbing;
+}
+
+#status {
+  margin: 1rem;
+  text-align: center;
+}
+
+#view-actions {
+  margin-block-start: 1rem;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+button {
+  min-block-size: 2.75rem;
+  padding: 0.375rem 0.875rem;
+  border: 1px solid #65758a;
+  border-radius: 0.5rem;
+  color: inherit;
+  background: #253349;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #354861;
+}
+
+:focus-visible {
+  outline: 3px solid #b4dcff;
+  outline-offset: 3px;
+}
+
+#view-help {
+  margin-block: 0.75rem 0;
+  font-size: 0.875rem;
+}
+
+@media (max-width: 36rem) {
+  .viewport {
+    block-size: clamp(15rem, 100vw, 30rem);
+  }
+}

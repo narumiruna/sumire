@@ -24,6 +24,7 @@ import { IssueError, IssueStore } from "@narumitw/sumire-issues/store"
 import { effectivePolicy, policySchema } from "@narumitw/sumire-policy"
 import { z } from "zod"
 import type { IssueAnalysisRuntime } from "../issues/runtime.js"
+import type { SceneStore } from "../scenes/store.js"
 import { scheduleCreation, scheduleDeletion, scheduleMutation } from "../schedules/schema.js"
 import { ScheduleStore } from "../schedules/store.js"
 import { accessTokenPattern, ChatAccess } from "./access.js"
@@ -47,6 +48,15 @@ import type { McpAdmin } from "./mcp.js"
 import type { ProviderAdmin } from "./providers.js"
 import type { RuntimeConfigAdmin } from "./runtime-config.js"
 import { AdminError, type AdminStore, digest, sessionMaxAgeMs } from "./store.js"
+import {
+  isAdminThreeScenePath,
+  isPublicThreeScenePath,
+  listThreeScenes,
+  publicThreeScene,
+  setPublicThreeSceneHeaders,
+  setThreeSceneVisibility,
+  threeSceneVisibilityId,
+} from "./three-scenes.js"
 
 interface AdminServices {
   store: AdminStore
@@ -55,6 +65,7 @@ interface AdminServices {
   runtime?: RuntimeConfigAdmin
   github?: GitHubAuth
   analysis?: IssueAnalysisRuntime
+  scenes?: SceneStore
   apply(): Promise<void>
   tools(): string[]
   toolAvailability?(): Promise<Inventory["toolAvailability"]>
@@ -130,6 +141,27 @@ async function oauthForm(req: IncomingMessage) {
 const reply = (res: ServerResponse, status: number, value: unknown) => {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8" })
   res.end(JSON.stringify(value))
+}
+
+async function serveAsset(res: ServerResponse, directory: string, name: string) {
+  const file = path.join(directory, name)
+  const metadata = await stat(file).catch((error: unknown) => {
+    if (error && typeof error === "object" && "code" in error && error.code === "ENOENT")
+      throw new AdminError(404, "Not found")
+    throw error
+  })
+  if (metadata.size > 4 * 1024 * 1024) throw new AdminError(500, "Asset exceeds limit")
+  const data = await readFile(file)
+  res.writeHead(200, {
+    "content-type": name.endsWith(".js")
+      ? "text/javascript"
+      : name.endsWith(".css")
+        ? "text/css"
+        : name.endsWith(".svg")
+          ? "image/svg+xml"
+          : "text/html; charset=utf-8",
+  })
+  res.end(data)
 }
 
 export function createAdminServer(config: AdminConfig, services: AdminServices) {
@@ -212,14 +244,26 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
   let closing: Promise<void> | undefined
   server.keepAliveTimeout = 5000
   async function handle(req: IncomingMessage, res: ServerResponse) {
-    if (stopping) throw new AdminError(503, "Server is stopping")
     const url = new URL(req.url ?? "/", config.origin)
     const method = req.method ?? "GET"
+    const isPublicScene = isPublicThreeScenePath(url.pathname)
+    if (isPublicScene) setPublicThreeSceneHeaders(res)
+    if (stopping) throw new AdminError(503, "Server is stopping")
     if (url.origin !== config.origin || req.headers.host !== new URL(config.origin).host)
       throw new AdminError(400, "Invalid host")
+    if (isPublicScene && method !== "GET") {
+      res.setHeader("allow", "GET")
+      throw new AdminError(405, "Method not allowed")
+    }
     if (!["GET", "POST", "PUT", "DELETE"].includes(method))
       throw new AdminError(405, "Method not allowed")
     limited(`all:${req.socket.remoteAddress}`, 240)
+    if (isPublicScene) {
+      const { data, spec } = publicThreeScene(services.scenes, url)
+      if (data) reply(res, 200, spec)
+      else await serveAsset(res, config.assets, "three.html")
+      return
+    }
     if (url.pathname === "/healthz" && method === "GET") {
       reply(res, 200, { ok: true })
       return
@@ -381,24 +425,7 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
       const name = url.pathname === "/" ? "index.html" : url.pathname.slice(1)
       if (!/^(index\.html|assets\/[A-Za-z0-9_.-]+\.(js|css|svg))$/.test(name))
         throw new AdminError(404, "Not found")
-      const file = path.join(config.assets, name)
-      const metadata = await stat(file).catch((error: unknown) => {
-        if (error && typeof error === "object" && "code" in error && error.code === "ENOENT")
-          throw new AdminError(404, "Not found")
-        throw error
-      })
-      if (metadata.size > 4 * 1024 * 1024) throw new AdminError(500, "Asset exceeds limit")
-      const data = await readFile(file)
-      res.writeHead(200, {
-        "content-type": name.endsWith(".js")
-          ? "text/javascript"
-          : name.endsWith(".css")
-            ? "text/css"
-            : name.endsWith(".svg")
-              ? "image/svg+xml"
-              : "text/html; charset=utf-8",
-      })
-      res.end(data)
+      await serveAsset(res, config.assets, name)
       return
     }
     const sessionToken = readCookie(req, "__Host-sumire-session")
@@ -416,6 +443,27 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
       if (req.headers.origin !== config.origin || req.headers["x-csrf-token"] !== session.csrf)
         throw new AdminError(403, "Request verification failed")
       limited(`write:${owner}`, 60)
+    }
+    if (isAdminThreeScenePath(url.pathname)) {
+      const scenes = services.scenes
+      if (!scenes) throw new AdminError(503, "Scene storage is unavailable")
+      if (url.pathname === "/api/three-scenes") {
+        if (method !== "GET") throw new AdminError(405, "Method not allowed")
+        reply(res, 200, listThreeScenes(scenes, config.origin, url.searchParams))
+      } else {
+        const id = threeSceneVisibilityId(url.pathname)
+        if (method !== "PUT") throw new AdminError(405, "Method not allowed")
+        if (url.search)
+          throw new AdminError(400, "Scene visibility does not support query parameters")
+        const input = await body(req, 1024)
+        assertCurrentSession()
+        reply(
+          res,
+          200,
+          setThreeSceneVisibility(scenes, store, session.actor, config.origin, id, input),
+        )
+      }
+      return
     }
     const scheduleRoute =
       /^\/api\/schedules(?:\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}))?$/.exec(

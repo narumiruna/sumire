@@ -25,6 +25,7 @@ import type { AdminStore } from "../admin/store.js"
 import type { Settings } from "../config/settings.js"
 import type { Logger } from "../logging.js"
 import { buildMorselTools, createMorselPublisher } from "../morsel.js"
+import type { SceneStore } from "../scenes/store.js"
 import { ChannelImageIndex } from "../telegram/channel-images.js"
 import { createBotUrlLoader } from "../url-loader.js"
 import { traceUrlLoad } from "../url-telemetry.js"
@@ -38,6 +39,7 @@ import { migrateCodemodeStores } from "./durable/migration.js"
 import { createProgressExtension } from "./durable/progress.js"
 import { DurableSession } from "./durable/session.js"
 import { BotSessionDoc } from "./durable/state.js"
+import { createThreeSceneTools, threeSceneToolNames } from "./durable/three-scenes.js"
 import { adaptTool, collectTools, isCodemodeCallable, nativeCodingTools } from "./durable/tools.js"
 import { GondolinSandbox, guestWorkdir, SandboxCapacity } from "./gondolin.js"
 import { gondolinCodingTools } from "./gondolin-tools.js"
@@ -82,7 +84,13 @@ export type CodingExecutionFactory = (options: {
 export async function createPiSessionFactory(
   settings: Settings,
   logger: Logger,
-  control: { store: AdminStore; mcp: McpAdmin; runtime?: RuntimeConfigReader; github?: GitHubAuth },
+  control: {
+    store: AdminStore
+    mcp: McpAdmin
+    runtime?: RuntimeConfigReader
+    github?: GitHubAuth
+    scenes?: SceneStore
+  },
   channelImages = new ChannelImageIndex(settings.botSessionLogDir, logger),
   modelRuntimeOverride?: ModelRuntime,
   executionFactory?: CodingExecutionFactory,
@@ -133,6 +141,8 @@ export async function createPiSessionFactory(
   const coding = await nativeCodingTools()
   const capacity = new SandboxCapacity()
   const morselPublisher = createMorselPublisher(settings, control.runtime)
+  const sceneStore =
+    new URL(settings.admin.origin).protocol === "https:" ? control.scenes : undefined
   const baseTools = [
     urlTool,
     createVariableTool(control.runtime),
@@ -146,11 +156,15 @@ export async function createPiSessionFactory(
     ...coding.map((tool) => tool.name),
     ...baseTools.map((tool) => tool.name),
     ...publicPolymarketToolNames,
+    ...threeSceneToolNames,
     IMAGEGEN_TOOL,
     "codemode",
     "update_progress",
   ]
-  control.store.registerTools([IMAGEGEN_TOOL, "read_variable", "publish_markdown_to_morsel"], false)
+  control.store.registerTools(
+    [IMAGEGEN_TOOL, "read_variable", "publish_markdown_to_morsel", ...threeSceneToolNames],
+    false,
+  )
   control.store.registerTools(toolNames)
   logger.info("Bot instructions loaded", {
     "event.name": "pi.instructions.loaded",
@@ -166,6 +180,17 @@ export async function createPiSessionFactory(
     async toolAvailability() {
       return {
         [IMAGEGEN_TOOL]: await getImagegenAvailability(modelRuntime),
+        ...Object.fromEntries(
+          threeSceneToolNames.map((name) => [
+            name,
+            {
+              available: Boolean(sceneStore),
+              reason: sceneStore
+                ? "The scene store and HTTPS public origin are configured."
+                : "Requires the scene store and an HTTPS ADMIN_ORIGIN.",
+            },
+          ]),
+        ),
         publish_markdown_to_morsel: {
           available: morselPublisher.isConfigured,
           reason: morselPublisher.isConfigured
@@ -322,6 +347,11 @@ export async function createPiSessionFactory(
         control.store.allowsTool(chatId, tool.name),
       )
       const chatBaseTools = [...baseTools, ...polymarket.tools].filter(allowed).map(guard)
+      const sceneTools = sceneStore
+        ? createThreeSceneTools(sceneStore, settings.admin.origin, chatId, authorize).filter(
+            (tool) => control.store.allowsTool(chatId, tool.name),
+          )
+        : []
       const nativeTools = [...chatBaseTools]
       let mcpTools: import("./durable/tools.js").NativeTool[] = []
       let currentGenerations: Record<string, string> = {}
@@ -332,7 +362,10 @@ export async function createPiSessionFactory(
         nativeTools.splice(0, nativeTools.length, ...chatBaseTools, ...mcpTools)
         currentGenerations = Object.fromEntries([
           ...chatCoding.map((tool) => [tool.name, `coding-v2:${tool.name}`]),
-          ...chatBaseTools.map((tool) => [tool.name, `capability-v1:${tool.name}`]),
+          ...[...chatBaseTools, ...sceneTools].map((tool) => [
+            tool.name,
+            `capability-v1:${tool.name}`,
+          ]),
           ...mcpTools.map((tool) => [tool.name, randomUUID()]),
         ])
       }
@@ -417,7 +450,7 @@ export async function createPiSessionFactory(
       registry.install(
         defineExtension({
           name: "sumire",
-          tools: [...chatCoding, ...chatBaseTools.map(adaptTool)].map(guardedTool),
+          tools: [...chatCoding, ...chatBaseTools.map(adaptTool), ...sceneTools].map(guardedTool),
           sections: [
             section("system", () => systemPrompt, { tag: false }),
             section("tool_access", ({ agent }) => {

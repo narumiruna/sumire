@@ -11,7 +11,12 @@ import {
 } from "@earendil-works/pi-durable"
 import { assistantText, checkpointId } from "./entries.js"
 import type { GeneratedMedia, GeneratedMediaFiles } from "./media.js"
-import { OutboxDoc, type PendingResponse, type ResponseDelivery } from "./state.js"
+import {
+  captureSceneAnswer,
+  OutboxDoc,
+  type PendingResponse,
+  type ResponseDelivery,
+} from "./state.js"
 
 export type DurableAnswer = {
   text: string
@@ -345,8 +350,10 @@ export class DurableOutbox {
           : undefined
       const entry = native?.conversationId === pending.conversationId ? native : undefined
       // The native terminal submission is authoritative, including for old, incorrect caches.
-      if (entry) current.answerEntryId = entry.id
-      else if (settled) delete current.answerEntryId
+      if (entry) {
+        await captureSceneAnswer(tx, current, entry.id)
+        current.answerEntryId = entry.id
+      } else if (settled) delete current.answerEntryId
       // If the native submission is missing, retain the invalid cache only to prevent replay.
       // It is never used as an answer or a reply checkpoint.
       return entry
@@ -369,7 +376,10 @@ export class DurableOutbox {
   async captureAnswer(requestId: string, entryId: EntryId): Promise<void> {
     await this.harness.commit(async (tx) => {
       const pending = (await tx.doc(OutboxDoc)).pending.find((item) => item.requestId === requestId)
-      if (pending) pending.answerEntryId = entryId
+      if (pending) {
+        await captureSceneAnswer(tx, pending, entryId)
+        pending.answerEntryId = entryId
+      }
     }, context)
   }
 }

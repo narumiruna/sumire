@@ -12,6 +12,7 @@ Start with `../pi-session-factory.ts` for runtime construction and `session.ts` 
 | `tools.ts` | Native tool construction and tool result adaptation. |
 | `codemode.ts` | Host authorization, tool selection, and execution deadlines around native codemode. |
 | `progress.ts` | Durable progress document updates and model-facing progress context. |
+| `three-scenes.ts` | Scene tools scoped to one live Telegram input and its authorized scene binding. |
 | `migration.ts` | Legacy codemode store migration, fork restoration, and interrupted-call compatibility. |
 
 ## Ownership and Ordering
@@ -84,8 +85,14 @@ flowchart TD
 - Conversation and entry IDs belong to their chat's storage. Resolve checkpoints through the owning chat and session identity, not a numeric ID alone.
 - The factory creates chat-specific registries, permission guards, and MCP connections. Recovery must apply current authorization and capability identity before executing stored work.
 - One active Harness owns each logical storage. Creation, inspection, recovery eviction, reset, and shutdown must coordinate through the existing session registry. Close the old owner before acquiring its replacement. SQLite transaction locks are not Pi scheduler coordination.
-- Ordinary shutdown preserves admitted work in every conversation. `/cancel` withdraws all target-chat work, including main, branches, articles, pending inputs, and article source loads; `/reset` also removes that chat's stored state and reply index. Neither command affects a peer chat. Global administration invalidation still cancels cached work across chats.
+- Ordinary shutdown preserves admitted work in every conversation. `/cancel` withdraws all target-chat work, including main, branches, articles, pending inputs, and article source loads; `/reset` also removes that chat's stored state and reply index. Neither command affects a peer chat. Published 3D scenes are outside chat storage and survive both commands. Global administration invalidation still cancels cached work across chats.
 - Separate databases do not themselves isolate process memory, credentials, or host failures. Coding tools now use the separate [Gondolin boundary](../../../../../docs/gondolin-sandbox.md); host capabilities and MCP remain trusted. Do not run multiple bot replicas against the same state directory.
+
+### 3D scene binding
+
+The Telegram adapter records the authenticated sender and topic on the pending delivery. A scene tool requires its own live tool slot and one placed input with that request ID; a model-supplied actor, a queued steer, or a saved link alone cannot select a scene. Store committed scene references with the exact native answer before transport delivery (including recovery). A reply fork uses that answer binding, not the source conversation's current scene. A private continuation can select one unambiguous scene in its own conversation and topic.
+
+Scene data and visibility live in the separate `three-scenes.sqlite` state file. A create receipt keyed by the admitted request recovers an already committed publication without giving it another ID. Mutations are unsafe to replay. Delivery acknowledgement does not change the public scene.
 
 ### Reasons and Alternatives
 

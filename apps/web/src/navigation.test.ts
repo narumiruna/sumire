@@ -28,6 +28,7 @@ const taskLabels = {
   "GitHub mentions": "GitHub mentions",
   Schedule: "Schedule",
   Issues: "Issues",
+  "3D scenes": "3D scenes",
   Audit: "Audit log",
 } satisfies Record<Page, string>
 
@@ -97,6 +98,7 @@ describe("admin navigation", () => {
       "GitHub mentions",
       "Schedule",
       "Issues",
+      "3D scenes",
       "Audit",
     ]
     expect(links).toHaveLength(pages.length)

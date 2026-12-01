@@ -37,6 +37,7 @@ export const pages = [
   "GitHub mentions",
   "Schedule",
   "Issues",
+  "3D scenes",
   "Audit",
 ] as const
 export type Page = (typeof pages)[number]
@@ -113,6 +114,7 @@ const pageIcons = {
   "GitHub mentions": GitHubLogoIcon,
   Schedule: CalendarIcon,
   Issues: ChatBubbleIcon,
+  "3D scenes": CubeIcon,
   Audit: ActivityLogIcon,
 } satisfies Record<Page, typeof ChatBubbleIcon>
 export const pageTitles = {
@@ -127,6 +129,7 @@ export const pageTitles = {
   "GitHub mentions": "nav.github",
   Schedule: "nav.schedule",
   Issues: "nav.issues",
+  "3D scenes": "nav.threeScenes",
   Audit: "nav.audit",
 } as const satisfies Record<Page, MessageKey>
 /** Translate presentation only; URL identifiers remain stable. */
@@ -145,6 +148,7 @@ const navigationOrder: readonly Page[] = [
   "GitHub mentions",
   "Schedule",
   "Issues",
+  "3D scenes",
   "Audit",
 ]
 const technicalDescriptions: Partial<Record<Page, MessageKey>> = {

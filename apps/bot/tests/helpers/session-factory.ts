@@ -9,6 +9,7 @@ import { nativeCodingTools } from "../../src/agent/durable/tools.js"
 import { createPiSessionFactory } from "../../src/agent/pi-session-factory.js"
 import type { Settings } from "../../src/config/settings.js"
 import type { Logger } from "../../src/logging.js"
+import type { SceneStore } from "../../src/scenes/store.js"
 import type { ChannelImageIndex } from "../../src/telegram/channel-images.js"
 import { TestAdminStore } from "./admin-store.js"
 
@@ -22,6 +23,7 @@ export async function createTestSessionFactory(
     mcp: McpAdmin
     runtime?: RuntimeConfigAdmin
     github?: GitHubAuth
+    scenes?: SceneStore
   },
 ) {
   // Legacy harness/transport fixtures deliberately keep local execution.
