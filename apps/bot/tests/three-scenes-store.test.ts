@@ -202,3 +202,30 @@ it("uses indexed keyset order with a stable ID tie-breaker and filters before pa
     updatedAt: new Date(now).toISOString(),
   })
 })
+
+it("persists and edits extended scene data without changing owner, URL, or visibility rules", () => {
+  const spec = {
+    ...house,
+    shadows: true,
+    objects: [
+      {
+        ...house.objects[0],
+        shape: "mesh",
+        geometry: { positions: [-0.5, -0.5, 0, 0.5, -0.5, 0, 0, 0.5, 0], indices: [0, 1, 2] },
+        material: { model: "physical", roughness: 0.5 },
+        spin: { axis: "y", speed: 0.3 },
+      },
+    ],
+  }
+  const created = scenes.create(owner, spec, "extended-create")
+  expect(scenes.readPublic(created.id)).toEqual(spec)
+  const updated = {
+    ...spec,
+    objects: [{ shape: "cone", position: [0, 1, 0], size: [2, 2, 2], color: "#aabbcc" }],
+  }
+  expect(scenes.update(owner, created.id, 1, updated, "extended-edit").revision).toBe(2)
+  expect(scenes.readOwned(owner, created.id)?.spec).toEqual(updated)
+  scenes.unpublish(owner, created.id, "extended-hide")
+  expect(scenes.readPublic(created.id)).toBeUndefined()
+  expect(scenes.readOwned(owner, created.id)?.spec).toEqual(updated)
+})

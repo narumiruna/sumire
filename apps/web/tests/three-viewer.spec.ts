@@ -184,3 +184,55 @@ test("shows unavailable when the public data endpoint returns 404", async ({ pag
   await expect(page.getByRole("status")).toHaveText("This scene is not available.")
   await expect(page.locator("canvas")).toBeHidden()
 })
+
+test("renders extended scene features and lets reduced-motion users opt into animation", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  const extended: ThreeSceneSpec = {
+    ...cabin,
+    shadows: true,
+    fog: { color: "#839daf", near: 20, far: 100 },
+    lights: [{ type: "point", position: [2, 3, 4], color: "#ffddaa", intensity: 3 }],
+    objects: [
+      {
+        shape: "cone",
+        position: [-1, 1, 0],
+        size: [2, 2, 2],
+        color: "#abcdee",
+        material: { model: "standard", roughness: 0.5 },
+      },
+      {
+        shape: "torus",
+        position: [1.5, 1, 0],
+        size: [1, 1, 0.4],
+        color: "#ff9944",
+        material: { model: "physical", metalness: 0.5, clearcoat: 1 },
+        spin: { axis: "y", speed: 1 },
+      },
+      {
+        shape: "mesh",
+        position: [0, 0.4, 1],
+        size: [1, 1, 1],
+        color: "#ffffff",
+        geometry: {
+          positions: [-0.5, -0.5, 0, 0.5, -0.5, 0, 0, 0.5, 0],
+          indices: [0, 1, 2],
+          colors: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        },
+        material: { model: "basic", doubleSided: true },
+      },
+    ],
+  }
+  const { unexpectedRequests } = await serveViewer(page, () => extended)
+  await page.goto(scenePath)
+  await expect(page.locator("canvas")).toBeVisible()
+  const play = page.getByRole("button", { name: "Play animation" })
+  await expect(play).toHaveAttribute("aria-pressed", "false")
+  await play.click()
+  const pause = page.getByRole("button", { name: "Pause animation" })
+  await expect(pause).toHaveAttribute("aria-pressed", "true")
+  await pause.click()
+  await expect(play).toHaveAttribute("aria-pressed", "false")
+  expect(unexpectedRequests).toEqual([])
+})

@@ -1,21 +1,19 @@
-import type { ThreeSceneSpec } from "@narumitw/sumire-contracts/three-scenes"
+import { type ThreeSceneSpec, threeSceneSpecSchema } from "@narumitw/sumire-contracts/three-scenes"
 import {
   AmbientLight,
-  BoxGeometry,
   Color,
-  CylinderGeometry,
   DirectionalLight,
-  ExtrudeGeometry,
-  Mesh,
-  MeshLambertMaterial,
+  Fog,
+  HemisphereLight,
   PerspectiveCamera,
-  Scene,
-  Shape,
-  SphereGeometry,
+  PointLight,
+  SpotLight,
+  Timer,
   Vector3,
   WebGLRenderer,
 } from "three"
 import { OrbitControls } from "three/addons/controls/OrbitControls.js"
+import { buildSceneObjects } from "./three-scene-objects.js"
 import "./three-viewer.css"
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -42,22 +40,6 @@ function showView() {
   status.hidden = true
 }
 
-function createGeometries() {
-  // A centered gable prism with its ridge along the depth (Z) axis.
-  const roof = new Shape()
-  roof.moveTo(-0.5, -0.5)
-  roof.lineTo(0, 0.5)
-  roof.lineTo(0.5, -0.5)
-  roof.closePath()
-
-  return {
-    box: new BoxGeometry(1, 1, 1),
-    sphere: new SphereGeometry(0.5, 32, 16),
-    cylinder: new CylinderGeometry(0.5, 0.5, 1, 32),
-    roof: new ExtrudeGeometry(roof, { depth: 1, bevelEnabled: false }).translate(0, 0, -0.5),
-  }
-}
-
 function getWebGL2Context() {
   try {
     return canvas.getContext("webgl2", { alpha: false, antialias: true })
@@ -70,24 +52,58 @@ function renderScene(data: ThreeSceneSpec, context: WebGL2RenderingContext) {
   const renderer = new WebGLRenderer({ canvas, context })
   const scene = new Scene()
   scene.background = new Color(data.background)
+  if (data.fog) scene.fog = new Fog(data.fog.color, data.fog.near, data.fog.far)
+  renderer.shadowMap.enabled = data.shadows ?? false
   scene.add(new AmbientLight(0xffffff, data.light?.ambient ?? 0.8))
   const sun = new DirectionalLight(0xffffff, data.light?.directional ?? 2)
   sun.position.set(...(data.light?.position ?? [5, 10, 7]))
   scene.add(sun)
 
   const target = new Vector3(...data.camera.target)
-  const geometries = createGeometries()
+  const objects = buildSceneObjects(data)
+  scene.add(objects.content)
   let radius = 0
   for (const object of data.objects) {
-    const mesh = new Mesh(
-      geometries[object.shape],
-      new MeshLambertMaterial({ color: object.color }),
+    radius = Math.max(
+      radius,
+      new Vector3(...object.position).distanceTo(target) + new Vector3(...object.size).length() / 2,
     )
-    mesh.position.set(...object.position)
-    mesh.scale.set(...object.size)
-    if (object.rotation) mesh.rotation.set(...object.rotation)
-    scene.add(mesh)
-    radius = Math.max(radius, mesh.position.distanceTo(target) + mesh.scale.length() / 2)
+  }
+  sun.target.position.copy(target)
+  scene.add(sun.target)
+  if (data.shadows) {
+    sun.castShadow = true
+    sun.shadow.mapSize.set(1024, 1024)
+    const extent = Math.max(1, Math.min(radius, 100))
+    Object.assign(sun.shadow.camera, {
+      left: -extent,
+      right: extent,
+      top: extent,
+      bottom: -extent,
+      near: 0.1,
+      far: Math.max(10, sun.position.distanceTo(target) + radius * 2),
+    })
+    sun.shadow.normalBias = 0.03
+  }
+  for (const input of data.lights ?? []) {
+    const light =
+      input.type === "hemisphere"
+        ? new HemisphereLight(input.color, input.groundColor ?? "#445566", input.intensity)
+        : input.type === "spot"
+          ? new SpotLight(
+              input.color,
+              input.intensity,
+              input.distance ?? 100,
+              input.angle ?? Math.PI / 4,
+              0.3,
+            )
+          : new PointLight(input.color, input.intensity, input.distance ?? 100)
+    light.position.set(...input.position)
+    if (light instanceof SpotLight) {
+      light.target.position.set(...(input.target ?? data.camera.target))
+      scene.add(light.target)
+    }
+    scene.add(light)
   }
 
   const camera = new PerspectiveCamera()
@@ -159,8 +175,56 @@ function renderScene(data: ThreeSceneSpec, context: WebGL2RenderingContext) {
 
   resize()
   controls.addEventListener("change", draw)
-  new ResizeObserver(resize).observe(viewport)
+  const observer = new ResizeObserver(resize)
+  observer.observe(viewport)
   window.addEventListener("resize", resize)
+
+  const motion = element<HTMLButtonElement>("toggle-motion")
+  const preference = matchMedia("(prefers-reduced-motion: reduce)")
+  const timer = new Timer()
+  timer.connect(document)
+  let elapsed = 0
+  let playing = false
+  motion.hidden = !objects.animated
+  const setMotion = (enabled: boolean) => {
+    playing = enabled && objects.animated
+    motion.setAttribute("aria-pressed", String(playing))
+    motion.textContent = playing ? "Pause animation" : "Play animation"
+    timer.update()
+    renderer.setAnimationLoop(
+      playing
+        ? () => {
+            timer.update()
+            elapsed += Math.min(timer.getDelta(), 0.1)
+            objects.update(elapsed)
+            draw()
+          }
+        : null,
+    )
+    draw()
+  }
+  motion.addEventListener("click", () => setMotion(!playing))
+  const reducedMotion = () => {
+    if (preference.matches) setMotion(false)
+  }
+  preference.addEventListener("change", reducedMotion)
+  setMotion(!preference.matches)
+  window.addEventListener(
+    "pagehide",
+    (event) => {
+      if (event.persisted) return
+      renderer.setAnimationLoop(null)
+      observer.disconnect()
+      window.removeEventListener("resize", resize)
+      preference.removeEventListener("change", reducedMotion)
+      controls.dispose()
+      timer.dispose()
+      objects.dispose()
+      sun.shadow.dispose()
+      renderer.dispose()
+    },
+    { once: true },
+  )
   showView()
 }
 
@@ -184,8 +248,8 @@ async function loadScene() {
       return
     }
     if (!response.ok) throw new Error("Could not fetch scene data")
-    // The public endpoint validates the scene before returning it.
-    const data: ThreeSceneSpec = await response.json()
+    // Validate again before allocating geometry or using renderer properties.
+    const data = threeSceneSpecSchema.parse(await response.json())
     document.title = `${data.title} | Sumire`
     element("scene-title").textContent = data.title
     const description = element("scene-description")
