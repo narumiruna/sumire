@@ -1,0 +1,19 @@
+{
+  "arch": "x86_64",
+  "distro": "alpine",
+  "alpine": {
+    "version": "3.23.7",
+    "kernelPackage": "linux-virt",
+    "kernelImage": "vmlinuz-virt",
+    "rootfsPackages": ["linux-virt", "nodejs", "font-dejavu"],
+    "initramfsPackages": [],
+    "krunfwVersion": "v5.2.1"
+  },
+  "rootfs": { "label": "sumire-render" },
+  "postBuild": {
+    "copy": [
+      { "src": "/three-render", "dest": "/opt/worker" },
+      { "src": "/three-browser", "dest": "/" }
+    ]
+  }
+}

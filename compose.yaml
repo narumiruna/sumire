@@ -33,12 +33,36 @@ services:
       - ./mcp.docker.json:/app/mcp.json:ro
       - events:/app/.events
       - state:/app/.telegramagent
+      - three-project-public:/var/lib/sumire-three-projects
       # Retain the old cache for matching-image rollback; ONNX weights use a new volume.
       - whisper-cache:/app/.cache/whisper
       - transformers-cache:/app/.cache/transformers
       - gondolin-cache:/app/.cache/gondolin
 
+  three-projects:
+    profiles: [three-projects]
+    image: sumire:local
+    pull_policy: never
+    entrypoint: ["node", "/app/apps/bot/dist/three-projects/display-cli.js"]
+    environment:
+      THREE_PROJECTS_BASE_DOMAIN: ${THREE_PROJECTS_BASE_DOMAIN:-}
+    ports:
+      - "127.0.0.1:17467:17467"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    restart: unless-stopped
+    networks: [three-project-display]
+    volumes:
+      - three-project-public:/var/lib/sumire-three-projects:ro
+
+networks:
+  three-project-display: {}
+
 volumes:
+  three-project-public:
   workdir:
   events:
   state:

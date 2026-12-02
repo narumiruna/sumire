@@ -37,6 +37,9 @@ import { MarketDataInputError, queryMarketDataMessages } from "../market-data/qu
 import { createMorselPublisher, MorselPublishError, type MorselPublisher } from "../morsel.js"
 import { ScheduleStore } from "../schedules/store.js"
 import { ScheduleWorker } from "../schedules/worker.js"
+import { assertThreeProjectAccess } from "../three-projects/access.js"
+import type { ThreeProjectStore } from "../three-projects/store.js"
+import type { ProjectOwner } from "../three-projects/types.js"
 import { createBotUrlLoader } from "../url-loader.js"
 import { singleUrlFingerprint, traceUrlLoad } from "../url-telemetry.js"
 import { type AbortButton, registerAbortButtons } from "./abort-button.js"
@@ -74,6 +77,7 @@ import {
 } from "./progress.js"
 import { recoverTelegramResponses } from "./recovery.js"
 import { runScheduledTask } from "./scheduled-task.js"
+import { deliverThreeProjectPreview, registerThreeProjectCallbacks } from "./three-projects.js"
 
 export interface TelegramAgentBot {
   bot: Bot
@@ -93,6 +97,7 @@ interface TelegramBotDependencies {
   audioTranscriber?: AudioTranscriber
   articleUrlLoader?: PublicUrlLoader
   channelImages?: ChannelImageIndex
+  projectStore?: ThreeProjectStore
 }
 
 type RequestOutcome = {
@@ -358,6 +363,11 @@ export function createTelegramAgentBot(
       },
     )
   })
+
+  const projects = dependencies.projectStore
+  const authorizeProject = (owner: ProjectOwner) =>
+    assertThreeProjectAccess(dependencies.control, owner)
+  if (projects) registerThreeProjectCallbacks(bot, projects, authorizeProject, logger)
 
   const createAbortButton = registerAbortButtons(bot, {
     allows: (chatId) => dependencies.control.allows(chatId),
@@ -1201,6 +1211,14 @@ export function createTelegramAgentBot(
             hasReply: message?.reply_to_message !== undefined,
           }
         : undefined
+    const projectReply = message && repliedBotMessageId(message, context.me.id)
+    const projectAdmission =
+      projects && sceneActor?.userId === chatId && context.chat?.type === "private"
+        ? {
+            userId: sceneActor.userId,
+            ...(projectReply ? { replyToBotMessageId: projectReply } : {}),
+          }
+        : undefined
     const replyOptions = {
       ...(sourceMessageId
         ? {
@@ -1385,6 +1403,7 @@ export function createTelegramAgentBot(
                 }
               : {}),
             ...(sceneActor && routing !== "article" ? { sceneActor } : {}),
+            ...(projectAdmission ? { projectAdmission } : {}),
             ...(submissionIntent ? { intent: submissionIntent } : {}),
             ...(routing ? { routing } : {}),
             ...(replyToMessageId !== undefined ? { replyToMessageId } : {}),
@@ -1483,6 +1502,25 @@ export function createTelegramAgentBot(
         finalizingBotReplies.set(chatId, finalizing)
       }
       const resultDeliveryMode = result.kind === "completed" ? finalDeliveryMode : "default"
+      let projectPreviewMessageId: number | undefined
+      if (
+        projects &&
+        result.kind === "completed" &&
+        result.projectPreview &&
+        result.checkpoint &&
+        sourceMessageId
+      ) {
+        projectPreviewMessageId = await deliverThreeProjectPreview(
+          context,
+          projects,
+          { userId: result.projectPreview.userId, chatId },
+          result.projectPreview.id,
+          sourceMessageId,
+          isCurrent,
+          authorizeProject,
+        )
+        if (projectPreviewMessageId === undefined) result.text = "Three.js 預覽已失效，請重新建置。"
+      }
       if (
         result.kind === "completed" &&
         result.media?.length &&
@@ -1490,13 +1528,11 @@ export function createTelegramAgentBot(
         sourceMessageId
       ) {
         try {
-          if (retainedProgressMessageId !== undefined)
-            await sessions.recordDelivery(
-              chatId,
-              result.checkpoint,
-              [retainedProgressMessageId],
-              false,
-            )
+          const additionalMessages = [retainedProgressMessageId, projectPreviewMessageId].filter(
+            (id): id is number => id !== undefined,
+          )
+          if (additionalMessages.length)
+            await sessions.recordDelivery(chatId, result.checkpoint, additionalMessages, false)
           const outcome = await deliverGeneratedResponse(
             context,
             sessions,
@@ -1627,11 +1663,11 @@ export function createTelegramAgentBot(
         await sessions.recordDelivery(
           chatId,
           result.checkpoint,
-          retainedProgressMessageId !== undefined
-            ? [retainedProgressMessageId, status.message_id]
-            : previousStatusId === undefined
-              ? [status.message_id]
-              : [previousStatusId, status.message_id],
+          [
+            retainedProgressMessageId ?? previousStatusId,
+            status.message_id,
+            projectPreviewMessageId,
+          ].filter((id): id is number => id !== undefined),
         )
       }
       if (deliveryResult === "unavailable")
@@ -1747,6 +1783,7 @@ export function createTelegramAgentBot(
       generation: (submissionGenerations.get(chatId)?.generation ?? 0) + 1,
       reason,
     })
+    if (projects && chatId > 0) projects.invalidate({ userId: chatId, chatId })
     for (const controller of activeArticleLoads.get(chatId) ?? []) controller.abort()
     for (const controller of activeAudioLoads.get(chatId) ?? []) controller.abort()
     const { gate, release } = submissionGate(chatId, Promise.resolve())
@@ -1811,6 +1848,7 @@ export function createTelegramAgentBot(
           delivery,
           (await dependencies.recoverChats()).filter((id) => dependencies.control.allows(id)),
           logger,
+          projects ? { store: projects, authorize: authorizeProject } : undefined,
         )
       if (stopping) return
       schedules.start()

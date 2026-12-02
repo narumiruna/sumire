@@ -1,9 +1,9 @@
-import { defineTool, LiveDoc, type ToolExecutionApi, type Tx } from "@earendil-works/pi-durable"
+import { defineTool, type Tx } from "@earendil-works/pi-durable"
 import { threeSceneSpecSchema, threeSceneUrl } from "@narumitw/sumire-contracts/three-scenes"
 import { z } from "zod"
 import { type SceneRecord, type SceneStore, SceneStoreError } from "../../scenes/store.js"
+import { livePendingRequest } from "./live-pending.js"
 import {
-  OutboxDoc,
   type PendingResponse,
   SceneAnswerDoc,
   SceneConversationDoc,
@@ -19,32 +19,6 @@ export const threeSceneToolNames = [create, read, update, unpublish] as const
 function noteScene(request: PendingResponse, sceneId: string) {
   const ids = request.sceneIds ?? []
   if (ids.length < 2 && !ids.includes(sceneId)) request.sceneIds = [...ids, sceneId]
-}
-
-async function requestForTool(tx: Tx, api: ToolExecutionApi) {
-  const live = await tx.doc(LiveDoc, api.conversationId)
-  const run = live.run
-  if (
-    run?.inputs.length !== 1 ||
-    !live.tools?.some((slot) => slot.taskId === api.taskId && slot.callId === api.callId)
-  )
-    return undefined
-  const id = run.inputs[0]
-  if (id === undefined) return undefined
-  const task = await tx.task(api.taskId)
-  if (task?.abortRequested || task?.state.status !== "running") return undefined
-  const submission = await tx.submission(id)
-  if (
-    submission?.type !== "input" ||
-    submission.status !== "placed" ||
-    submission.conversationId !== api.conversationId ||
-    !submission.requestId
-  )
-    return undefined
-  const pending = (await tx.doc(OutboxDoc)).pending.find(
-    (item) => item.requestId === submission.requestId && item.conversationId === api.conversationId,
-  )
-  return pending?.sceneAdmission && !pending.relatedRequestIds?.length ? pending : undefined
 }
 
 async function selectedScene(tx: Tx, pending: PendingResponse) {
@@ -149,7 +123,7 @@ export function createThreeSceneTools(
         if (!input.success) return failure("Invalid scene tool arguments.")
         try {
           return await api.commit(async (tx) => {
-            const request = await requestForTool(tx, api)
+            const request = await livePendingRequest(tx, api)
             const admission = request?.sceneAdmission
             if (!request || !admission)
               return failure("A current, attributable Telegram request is required.")

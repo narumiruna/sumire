@@ -37,6 +37,7 @@ import type { DurableInspectionReader } from "../../admin/durable-inspector.js"
 import { AdminError } from "../../admin/store.js"
 import type { Logger } from "../../logging.js"
 import { Semaphore } from "../../semaphore.js"
+import type { ProjectAdmission } from "../../three-projects/types.js"
 import type { SessionAnswer, SessionHandle, SessionSettlement } from "../session-registry.js"
 import { assistantText, checkpointId, parseCheckpoint } from "./entries.js"
 import {
@@ -342,6 +343,7 @@ export class DurableSession implements SessionHandle {
       onAccepted?: () => void
       delivery?: ResponseDelivery
       sceneAdmission?: SceneAdmission
+      projectAdmission?: ProjectAdmission
     } = {},
   ): Promise<SessionAnswer> {
     if (this.closing) return { text: "", settlement: { status: "unanswered", reason: "aborted" } }
@@ -357,6 +359,9 @@ export class DurableSession implements SessionHandle {
           content: jsonValue(content),
           delivery: jsonValue(options.delivery),
           ...(options.sceneAdmission ? { sceneAdmission: jsonValue(options.sceneAdmission) } : {}),
+          ...(options.projectAdmission
+            ? { projectAdmission: jsonValue(options.projectAdmission) }
+            : {}),
         }
       : undefined
     const owner = this.rootOwner

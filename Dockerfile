@@ -199,6 +199,47 @@ RUN --mount=type=bind,from=dependencies,source=/build/node_modules,target=/build
     --mount=type=cache,id=apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
     node /build/node_modules/playwright/cli.js install-deps chromium
 
+# Vite must use the Alpine/musl bindings of the versions from the root npm lock.
+FROM node:26-alpine3.23 AS three-build-dependencies
+WORKDIR /three-build
+COPY package-lock.json /sumire-lock.json
+COPY apps/bot/resources/three-projects/build-dependency-lock.mjs /lock.mjs
+RUN node /lock.mjs /sumire-lock.json \
+    && npm ci --ignore-scripts --legacy-peer-deps --no-audit --no-fund \
+    && node --input-type=module -e "await import('vite'); await import('three')"
+COPY apps/bot/resources/three-projects/build.mjs ./
+
+# Chrome Headless Shell is glibc-linked. Install only this locked browser, its
+# shared libraries, and playwright-core into the otherwise Alpine render guest.
+FROM runtime-dependencies AS three-browser
+RUN --mount=type=bind,from=browser-download,source=/ms-playwright,target=/ms-playwright \
+    set -eu; \
+    c=$(find /ms-playwright -type f -name chrome-headless-shell -print -quit); \
+    test -n "$c"; \
+    mkdir -p /three-browser/opt/browser; \
+    cp -a "$(dirname "$c")/." /three-browser/opt/browser/; \
+    for binary in "$c" "$(dirname "$c")"/lib*.so*; do ldd "$binary"; done > /tmp/three-ldd; \
+    if grep -q 'not found' /tmp/three-ldd; then exit 1; fi; \
+    awk '$2 == "=>" && $3 ~ /^\/(usr\/)?lib\// {print $3} $1 ~ /^\/lib/ {print $1}' /tmp/three-ldd \
+      | sort -u | while read -r library; do \
+          install -D -m 0755 "$library" "/three-browser$library"; \
+        done
+
+FROM gondolin-image AS three-project-images
+ARG TARGETARCH
+COPY --from=three-build-dependencies /three-build /three-build
+COPY --from=three-browser /three-browser /three-browser
+COPY --from=dependencies /build/node_modules/playwright-core /three-render/node_modules/playwright-core
+COPY apps/bot/resources/three-projects/render.mjs /three-render/
+COPY apps/bot/resources/three-projects/*-image.json /three-images/
+RUN case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1 ;; esac \
+    && for role in build render; do \
+        node node_modules/@earendil-works/gondolin/dist/bin/gondolin.js build \
+          --arch "$arch" --config "/three-images/$role-image.json" --output "/three-guests/$role" \
+        && node apps/bot/resources/gondolin/normalize-kernel.mjs "/three-guests/$role" \
+        || exit 1; \
+      done
+
 FROM runtime-dependencies AS runtime
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
@@ -208,6 +249,7 @@ ENV LIBCURL_PATH=/opt/curl-impersonate/libcurl-impersonate.so
 
 COPY --from=curl-impersonate /opt/curl-impersonate /opt/curl-impersonate
 COPY --from=gondolin-image /gondolin-guest /opt/gondolin/guest
+COPY --from=three-project-images /three-guests /opt/three-projects
 
 WORKDIR /workdir
 
@@ -215,7 +257,8 @@ RUN groupadd --system app \
     && useradd --system --gid app --home-dir /workdir --shell /usr/sbin/nologin app \
     && mkdir -p /app/.telegramagent /app/.events /app/instructions /app/skills \
       /app/.cache/whisper /app/.cache/transformers /app/.cache/gondolin \
-    && chown -R app:app /app /workdir
+    && chown -R app:app /app /workdir \
+    && install -d -m 0755 -o app -g app /var/lib/sumire-three-projects
 
 COPY --from=browser-download --chown=app:app /ms-playwright /ms-playwright
 COPY --from=audio-dependencies /opt/audio /opt/audio
