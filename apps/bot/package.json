@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "build:dependencies": "npm run build --workspace @narumitw/sumire-issues && npm run build --workspace @narumitw/sumire-github-notifications && npm run build --workspace @narumitw/sumire-runtime-config && npm run build --workspace @narumitw/sumire-imagegen && npm run build --workspace @narumitw/sumire-policy && npm --ignore-scripts run build --workspace @narumitw/sumire-contracts && npm run build --workspace @narumitw/sumire-pi-url-reader && npm run build --workspace @narumitw/sumire-pi-polymarket && npm run build --workspace @narumitw/sumire-progress",
+    "build:dependencies": "npm run build --workspace @narumitw/sumire-issues && npm run build --workspace @narumitw/sumire-github-notifications && npm run build --workspace @narumitw/sumire-runtime-config && npm run build --workspace @narumitw/sumire-imagegen && npm run build --workspace @narumitw/sumire-policy && npm --ignore-scripts run build --workspace @narumitw/sumire-contracts && npm run build --workspace @narumitw/sumire-pi-url-reader && npm run build --workspace @narumitw/sumire-pi-polymarket && npm run build --workspace @narumitw/sumire-progress && npm run build --workspace @narumitw/sumire-three-projects",
     "dev": "cd ../.. && node --env-file-if-exists=.env --import tsx apps/bot/src/index.ts",
     "start": "cd ../.. && node --env-file-if-exists=.env apps/bot/dist/index.js",
     "format": "biome format --write .",
@@ -48,6 +48,7 @@
     "@narumitw/sumire-policy": "0.5.3",
     "@narumitw/sumire-progress": "0.3.7",
     "@narumitw/sumire-runtime-config": "0.2.3",
+    "@narumitw/sumire-three-projects": "0.1.0",
     "@narumitw/sumire-url-reader": "0.28.1",
     "@opentelemetry/api": "1.9.1",
     "@pydantic/logfire-node": "0.26.3",

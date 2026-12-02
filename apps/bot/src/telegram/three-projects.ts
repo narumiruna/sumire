@@ -1,8 +1,9 @@
 import { decodeImage } from "@narumitw/sumire-imagegen"
+import { threeProjectLimits } from "@narumitw/sumire-three-projects/types"
 import { type Bot, type Context, GrammyError, InputFile } from "grammy"
 import type { Logger } from "../logging.js"
 import type { ThreeProjectStore } from "../three-projects/store.js"
-import { type ProjectOwner, threeProjectLimits } from "../three-projects/types.js"
+import type { ProjectOwner } from "../three-projects/types.js"
 import { telegramImageMethod } from "./media-delivery.js"
 
 type PreviewStore = Pick<ThreeProjectStore, "preview" | "bindPreview">

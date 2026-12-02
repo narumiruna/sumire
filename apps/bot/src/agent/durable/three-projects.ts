@@ -1,8 +1,11 @@
 import { defineTool } from "@earendil-works/pi-durable"
+import {
+  type ThreeProjectWorker,
+  ThreeProjectWorkerError,
+} from "@narumitw/sumire-three-projects/worker"
 import { z } from "zod"
 import type { ThreeProjectStore } from "../../three-projects/store.js"
 import { threeProjectToolName } from "../../three-projects/types.js"
-import { type ThreeProjectWorker, ThreeProjectWorkerError } from "../../three-projects/worker.js"
 import { livePendingRequest } from "./live-pending.js"
 
 const argumentsSchema = z.strictObject({

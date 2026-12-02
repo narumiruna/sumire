@@ -21,6 +21,7 @@ describe("container application packaging", () => {
       ["polymarket-build", "pi-polymarket"],
       ["url-reader-build", "url-reader"],
       ["pi-url-reader-build", "pi-url-reader"],
+      ["three-projects-build", "three-projects"],
     ]
     expect(compiledPackages?.match(/^COPY .+$/gm)).toEqual(
       packages.map(

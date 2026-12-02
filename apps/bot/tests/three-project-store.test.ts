@@ -2,13 +2,13 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { type ProjectArtifact, threeProjectLimits } from "@narumitw/sumire-three-projects/types"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ThreeProjectStore } from "../src/three-projects/store.js"
-import { type ProjectArtifact, threeProjectLimits } from "../src/three-projects/types.js"
 
 const fault = vi.hoisted(() => ({ at: "" }))
-vi.mock("../src/three-projects/artifacts.js", async (load) => {
-  const actual = await load<typeof import("../src/three-projects/artifacts.js")>()
+vi.mock("@narumitw/sumire-three-projects/artifacts", async (load) => {
+  const actual = await load<typeof import("@narumitw/sumire-three-projects/artifacts")>()
   return {
     ...actual,
     writeArtifact(...[dir, manifest, files]: Parameters<typeof actual.writeArtifact>) {
