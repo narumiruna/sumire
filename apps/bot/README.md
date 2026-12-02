@@ -737,7 +737,6 @@ After extended trading ends, only the regular quote is shown; we do not cache or
 previous extended-session quote as current. Provider time is distinct from the single Taiwan
 query-time footer. Other sources retain their existing detail-table format.
 
-
 ## Extended 3D scene authoring
 
 See the [Three.js capability expansion plan](../../docs/plans/threejs-capability-expansion.md) for phased delivery, security boundaries, acceptance criteria, and work not included in this PR.
@@ -758,16 +757,19 @@ form one triangle. Optional `colors` matches the positions array with linear RGB
 components in [0,1]. Normals are calculated by the viewer.
 
 Optional per-object `material` selects lambert (legacy default), standard,
-physical, basic, or toon. Parameters include opacity, wireframe, doubleSided,
-flatShading, emissive, and PBR roughness/metalness; physical materials also use
-clearcoat. Optional `spin: { axis: "y", speed: 0.3 }` rotates in radians per second.
+physical, basic, or toon. All models support opacity, wireframe, and doubleSided.
+Lit models support emissive. Lambert, standard, and physical materials support
+flatShading. Standard and physical materials support roughness and metalness;
+physical also supports clearcoat. Optional `spin: { axis: "y", speed: 0.3 }` rotates in radians per second.
 The viewer exposes pause/play, starts paused for reduced-motion preferences, and
 uses on-demand rendering when no animation is active.
 
 Existing ambient/directional lighting remains supported. `lights` adds up to
 eight point/spot/hemisphere lights; `fog` supplies color/near/far. `shadows: true`
-enables one fixed 1024-square directional shadow map; additional lights do not
-allocate shadow maps. Shared built-in geometry and renderer resources are cleaned
+aims the directional light at the camera target and enables one fixed 1024-square
+shadow map. Without shadows, the directional light still aims at the scene origin.
+Additional lights do not allocate shadow maps. Fully transparent objects do not
+cast shadows; partially transparent objects cast an opaque silhouette. Shared built-in geometry and renderer resources are cleaned
 up when leaving the page.
 
 Limits remain 128 objects and 32 KiB serialized UTF-8 per scene. Each custom mesh

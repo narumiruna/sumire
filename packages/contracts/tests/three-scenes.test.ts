@@ -114,6 +114,10 @@ it.each([
     "incomplete triangle",
     { ...box, shape: "mesh", geometry: { ...triangle, indices: [0, 1, 2, 0] } },
   ],
+  [
+    "incomplete unindexed triangle",
+    { ...box, shape: "mesh", geometry: { positions: [...triangle.positions, 0, 0, 0] } },
+  ],
   ["index overflow", { ...box, shape: "mesh", geometry: { ...triangle, indices: [0, 1, 3] } }],
   ["negative index", { ...box, shape: "mesh", geometry: { ...triangle, indices: [-1, 1, 2] } }],
   [
@@ -147,6 +151,19 @@ it("bounds aggregate geometry, even with compact zero-valued vertices", () => {
   const mesh = { ...box, shape: "mesh", geometry: { positions: Array(2046 * 3).fill(0) } }
   const result = threeSceneSpecSchema.safeParse({ ...spec, objects: Array(5).fill(mesh) })
   expect(result.error?.issues.some((issue) => issue.message.includes("mesh budget"))).toBe(true)
+})
+it("accepts exactly 4096 triangles per mesh and rejects individual and aggregate overflow", () => {
+  const mesh = (count: number) => ({
+    ...box,
+    shape: "mesh",
+    geometry: { ...triangle, indices: Array.from({ length: count * 3 }, (_, i) => i % 3) },
+  })
+  expect(threeSceneSpecSchema.safeParse({ ...spec, objects: [mesh(4096)] }).success).toBe(true)
+  expect(threeSceneSpecSchema.safeParse({ ...spec, objects: [mesh(4097)] }).success).toBe(false)
+  const result = threeSceneSpecSchema.safeParse({ ...spec, objects: Array(5).fill(mesh(4096)) })
+  expect(result.error?.issues).toContainEqual(
+    expect.objectContaining({ message: "Scene exceeds the custom mesh budget" }),
+  )
 })
 it("bounds additional lights and rejects inverted fog", () => {
   const light = { type: "point", position: [1, 2, 3], intensity: 1, color: "#ffffff" }

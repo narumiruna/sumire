@@ -1,5 +1,8 @@
 # Three.js 場景工具擴展計畫
 
+Created: 2026-12-02
+Updated: 2026-12-02
+
 ## 狀態與目標
 
 本文件隨 [PR #362](https://github.com/narumiruna/sumire/pull/362) 維護，說明從有限幾何場景走向完整 3D 製作工作流的分階段計畫。它不是「所有 three.js API 已開放」或「所有階段已完成」的宣告。
@@ -60,7 +63,19 @@ Pi Durable 繼續負責模型回合、工具排程、持久化與取消；本計
 - 除自己來源的場景資料與靜態檔外，viewer 沒有額外素材請求。
 - 契約、renderer、store 與瀏覽器測試通過，並完成富士山與合照案例的人工視覺檢查。
 
-程式碼寫入不等於驗收完成。PR 的檢查結果與部署狀態以實際 CI、瀏覽器測試及發布紀錄為準。
+### 第一階段驗證紀錄
+
+- [x] 修正 Web viewer 漏匯入 `Scene` 的 TypeScript 錯誤。保留關閉陰影時的舊版方向光，並以單一 1024 × 1024 陰影圖涵蓋啟用陰影的場景範圍。
+- [x] 驗證舊版 Lambert 與屋脊方向、新 mesh／材質／動畫、錯誤資料拒絕、權限／revision、資料庫重啟與撤下／還原。
+- [x] 以 Chromium WebGL（SwiftShader）執行 17 項 viewer 與管理頁瀏覽器測試，涵蓋觸控模擬、實際影格的播放／暫停、陰影、素材請求範圍，以及在申請 WebGL context 前拒絕錯誤場景。
+- [x] 提供可重現的[富士山與花圃合照場景](../../apps/web/tests/fixtures/three-scene-examples.ts)。測試產生 `mount-fuji.png` 和 `garden-photo-mobile.png`；agent 檢查了雪線、連續山坡、花瓣、寺院輪廓、人物站位與前景攝影者。
+- [x] Node.js 26 的本機 `format:check`、`lint`、`typecheck`、`test`、`build` 與 Linux amd64 `runtime-application` 容器建置通過。提交後的 GitHub CI 請見 [PR #362 checks](https://github.com/narumiruna/sumire/pull/362/checks)。
+
+### 外部驗收交接
+
+- [ ] 由人工檢查富士山與合照的構圖、遮擋、比例與地標辨識度，並用實體手機確認操作。執行 `npm run test:browser --workspace @narumitw/sumire-admin -- tests/three-viewer.spec.ts` 可在 `apps/web/test-results/` 重製畫面。觸控模擬和 agent 檢查不等於人工驗收。
+
+本 PR 不部署。第二至第五階段尚未實作，不納入第一階段 PR 的驗收或發布承諾。
 
 ## 第二階段：可檢視的預覽與修正閉環
 

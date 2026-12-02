@@ -217,15 +217,51 @@ it("persists and edits extended scene data without changing owner, URL, or visib
       },
     ],
   }
+  const invalid = {
+    ...spec,
+    objects: spec.objects.map((mesh) => ({
+      ...mesh,
+      geometry: { ...mesh.geometry, indices: [0, 1, 3] },
+    })),
+  }
+  expect(() => scenes.create(owner, invalid, "extended-create")).toThrow(
+    expect.objectContaining({ code: "invalid" }),
+  )
+  expect(scenes.list({}).items).toEqual([])
   const created = scenes.create(owner, spec, "extended-create")
   expect(scenes.readPublic(created.id)).toEqual(spec)
+  expect(() => scenes.update(owner, created.id, 1, invalid, "extended-edit")).toThrow(
+    expect.objectContaining({ code: "invalid" }),
+  )
+  expect(scenes.readOwned(owner, created.id)).toEqual(created)
   const updated = {
     ...spec,
-    objects: [{ shape: "cone", position: [0, 1, 0], size: [2, 2, 2], color: "#aabbcc" }],
+    objects: [
+      ...spec.objects,
+      { shape: "cone", position: [0, 1, 0], size: [2, 2, 2], color: "#aabbcc" },
+    ],
   }
   expect(scenes.update(owner, created.id, 1, updated, "extended-edit").revision).toBe(2)
-  expect(scenes.readOwned(owner, created.id)?.spec).toEqual(updated)
+  expect(() => scenes.update(owner, created.id, 1, spec, "extended-stale")).toThrow(
+    expect.objectContaining({ code: "conflict" }),
+  )
+  for (const other of [
+    { ...owner, userId: 74 },
+    { ...owner, chatId: -96 },
+    { ...owner, topicId: 13 },
+  ]) {
+    expect(scenes.readOwned(other, created.id)).toBeUndefined()
+    expect(() => scenes.update(other, created.id, 2, spec, "extended-edit")).toThrow(
+      expect.objectContaining({ code: "not_found" }),
+    )
+  }
+  scenes.close()
+  scenes = new SceneStore(file, () => now)
+  expect(scenes.readOwned(owner, created.id)).toMatchObject({ revision: 2, spec: updated })
+  expect(scenes.readPublic(created.id)).toEqual(updated)
   scenes.unpublish(owner, created.id, "extended-hide")
   expect(scenes.readPublic(created.id)).toBeUndefined()
   expect(scenes.readOwned(owner, created.id)?.spec).toEqual(updated)
+  scenes.setVisibility(created.id, { status: "published", expectedVisibilityRevision: 2 })
+  expect(scenes.readPublic(created.id)).toEqual(updated)
 })

@@ -7,6 +7,7 @@ import {
   HemisphereLight,
   PerspectiveCamera,
   PointLight,
+  Scene,
   SpotLight,
   Timer,
   Vector3,
@@ -69,19 +70,24 @@ function renderScene(data: ThreeSceneSpec, context: WebGL2RenderingContext) {
       new Vector3(...object.position).distanceTo(target) + new Vector3(...object.size).length() / 2,
     )
   }
-  sun.target.position.copy(target)
-  scene.add(sun.target)
   if (data.shadows) {
+    sun.target.position.copy(target)
+    scene.add(sun.target)
     sun.castShadow = true
     sun.shadow.mapSize.set(1024, 1024)
-    const extent = Math.max(1, Math.min(radius, 100))
+    const extent = Math.max(1, radius)
+    const direction = sun.position.clone().sub(target)
+    if (direction.lengthSq() === 0) direction.set(0, 1, 0)
+    const distance = Math.max(direction.length(), extent + 1)
+    // Moving a directional light along its axis preserves the lighting direction.
+    sun.position.copy(target).addScaledVector(direction.normalize(), distance)
     Object.assign(sun.shadow.camera, {
       left: -extent,
       right: extent,
       top: extent,
       bottom: -extent,
-      near: 0.1,
-      far: Math.max(10, sun.position.distanceTo(target) + radius * 2),
+      near: distance - extent,
+      far: distance + extent,
     })
     sun.shadow.camera.updateProjectionMatrix()
     sun.shadow.normalBias = 0.03
@@ -189,7 +195,6 @@ function renderScene(data: ThreeSceneSpec, context: WebGL2RenderingContext) {
   motion.hidden = !objects.animated
   const setMotion = (enabled: boolean) => {
     playing = enabled && objects.animated
-    motion.setAttribute("aria-pressed", String(playing))
     motion.textContent = playing ? "Pause animation" : "Play animation"
     timer.update()
     renderer.setAnimationLoop(
@@ -210,22 +215,20 @@ function renderScene(data: ThreeSceneSpec, context: WebGL2RenderingContext) {
   }
   preference.addEventListener("change", reducedMotion)
   setMotion(!preference.matches)
-  window.addEventListener(
-    "pagehide",
-    (event) => {
-      if (event.persisted) return
-      renderer.setAnimationLoop(null)
-      observer.disconnect()
-      window.removeEventListener("resize", resize)
-      preference.removeEventListener("change", reducedMotion)
-      controls.dispose()
-      timer.dispose()
-      objects.dispose()
-      sun.shadow.dispose()
-      renderer.dispose()
-    },
-    { once: true },
-  )
+  const dispose = (event: PageTransitionEvent) => {
+    if (event.persisted) return
+    window.removeEventListener("pagehide", dispose)
+    renderer.setAnimationLoop(null)
+    observer.disconnect()
+    window.removeEventListener("resize", resize)
+    preference.removeEventListener("change", reducedMotion)
+    controls.dispose()
+    timer.dispose()
+    objects.dispose()
+    sun.shadow.dispose()
+    renderer.dispose()
+  }
+  window.addEventListener("pagehide", dispose)
   showView()
 }
 

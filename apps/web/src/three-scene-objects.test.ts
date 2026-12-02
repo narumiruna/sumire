@@ -5,6 +5,7 @@ import {
   MeshLambertMaterial,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
+  MeshToonMaterial,
   Vector3,
 } from "three"
 import { describe, expect, it, vi } from "vitest"
@@ -36,6 +37,27 @@ describe("declarative three scene objects", () => {
       geometry.dispose()
     },
   )
+  it("keeps the roof ridge parallel to Z", () => {
+    const roof = createSceneGeometry("roof")
+    const position = roof.getAttribute("position")
+    const ridge = Array.from({ length: position.count }, (_, i) => i).filter(
+      (i) => position.getY(i) === 0.5,
+    )
+    expect(new Set(ridge.map((i) => position.getX(i)))).toEqual(new Set([0]))
+    expect(new Set(ridge.map((i) => position.getZ(i)))).toEqual(new Set([-0.5, 0.5]))
+    roof.dispose()
+  })
+  it("does not pass unsupported shading options to toon materials or cast invisible shadows", () => {
+    using warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const result = buildSceneObjects(
+      parse([{ ...item, material: { model: "toon", flatShading: true, opacity: 0 } }]),
+    )
+    const [mesh] = result.content.children as Mesh[]
+    expect(mesh?.material).toBeInstanceOf(MeshToonMaterial)
+    expect(mesh?.castShadow).toBe(false)
+    expect(warn).not.toHaveBeenCalled()
+    result.dispose()
+  })
   it("preserves legacy Lambert defaults and reuses built-in geometry", () => {
     const result = buildSceneObjects(parse([item, item]))
     const [a, b] = result.content.children as Mesh[]

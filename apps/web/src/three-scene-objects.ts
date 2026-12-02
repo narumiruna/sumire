@@ -116,12 +116,9 @@ export function createSceneMaterial(object: SceneObject): Material {
     side: input?.doubleSided ? DoubleSide : FrontSide,
     vertexColors: Boolean(object.geometry?.colors),
   }
-  const lit = {
-    ...options,
-    emissive: input?.emissive ?? "#000000",
-    flatShading: input?.flatShading ?? false,
-  }
-  const pbr = { ...lit, roughness: input?.roughness ?? 0.8, metalness: input?.metalness ?? 0 }
+  const lit = { ...options, emissive: input?.emissive ?? "#000000" }
+  const shaded = { ...lit, flatShading: input?.flatShading ?? false }
+  const pbr = { ...shaded, roughness: input?.roughness ?? 0.8, metalness: input?.metalness ?? 0 }
   switch (input?.model) {
     case "basic":
       return new MeshBasicMaterial(options)
@@ -132,7 +129,7 @@ export function createSceneMaterial(object: SceneObject): Material {
     case "toon":
       return new MeshToonMaterial(lit)
     default:
-      return new MeshLambertMaterial(lit)
+      return new MeshLambertMaterial(shaded)
   }
 }
 
@@ -164,7 +161,8 @@ export function buildSceneObjects(data: ThreeSceneSpec) {
     mesh.position.set(...object.position)
     mesh.scale.set(...object.size)
     if (object.rotation) mesh.rotation.set(...object.rotation)
-    mesh.castShadow = mesh.receiveShadow = true
+    mesh.castShadow = material.opacity > 0
+    mesh.receiveShadow = true
     content.add(mesh)
     if (object.spin && object.spin.speed !== 0)
       moving.push({ mesh, ...object.spin, initial: mesh.rotation[object.spin.axis] })
