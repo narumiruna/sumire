@@ -83,6 +83,7 @@ function renderScene(data: ThreeSceneSpec, context: WebGL2RenderingContext) {
       near: 0.1,
       far: Math.max(10, sun.position.distanceTo(target) + radius * 2),
     })
+    sun.shadow.camera.updateProjectionMatrix()
     sun.shadow.normalBias = 0.03
   }
   for (const input of data.lights ?? []) {
