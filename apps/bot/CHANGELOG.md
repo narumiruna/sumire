@@ -1,5 +1,22 @@
 # @narumitw/sumire
 
+## 0.23.0
+
+### Minor Changes
+
+- cb56203: Add opt-in Three.js project publishing for authorized private Telegram chats. Review isolated desktop and mobile previews before publishing an interactive project to its dedicated HTTPS site. Publishing, updating, and withdrawing a project do not change the existing JSON scene viewer.
+- 69b0918: Expand all scene authoring/read tools with additional primitives, bounded custom triangle meshes, material controls, lights, fog, shadows, and opt-in/pauseable procedural rotation. Preserve existing ownership, revision, publication, CSP, object, and byte limits.
+- d297326: Put each MCP server permission and its discovered tools in one collapsible group. Add controls to select or clear a whole group in global permissions or shared defaults without changing chat overrides.
+- 73b322d: Publish permanent, interactive Three.js scene links from Telegram, revise scenes from their reply threads, and manage publication in the administration WebUI.
+- 86f6343: Send selected, privacy-safe bot error events to Rustrak or another Sentry-compatible project when `SENTRY_DSN` is configured. Keep Logfire logs and traces unchanged.
+
+### Patch Changes
+
+- 70b403d: Pin coding-tool VMs to QEMU so the SDK's `GONDOLIN_VMM` environment variable cannot override the sandbox backend. Reject unsupported `BOT_VM_BACKEND` values at startup.
+- 3ed35ad: Update the bot for Pi 1.7, Logfire 0.26, and grammY 1.48 while preserving recovery, MCP discovery, and telemetry. Refresh the Polymarket tool catalog for SDK 0.20.1.
+- 6bafa4f: Move the Three.js project worker, artifact validation, and read-only display server to a private workspace. Keep Telegram publishing, running configurations, public links, and stored project state unchanged.
+- 5c000db: Group Tool permissions by source, with separate Polymarket and Three.js scene tool groups. Group MCP server permissions by connection state and keep saved names visible when they are not in the inventory.
+
 ## 0.22.0
 
 ### Minor Changes
