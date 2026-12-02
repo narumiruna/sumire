@@ -736,3 +736,52 @@ and the disclosure identifies the unavailable extended session and original quot
 After extended trading ends, only the regular quote is shown; we do not cache or relabel a
 previous extended-session quote as current. Provider time is distinct from the single Taiwan
 query-time footer. Other sources retain their existing detail-table format.
+
+## Extended 3D scene authoring
+
+See the [Three.js capability expansion plan](../../docs/plans/threejs-capability-expansion.md) for phased delivery, security boundaries, acceptance criteria, and work not included in this PR.
+
+The existing `create_three_scene`, `read_three_scene`, `update_three_scene`, and
+`unpublish_three_scene` tools retain the same publication, request attribution,
+owner/chat/topic isolation, revision checks, and visibility lifecycle. Create and
+update share the expanded contract; read returns the full extended scene.
+
+Supported geometry now includes box, sphere, cylinder, roof, cone, capsule, plane,
+circle, ring, torus, torusKnot, tetrahedron, octahedron, icosahedron, dodecahedron,
+and custom triangle meshes (`shape: "mesh"`). Built-in dimensions describe centered
+unit bounds scaled by `[width,height,depth]`; plane/circle/ring lie in XY. Roofs
+keep their existing centered gable and Z-axis ridge. Custom `geometry.positions`
+contains local XYZ triples in [-0.5,0.5]; optional `indices` contains complete
+triangle triples with valid vertex indices. Without indices, each three vertices
+form one triangle. Optional `colors` matches the positions array with linear RGB
+components in [0,1]. Normals are calculated by the viewer.
+
+Optional per-object `material` selects lambert (legacy default), standard,
+physical, basic, or toon. All models support opacity, wireframe, and doubleSided.
+Lit models support emissive. Lambert, standard, and physical materials support
+flatShading. Standard and physical materials support roughness and metalness;
+physical also supports clearcoat. Optional `spin: { axis: "y", speed: 0.3 }` rotates in radians per second.
+The viewer exposes pause/play, starts paused for reduced-motion preferences, and
+uses on-demand rendering when no animation is active.
+
+Existing ambient/directional lighting remains supported. `lights` adds up to
+eight point/spot/hemisphere lights; `fog` supplies color/near/far. `shadows: true`
+aims the directional light at the camera target and enables one fixed 1024-square
+shadow map. Without shadows, the directional light still aims at the scene origin.
+Additional lights do not allocate shadow maps. Fully transparent objects do not
+cast shadows; partially transparent objects cast an opaque silhouette. Shared built-in geometry and renderer resources are cleaned
+up when leaving the page.
+
+Limits remain 128 objects and 32 KiB serialized UTF-8 per scene. Each custom mesh
+has at most 2,048 vertices and 4,096 triangles; aggregate custom geometry is capped
+at 8,192 vertices and 16,384 triangles. The byte budget may be reached first.
+Built-in tessellation is fixed rather than caller-controlled. Both the server
+and viewer validate the contract before storage/render allocation.
+
+This is a bounded declarative authoring expansion, **not unrestricted three.js
+execution or a claim to expose every three.js API**. JavaScript, GLSL/TSL, arbitrary
+URLs, external textures, glTF/GLB imports, skeletal/morph animation, custom
+postprocessing, Blender execution, screenshots, and arbitrary project deployment
+are not added. Those require separate asset validation, resource budgets, sandbox
+or origin isolation, and preview/export capabilities. The strict public viewer
+CSP and absence of remote asset fetches are intentionally preserved.

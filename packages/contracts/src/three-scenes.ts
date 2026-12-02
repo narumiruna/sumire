@@ -22,6 +22,111 @@ const rotation = z
 const intensity = z.number().min(0).max(8)
 const point = z.tuple([position, position, position])
 
+export const threeSceneShapes = [
+  "box",
+  "sphere",
+  "cylinder",
+  "roof",
+  "cone",
+  "capsule",
+  "plane",
+  "circle",
+  "ring",
+  "torus",
+  "torusKnot",
+  "tetrahedron",
+  "octahedron",
+  "icosahedron",
+  "dodecahedron",
+  "mesh",
+] as const
+export const THREE_SCENE_MAX_MESH_VERTICES = 2048
+export const THREE_SCENE_MAX_TOTAL_MESH_VERTICES = 8192
+export const THREE_SCENE_MAX_TOTAL_MESH_TRIANGLES = 16384
+const unit = z.number().min(0).max(1)
+const geometry = z.strictObject({
+  positions: z
+    .array(z.number().min(-0.5).max(0.5))
+    .min(9)
+    .max(THREE_SCENE_MAX_MESH_VERTICES * 3),
+  indices: z
+    .array(
+      z
+        .int()
+        .min(0)
+        .max(THREE_SCENE_MAX_MESH_VERTICES - 1),
+    )
+    .min(3)
+    .max(12288)
+    .optional(),
+  colors: z
+    .array(unit)
+    .min(9)
+    .max(THREE_SCENE_MAX_MESH_VERTICES * 3)
+    .optional(),
+})
+const material = z.strictObject({
+  model: z.enum(["lambert", "standard", "physical", "basic", "toon"]).optional(),
+  roughness: unit.optional(),
+  metalness: unit.optional(),
+  opacity: unit.optional(),
+  emissive: color.optional(),
+  clearcoat: unit.optional(),
+  flatShading: z.boolean().optional(),
+  wireframe: z.boolean().optional(),
+  doubleSided: z.boolean().optional(),
+})
+const object = z
+  .strictObject({
+    shape: z.enum(threeSceneShapes),
+    position: point,
+    size: z.tuple([size, size, size]),
+    rotation: z.tuple([rotation, rotation, rotation]).optional(),
+    color,
+    geometry: geometry
+      .optional()
+      .describe(
+        "Only for mesh: normalized XYZ vertices in [-0.5,0.5], triangle indices, optional RGB vertex colors. No scripts or URLs.",
+      ),
+    material: material.optional(),
+    spin: z
+      .strictObject({ axis: z.enum(["x", "y", "z"]), speed: z.number().min(-2).max(2) })
+      .optional()
+      .describe(
+        "Optional rotation in radians per second; viewer provides pause and respects reduced motion.",
+      ),
+  })
+  .superRefine((value, ctx) => {
+    const fail = (message: string) => ctx.addIssue({ code: "custom", message })
+    if ((value.shape === "mesh") !== (value.geometry !== undefined))
+      fail("Only mesh objects require geometry")
+    const g = value.geometry
+    if (!g) return
+    const vertices = g.positions.length / 3
+    if (!Number.isInteger(vertices)) fail("Mesh positions must contain XYZ triples")
+    if (g.indices) {
+      if (g.indices.length % 3) fail("Mesh indices must contain triangle triples")
+      if (g.indices.some((index) => index >= vertices))
+        fail("Mesh index is outside its vertex array")
+    } else if (g.positions.length % 9) fail("Unindexed meshes must contain complete triangles")
+    if (g.colors && g.colors.length !== g.positions.length)
+      fail("Mesh colors must match its vertex array")
+  })
+const additionalLight = z.strictObject({
+  type: z.enum(["point", "spot", "hemisphere"]),
+  color,
+  intensity,
+  position: point,
+  target: point.optional(),
+  groundColor: color.optional(),
+  distance: z.number().min(0.1).max(1000).optional(),
+  angle: z
+    .number()
+    .min(0.05)
+    .max(Math.PI / 2)
+    .optional(),
+})
+
 export const threeSceneSpecSchema = z
   .strictObject({
     title,
@@ -34,27 +139,37 @@ export const threeSceneSpecSchema = z
         { message: "Camera position must be distinct from its target" },
       ),
     background: color,
-    objects: z
-      .array(
-        z.strictObject({
-          shape: z.enum(["box", "sphere", "cylinder", "roof"]),
-          position: point,
-          size: z.tuple([size, size, size]),
-          rotation: z.tuple([rotation, rotation, rotation]).optional(),
-          color,
-        }),
-      )
-      .max(THREE_SCENE_MAX_OBJECTS),
+    objects: z.array(object).max(THREE_SCENE_MAX_OBJECTS),
     light: z
       .strictObject({ ambient: intensity, directional: intensity, position: point })
       .optional(),
+    lights: z.array(additionalLight).max(8).optional(),
+    shadows: z.boolean().optional(),
+    fog: z
+      .strictObject({
+        color,
+        near: z.number().min(0).max(10000),
+        far: z.number().positive().max(10000),
+      })
+      .refine((fog) => fog.far > fog.near, { message: "Fog far must exceed near" })
+      .optional(),
   })
-  .refine(
-    (value) => new TextEncoder().encode(JSON.stringify(value)).length <= THREE_SCENE_MAX_BYTES,
-    {
-      message: "Scene exceeds the byte limit",
-    },
-  )
+  .superRefine((value, ctx) => {
+    let vertices = 0
+    let triangles = 0
+    for (const object of value.objects) {
+      if (!object.geometry) continue
+      vertices += object.geometry.positions.length / 3
+      triangles += (object.geometry.indices?.length ?? object.geometry.positions.length / 3) / 3
+    }
+    if (
+      vertices > THREE_SCENE_MAX_TOTAL_MESH_VERTICES ||
+      triangles > THREE_SCENE_MAX_TOTAL_MESH_TRIANGLES
+    )
+      ctx.addIssue({ code: "custom", message: "Scene exceeds the custom mesh budget" })
+    if (new TextEncoder().encode(JSON.stringify(value)).length > THREE_SCENE_MAX_BYTES)
+      ctx.addIssue({ code: "custom", message: "Scene exceeds the byte limit" })
+  })
 
 export const threeSceneListQuerySchema = z.strictObject({
   q: z.string().max(120).trim().optional(),

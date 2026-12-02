@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url"
 import type { ThreeSceneSpec } from "@narumitw/sumire-contracts/three-scenes"
 import { expect, type Page, test } from "@playwright/test"
 import { build } from "vite"
+import { gardenPhoto, mountFuji } from "./fixtures/three-scene-examples.js"
 
 const origin = "http://127.0.0.1:17466"
 const scenePath = `/three/${"b1".repeat(16)}`
@@ -183,4 +184,157 @@ test("shows unavailable when the public data endpoint returns 404", async ({ pag
   await page.goto(scenePath)
   await expect(page.getByRole("status")).toHaveText("This scene is not available.")
   await expect(page.locator("canvas")).toBeHidden()
+})
+
+test("renders extended scene features and lets reduced-motion users opt into animation", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  const extended: ThreeSceneSpec = {
+    ...cabin,
+    shadows: true,
+    fog: { color: "#839daf", near: 20, far: 100 },
+    lights: [{ type: "point", position: [2, 3, 4], color: "#ffddaa", intensity: 3 }],
+    objects: [
+      {
+        shape: "cone",
+        position: [-1, 1, 0],
+        size: [2, 2, 2],
+        color: "#abcdee",
+        material: { model: "standard", roughness: 0.5 },
+      },
+      {
+        shape: "torus",
+        position: [1.5, 1, 0],
+        size: [1, 1, 0.4],
+        color: "#ff9944",
+        material: { model: "physical", metalness: 0.5, clearcoat: 1 },
+        spin: { axis: "y", speed: 1 },
+      },
+      {
+        shape: "mesh",
+        position: [0, 0.4, 1],
+        size: [1, 1, 1],
+        color: "#ffffff",
+        geometry: {
+          positions: [-0.5, -0.5, 0, 0.5, -0.5, 0, 0, 0.5, 0],
+          indices: [0, 1, 2],
+          colors: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        },
+        material: { model: "basic", doubleSided: true },
+      },
+    ],
+  }
+  const { unexpectedRequests } = await serveViewer(page, () => extended)
+  await page.goto(scenePath)
+  await expect(page.locator("canvas")).toBeVisible()
+  const frame = () => page.locator("canvas").screenshot({ scale: "css" })
+  const play = page.getByRole("button", { name: "Play animation" })
+  const pause = page.getByRole("button", { name: "Pause animation" })
+  await expect(play).toBeVisible()
+  const initial = await frame()
+  expect((await frame()).equals(initial)).toBe(true)
+  await play.click()
+  await expect(pause).toBeVisible()
+  await expect.poll(async () => (await frame()).equals(initial)).toBe(false)
+  await pause.click()
+  await expect(play).toBeVisible()
+  const paused = await frame()
+  expect((await frame()).equals(paused)).toBe(true)
+  expect(unexpectedRequests).toEqual([])
+})
+
+test("rejects invalid scene data before requesting a WebGL context", async ({ page }) => {
+  await serveViewer(page, () => ({
+    ...cabin,
+    objects: [
+      {
+        shape: "mesh",
+        position: [0, 0, 0],
+        size: [1, 1, 1],
+        color: "#ffffff",
+        geometry: { positions: [-0.5, 0, 0, 0.5, 0, 0, 0, 0.5, 0], indices: [0, 1, 3] },
+      },
+    ],
+  }))
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string) {
+      if (type === "webgl2") document.documentElement.dataset.webglRequested = "true"
+      return Reflect.apply(getContext, this, [type])
+    } as typeof getContext
+  })
+  await page.goto(scenePath)
+  await expect(page.getByRole("status")).toContainText("Could not load this scene")
+  await expect(page.locator("canvas")).toBeHidden()
+  await expect(page.locator("html[data-webgl-requested]")).toHaveCount(0)
+})
+
+test("casts a shadow even when a caster is farther from the target than the authored light", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 800, height: 600 })
+  const scene: ThreeSceneSpec = {
+    ...cabin,
+    camera: { position: [6, 5, 8], target: [0, 0, 0] },
+    light: { ambient: 0.6, directional: 2, position: [0.2, 1, 0.4] },
+    objects: [
+      { shape: "box", position: [0, -0.55, 0], size: [8, 0.1, 8], color: "#bac79f" },
+      { shape: "box", position: [0, 1.8, 0], size: [1.5, 1, 1.5], color: "#bf342f" },
+    ],
+  }
+  await serveViewer(page, () => scene)
+  const canvas = page.locator("canvas")
+  await page.goto(scenePath)
+  await expect(canvas).toBeVisible()
+  const unshadowed = await canvas.screenshot({ scale: "css" })
+  scene.shadows = true
+  await page.reload()
+  await expect(canvas).toBeVisible()
+  expect((await canvas.screenshot({ scale: "css" })).equals(unshadowed)).toBe(false)
+})
+
+test("captures the Fuji terrain with its ridges and snow line", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1000, height: 750 })
+  const { unexpectedRequests } = await serveViewer(page, () => mountFuji)
+  await page.goto(scenePath)
+  const canvas = page.locator("canvas")
+  await expect(canvas).toBeVisible()
+  await canvas.screenshot({ path: testInfo.outputPath("mount-fuji.png"), scale: "css" })
+  expect(unexpectedRequests).toEqual([])
+})
+
+test.describe("mobile viewer", () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+  })
+
+  test("captures the garden composition and responds to touch camera and playback controls", async ({
+    page,
+  }, testInfo) => {
+    await page.emulateMedia({ reducedMotion: "reduce" })
+    const scene: ThreeSceneSpec = {
+      ...gardenPhoto,
+      objects: gardenPhoto.objects.map((object) =>
+        object.shape === "capsule" ? { ...object, spin: { axis: "y", speed: 0.5 } } : object,
+      ),
+    }
+    const { unexpectedRequests } = await serveViewer(page, () => scene)
+    await page.goto(scenePath)
+    const canvas = page.locator("canvas")
+    await expect(canvas).toBeVisible()
+    const initial = await canvas.screenshot({
+      path: testInfo.outputPath("garden-photo-mobile.png"),
+      scale: "css",
+    })
+    await page.getByRole("button", { name: "Zoom in" }).tap()
+    expect((await canvas.screenshot({ scale: "css" })).equals(initial)).toBe(false)
+    await page.getByRole("button", { name: "Play animation" }).tap()
+    await page.getByRole("button", { name: "Pause animation" }).tap()
+    await expect(page.getByRole("button", { name: "Play animation" })).toBeVisible()
+    expect(unexpectedRequests).toEqual([])
+  })
 })
