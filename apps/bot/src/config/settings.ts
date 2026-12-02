@@ -1,8 +1,8 @@
 import path from "node:path"
 
+import { validateThreeProjectBaseDomain } from "@narumitw/sumire-three-projects/domain"
 import { z } from "zod"
 import type { AdminConfig } from "../admin/auth.js"
-import { validateThreeProjectBaseDomain } from "../three-projects/domain.js"
 
 const optionalString = z.preprocess((value) => {
   if (typeof value !== "string") return value
@@ -85,6 +85,10 @@ export interface Settings {
   morselTimeoutSeconds: number
 }
 
+function siteSuffix(host: string): string {
+  return host.toLowerCase().replace(/\.$/u, "").split(".").slice(-2).join(".")
+}
+
 export function loadSettings(
   environment: NodeJS.ProcessEnv = process.env,
   projectRoot = process.cwd(),
@@ -109,8 +113,16 @@ export function loadSettings(
     assets: path.join(root, "apps/web/dist"),
   }
   const threeProjectsBaseDomain = parsed.THREE_PROJECTS_BASE_DOMAIN
-    ? validateThreeProjectBaseDomain(parsed.THREE_PROJECTS_BASE_DOMAIN, origin.hostname)
+    ? validateThreeProjectBaseDomain(parsed.THREE_PROJECTS_BASE_DOMAIN)
     : undefined
+  // Conservatively reject a shared final two-label suffix, even under a multi-label registry.
+  if (
+    threeProjectsBaseDomain &&
+    siteSuffix(threeProjectsBaseDomain) === siteSuffix(origin.hostname)
+  )
+    throw new Error(
+      "THREE_PROJECTS_BASE_DOMAIN must not share the administration site's DNS suffix",
+    )
   return {
     admin,
     ...(threeProjectsBaseDomain ? { threeProjectsBaseDomain } : {}),

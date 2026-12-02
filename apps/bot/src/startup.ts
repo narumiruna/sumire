@@ -1,5 +1,6 @@
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { ThreeProjectWorker } from "@narumitw/sumire-three-projects/worker"
 import { closeAudioTranscriber } from "@narumitw/sumire-url-reader/audio"
 import { startAdmin } from "./admin/application.js"
 import { GitHubAuth } from "./admin/github-auth.js"
@@ -18,7 +19,6 @@ import { ChannelImageIndex } from "./telegram/channel-images.js"
 import { assertThreeProjectAccess } from "./three-projects/access.js"
 import { ThreeProjectStore } from "./three-projects/store.js"
 import { threeProjectPublicPath } from "./three-projects/types.js"
-import { ThreeProjectWorker } from "./three-projects/worker.js"
 
 export async function startApplication(): Promise<void> {
   const logger = createLogger({

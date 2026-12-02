@@ -26,6 +26,7 @@ on:
       - "packages/imagegen/**"
       - "packages/issues/**"
       - "packages/github-notifications/**"
+      - "packages/three-projects/**"
   pull_request:
     branches:
       - main
@@ -50,6 +51,7 @@ on:
       - "packages/imagegen/**"
       - "packages/issues/**"
       - "packages/github-notifications/**"
+      - "packages/three-projects/**"
 
 permissions:
   contents: read

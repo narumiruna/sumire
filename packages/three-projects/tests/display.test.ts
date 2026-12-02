@@ -1,46 +1,34 @@
 import { once } from "node:events"
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { request } from "node:http"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { createThreeProjectDisplay } from "../src/three-projects/display.js"
-import { ThreeProjectStore } from "../src/three-projects/store.js"
-import type { ProjectArtifact } from "../src/three-projects/types.js"
+import { digest, makeManifest, writeArtifact, writeState } from "../src/artifacts.js"
+import { createThreeProjectDisplay } from "../src/display.js"
+import type { ProjectFile } from "../src/types.js"
 
-const owner = { userId: 123, chatId: 123 }
 const baseDomain = "showcase.example"
-const authorize = () => {}
-const artifact = (name: string): ProjectArtifact => ({
-  files: [
-    {
-      path: "index.html",
-      bytes: Buffer.from(`<script type="module" src="./assets/${name}.js"></script>`),
-    },
-    { path: `assets/${name}.js`, bytes: Buffer.from(`import.meta.url; // ${name}`) },
-    { path: "assets/model.glb", bytes: Buffer.from(`model-${name}`) },
-    { path: "assets/color.png", bytes: Buffer.from(`texture-${name}`) },
-  ],
-  desktop: Buffer.from("desktop"),
-  mobile: Buffer.from("mobile"),
-  browserVersion: "Fixture Chromium/159",
-})
+const first = "1".repeat(32)
+const second = "2".repeat(32)
+const files = (name: string): ProjectFile[] => [
+  {
+    path: "index.html",
+    bytes: Buffer.from(`<script type="module" src="./assets/${name}.js"></script>`),
+  },
+  { path: `assets/${name}.js`, bytes: Buffer.from(`import.meta.url; // ${name}`) },
+  { path: "assets/model.glb", bytes: Buffer.from(`model-${name}`) },
+  { path: "assets/color.png", bytes: Buffer.from(`texture-${name}`) },
+]
 
 let root: string
 let publicPath: string
-let store: ThreeProjectStore
 let server: ReturnType<typeof createThreeProjectDisplay>
 let port: number
 
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "sumire-three-display-"))
   publicPath = join(root, "public")
-  store = new ThreeProjectStore({
-    database: join(root, "private", "projects.sqlite"),
-    drafts: join(root, "private", "drafts"),
-    publicPath,
-    baseDomain,
-  })
   server = createThreeProjectDisplay({ publicPath, baseDomain })
   server.listen(0, "127.0.0.1")
   await once(server, "listening")
@@ -53,7 +41,6 @@ afterEach(async () => {
   await new Promise<void>((resolve, reject) =>
     server.close((error) => (error ? reject(error) : resolve())),
   )
-  store.close()
   rmSync(root, { force: true, recursive: true })
 })
 
@@ -85,23 +72,28 @@ function visit(host: string, path: string, method = "GET") {
 
 const hostFor = (project: string) => `${project}.${baseDomain}`
 
-function publish(label: string, message: number) {
-  const draft = store.save(owner, undefined, label, artifact(label))
-  const token = store.bindPreview(owner, draft.id, message)
-  return store.confirm(owner, token, message, authorize)
+function stage(project: string, revision: number, label: string) {
+  const dir = join(publicPath, project, "revisions", String(revision))
+  const artifact = files(label)
+  const manifest = makeManifest(artifact)
+  mkdirSync(dirname(dir), { recursive: true })
+  writeArtifact(dir, manifest, artifact)
+  return digest(manifest)
+}
+
+function select(project: string, revision: number, manifest: string | null) {
+  writeState(join(publicPath, project), JSON.stringify({ revision, manifest }))
 }
 
 describe("Three.js public display", () => {
-  it("serves only the confirmed version, changes it at a stable HTTPS URL, and withdraws direct assets", async () => {
-    const draft = store.save(owner, undefined, "first", artifact("first"))
-    const host = hostFor(draft.projectId)
+  it("serves only the active revision at a stable entry point and hides withdrawn assets", async () => {
+    const staged = stage(first, 1, "first")
+    const host = hostFor(first)
     const reject = await visit(host, "/")
     expect(reject.status).toBe(404)
     expect(reject.headers["cache-control"]).toBe("no-store")
     expect((await visit(host, "/v/1/assets/model.glb")).status).toBe(404)
-    const token = store.bindPreview(owner, draft.id, 11)
-    const publication = store.confirm(owner, token, 11, authorize)
-    expect(publication.url).toBe(`https://${host}/`)
+    select(first, 1, staged)
     const route = await visit(host, "/")
     expect(route.status).toBe(302)
     expect(route.headers.location).toBe("/v/1/index.html")
@@ -118,7 +110,7 @@ describe("Three.js public display", () => {
     expect(entry.headers["permissions-policy"]).toContain("camera=()")
     expect(entry.headers["x-content-type-options"]).toBe("nosniff")
     expect(entry.headers["cache-control"]).toBe("no-store")
-    expect(entry.body).toEqual(artifact("first").files[0]?.bytes)
+    expect(entry.body).toEqual(files("first")[0]?.bytes)
     const model = await visit(host, "/v/1/assets/model.glb")
     expect(model.headers["content-type"]).toBe("model/gltf-binary")
     expect(model.body.toString()).toBe("model-first")
@@ -126,19 +118,15 @@ describe("Three.js public display", () => {
     expect(head.status).toBe(200)
     expect(head.headers["content-type"]).toBe("image/png")
     expect(head.body).toHaveLength(0)
-    const pinned = store.target(owner, 11)
-    const next = store.save(owner, pinned, "second", artifact("second"))
-    const nextToken = store.bindPreview(owner, next.id, 12)
+    const next = stage(first, 2, "second")
     expect((await visit(host, "/v/1/assets/model.glb")).body.toString()).toBe("model-first")
     expect((await visit(host, "/v/2/assets/model.glb")).status).toBe(404)
-    const latest = store.confirm(owner, nextToken, 12, authorize)
-    expect(latest.url).toBe(publication.url)
+    select(first, 2, next)
     expect((await visit(host, "/")).headers.location).toBe("/v/2/index.html")
     expect((await visit(host, "/v/1/assets/model.glb")).status).toBe(404)
     expect((await visit(host, "/v/2/assets/first.js")).status).toBe(404)
     expect((await visit(host, "/v/2/assets/model.glb")).body.toString()).toBe("model-second")
-    store.bindPublication(owner, latest.projectId, latest.withdrawToken, 13)
-    store.withdraw(owner, latest.withdrawToken, 13, authorize)
+    select(first, 3, null)
     for (const path of [
       "/",
       "/v/2/index.html",
@@ -151,17 +139,17 @@ describe("Three.js public display", () => {
   })
 
   it("requires exactly one project hostname label and canonical allowlisted routes", async () => {
-    const first = publish("first", 11)
-    const second = publish("second", 12)
-    const host = hostFor(first.projectId)
-    expect((await visit(hostFor(second.projectId), "/v/1/assets/first.js")).status).toBe(404)
+    select(first, 1, stage(first, 1, "first"))
+    select(second, 1, stage(second, 1, "second"))
+    const host = hostFor(first)
+    expect((await visit(hostFor(second), "/v/1/assets/first.js")).status).toBe(404)
     expect((await visit(host, "/v/1/assets/first.js")).status).toBe(200)
     for (const invalid of [
       baseDomain,
       `${host}.invalid`,
       `extra.${host}`,
-      `${first.projectId}x.${baseDomain}`,
-      `${first.projectId}x${baseDomain}`,
+      `${first}x.${baseDomain}`,
+      `${first}x${baseDomain}`,
       `${host}:443`,
       `${host}.`,
     ]) {
@@ -192,9 +180,9 @@ describe("Three.js public display", () => {
   })
 
   it("fails closed on missing state, unlisted files, changed bytes, symlinks and invalid state", async () => {
-    const publication = publish("first", 11)
-    const host = hostFor(publication.projectId)
-    const dir = join(publicPath, publication.projectId)
+    select(first, 1, stage(first, 1, "first"))
+    const host = hostFor(first)
+    const dir = join(publicPath, first)
     const assets = join(dir, "revisions", "1", "files", "assets")
     writeFileSync(join(assets, "unlisted.js"), "unlisted")
     writeFileSync(join(assets, "unlisted.txt"), "unlisted")
@@ -203,7 +191,7 @@ describe("Three.js public display", () => {
     writeFileSync(join(assets, "model.glb"), "broken-data")
     expect((await visit(host, "/v/1/assets/model.glb")).status).toBe(404)
     rmSync(join(assets, "model.glb"))
-    const matching = join(root, "private", "matching.glb")
+    const matching = join(root, "matching.glb")
     writeFileSync(matching, "model-first")
     symlinkSync(matching, join(assets, "model.glb"))
     expect((await visit(host, "/v/1/assets/model.glb")).status).toBe(404)

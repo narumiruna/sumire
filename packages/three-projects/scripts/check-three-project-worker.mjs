@@ -2,9 +2,9 @@ import assert from "node:assert/strict"
 import { link, mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { digest, makeManifest } from "../dist/three-projects/artifacts.js"
-import { threeProjectLimits } from "../dist/three-projects/types.js"
-import { ThreeProjectWorker, ThreeProjectWorkerError } from "../dist/three-projects/worker.js"
+import { digest, makeManifest } from "@narumitw/sumire-three-projects/artifacts"
+import { threeProjectLimits } from "@narumitw/sumire-three-projects/types"
+import { ThreeProjectWorker, ThreeProjectWorkerError } from "@narumitw/sumire-three-projects/worker"
 
 // Run from a built bot image with `docker run --network none`; no bot is started.
 const workspace = await mkdtemp(join(tmpdir(), "sumire-offline-three-"))

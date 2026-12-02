@@ -18,7 +18,7 @@ evidence="$scratch/evidence"
 mkdir -m 0777 "$evidence"
 docker run --rm --network none --entrypoint node \
   --mount "type=bind,source=$evidence,target=/evidence" \
-  sumire:three-worker-check /app/apps/bot/scripts/check-three-project-worker.mjs /evidence
+  sumire:three-worker-check /app/packages/three-projects/scripts/check-three-project-worker.mjs /evidence
 printf '%s\n' "$evidence"
 ```
 

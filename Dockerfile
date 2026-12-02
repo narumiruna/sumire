@@ -30,6 +30,7 @@ COPY packages/github-notifications/package.json packages/github-notifications/pa
 COPY packages/url-reader/package.json packages/url-reader/package.json
 COPY packages/pi-url-reader/package.json packages/pi-url-reader/package.json
 COPY packages/pi-polymarket/package.json packages/pi-polymarket/package.json
+COPY packages/three-projects/package.json packages/three-projects/package.json
 RUN --mount=type=cache,target=/root/.npm \
     npm ci --workspace @narumitw/sumire --workspace @narumitw/sumire-admin --include-workspace-root=false --no-audit --no-fund
 
@@ -97,6 +98,12 @@ COPY packages/pi-url-reader/src/ packages/pi-url-reader/src/
 # Dependencies are already compiled; skip the prebuild hook that recompiles them.
 RUN npm --ignore-scripts run build --workspace @narumitw/sumire-pi-url-reader
 
+FROM dependencies AS three-projects-build
+
+COPY packages/three-projects/tsconfig*.json packages/three-projects/
+COPY packages/three-projects/src/ packages/three-projects/src/
+RUN npm run build --workspace @narumitw/sumire-three-projects
+
 # Share only compiled package outputs between the bot build and production application.
 FROM scratch AS compiled-packages
 
@@ -110,6 +117,7 @@ COPY --from=github-notifications-build /build/packages/github-notifications/dist
 COPY --from=polymarket-build /build/packages/pi-polymarket/dist /packages/pi-polymarket/dist
 COPY --from=url-reader-build /build/packages/url-reader/dist /packages/url-reader/dist
 COPY --from=pi-url-reader-build /build/packages/pi-url-reader/dist /packages/pi-url-reader/dist
+COPY --from=three-projects-build /build/packages/three-projects/dist /packages/three-projects/dist
 
 FROM dependencies AS build
 
@@ -203,11 +211,11 @@ RUN --mount=type=bind,from=dependencies,source=/build/node_modules,target=/build
 FROM node:26-alpine3.23 AS three-build-dependencies
 WORKDIR /three-build
 COPY package-lock.json /sumire-lock.json
-COPY apps/bot/resources/three-projects/build-dependency-lock.mjs /lock.mjs
+COPY packages/three-projects/resources/build-dependency-lock.mjs /lock.mjs
 RUN node /lock.mjs /sumire-lock.json \
     && npm ci --ignore-scripts --legacy-peer-deps --no-audit --no-fund \
     && node --input-type=module -e "await import('vite'); await import('three')"
-COPY apps/bot/resources/three-projects/build.mjs ./
+COPY packages/three-projects/resources/build.mjs ./
 
 # Chrome Headless Shell is glibc-linked. Install only this locked browser, its
 # shared libraries, and playwright-core into the otherwise Alpine render guest.
@@ -230,8 +238,8 @@ ARG TARGETARCH
 COPY --from=three-build-dependencies /three-build /three-build
 COPY --from=three-browser /three-browser /three-browser
 COPY --from=dependencies /build/node_modules/playwright-core /three-render/node_modules/playwright-core
-COPY apps/bot/resources/three-projects/render.mjs /three-render/
-COPY apps/bot/resources/three-projects/*-image.json /three-images/
+COPY packages/three-projects/resources/render.mjs /three-render/
+COPY packages/three-projects/resources/*-image.json /three-images/
 RUN case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1 ;; esac \
     && for role in build render; do \
         node node_modules/@earendil-works/gondolin/dist/bin/gondolin.js build \
@@ -271,6 +279,7 @@ COPY --chown=app:app packages/pi-url-reader/skills/ /app/packages/pi-url-reader/
 COPY --chown=app:app instructions/ /app/instructions/
 COPY --chown=app:app skills/ /app/skills/
 COPY --chown=app:app apps/bot/scripts/ /app/apps/bot/scripts/
+COPY --chown=app:app packages/three-projects/scripts/ /app/packages/three-projects/scripts/
 
 # Check startup again in the complete runtime image.
 RUN node --input-type=module -e "await import('/app/apps/bot/dist/startup.js')"

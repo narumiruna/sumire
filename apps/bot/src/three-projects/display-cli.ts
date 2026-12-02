@@ -1,4 +1,4 @@
-import { createThreeProjectDisplay } from "./display.js"
+import { createThreeProjectDisplay } from "@narumitw/sumire-three-projects/display"
 import { threeProjectPublicPath } from "./types.js"
 
 const baseDomain = process.env.THREE_PROJECTS_BASE_DOMAIN
