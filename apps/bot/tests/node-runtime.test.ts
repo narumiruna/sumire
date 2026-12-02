@@ -38,7 +38,8 @@ describe("Node.js runtime baseline", () => {
   it("uses Node.js 26 for every Node-based Docker stage", async () => {
     const dockerfile = await readFile(path.join(root, "Dockerfile"), "utf8")
     const images = [...dockerfile.matchAll(/^FROM (node:\S+)/gm)].map((match) => match[1])
-    expect(images).toHaveLength(5)
-    expect(images.every((image) => image === "node:26-bookworm-slim")).toBe(true)
+    expect(images).toHaveLength(6)
+    expect(images.filter((image) => image === "node:26-bookworm-slim")).toHaveLength(5)
+    expect(images.filter((image) => image === "node:26-alpine3.23")).toHaveLength(1)
   })
 })

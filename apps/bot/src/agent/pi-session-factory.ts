@@ -27,6 +27,9 @@ import type { Logger } from "../logging.js"
 import { buildMorselTools, createMorselPublisher } from "../morsel.js"
 import type { SceneStore } from "../scenes/store.js"
 import { ChannelImageIndex } from "../telegram/channel-images.js"
+import type { ThreeProjectStore } from "../three-projects/store.js"
+import { threeProjectToolName } from "../three-projects/types.js"
+import type { ThreeProjectWorker } from "../three-projects/worker.js"
 import { createBotUrlLoader } from "../url-loader.js"
 import { traceUrlLoad } from "../url-telemetry.js"
 import {
@@ -39,6 +42,7 @@ import { migrateCodemodeStores } from "./durable/migration.js"
 import { createProgressExtension } from "./durable/progress.js"
 import { DurableSession } from "./durable/session.js"
 import { BotSessionDoc } from "./durable/state.js"
+import { createThreeProjectTool } from "./durable/three-projects.js"
 import { createThreeSceneTools, threeSceneToolNames } from "./durable/three-scenes.js"
 import { adaptTool, collectTools, isCodemodeCallable, nativeCodingTools } from "./durable/tools.js"
 import { GondolinSandbox, guestWorkdir, SandboxCapacity } from "./gondolin.js"
@@ -91,6 +95,7 @@ export async function createPiSessionFactory(
     runtime?: RuntimeConfigReader
     github?: GitHubAuth
     scenes?: SceneStore
+    projects?: { store: ThreeProjectStore; worker: Pick<ThreeProjectWorker, "build" | "preview"> }
   },
   channelImages = new ChannelImageIndex(settings.botSessionLogDir, logger),
   modelRuntimeOverride?: ModelRuntime,
@@ -162,12 +167,19 @@ export async function createPiSessionFactory(
     ...baseTools.map((tool) => tool.name),
     ...builtInToolGroups.polymarket,
     ...builtInToolGroups["three-scenes"],
+    threeProjectToolName,
     IMAGEGEN_TOOL,
     "codemode",
     "update_progress",
   ]
   control.store.registerTools(
-    [IMAGEGEN_TOOL, "read_variable", "publish_markdown_to_morsel", ...threeSceneToolNames],
+    [
+      IMAGEGEN_TOOL,
+      "read_variable",
+      "publish_markdown_to_morsel",
+      threeProjectToolName,
+      ...threeSceneToolNames,
+    ],
     false,
   )
   control.store.registerTools(toolNames)
@@ -186,6 +198,12 @@ export async function createPiSessionFactory(
     async toolAvailability() {
       return {
         [IMAGEGEN_TOOL]: await getImagegenAvailability(modelRuntime),
+        [threeProjectToolName]: {
+          available: Boolean(control.projects),
+          reason: control.projects
+            ? "Three.js project publishing is configured for authorized private chats."
+            : "Requires a dedicated THREE_PROJECTS_BASE_DOMAIN and isolated workers.",
+        },
         ...Object.fromEntries(
           threeSceneToolNames.map((name) => [
             name,
@@ -358,6 +376,18 @@ export async function createPiSessionFactory(
             (tool) => control.store.allowsTool(chatId, tool.name),
           )
         : []
+      const projectTools =
+        control.projects && chatId > 0 && control.store.allowsTool(chatId, threeProjectToolName)
+          ? [
+              createThreeProjectTool(
+                control.projects.store,
+                control.projects.worker,
+                path.join(settings.botSessionLogDir, String(chatId), "workspace"),
+                chatId,
+                authorize,
+              ),
+            ]
+          : []
       const nativeTools = [...chatBaseTools]
       let mcpTools: import("./durable/tools.js").NativeTool[] = []
       let currentGenerations: Record<string, string> = {}
@@ -368,7 +398,7 @@ export async function createPiSessionFactory(
         nativeTools.splice(0, nativeTools.length, ...chatBaseTools, ...mcpTools)
         currentGenerations = Object.fromEntries([
           ...chatCoding.map((tool) => [tool.name, `coding-v2:${tool.name}`]),
-          ...[...chatBaseTools, ...sceneTools].map((tool) => [
+          ...[...chatBaseTools, ...sceneTools, ...projectTools].map((tool) => [
             tool.name,
             `capability-v1:${tool.name}`,
           ]),
@@ -456,7 +486,12 @@ export async function createPiSessionFactory(
       registry.install(
         defineExtension({
           name: "sumire",
-          tools: [...chatCoding, ...chatBaseTools.map(adaptTool), ...sceneTools].map(guardedTool),
+          tools: [
+            ...chatCoding,
+            ...chatBaseTools.map(adaptTool),
+            ...sceneTools,
+            ...projectTools,
+          ].map(guardedTool),
           sections: [
             section("system", () => systemPrompt, { tag: false }),
             section("tool_access", ({ agent }) => {

@@ -114,6 +114,27 @@ describe("loadSettings", () => {
     }
   })
 
+  it("leaves project publishing off until an independent display domain is configured", () => {
+    expect(loadSettings().threeProjectsBaseDomain).toBeUndefined()
+    const ADMIN_ORIGIN = "https://manage.example.com"
+    expect(
+      loadSettings({ ADMIN_ORIGIN, THREE_PROJECTS_BASE_DOMAIN: " SHOWCASE.example.net " })
+        .threeProjectsBaseDomain,
+    ).toBe("showcase.example.net")
+    for (const THREE_PROJECTS_BASE_DOMAIN of [
+      "view.example.com",
+      "*.example.net",
+      "https://example.net",
+      "example.net:443",
+      "example.net.",
+      "example.net/site",
+      "127.0.0.1",
+    ])
+      expect(() => loadSettings({ ADMIN_ORIGIN, THREE_PROJECTS_BASE_DOMAIN })).toThrow(
+        /THREE_PROJECTS_BASE_DOMAIN/,
+      )
+  })
+
   it("keeps Docker workdir separate from application-owned resources", () => {
     const settings = loadSettings({}, "/app", "/workdir")
     expect(settings.botWorkdir).toBe("/workdir")
@@ -134,6 +155,7 @@ describe("loadSettings", () => {
       "BOT_ADMIN_ID",
       "BOT_VM_BACKEND",
       "ADMIN_ORIGIN",
+      "THREE_PROJECTS_BASE_DOMAIN",
       "ADMIN_HOST",
       "ADMIN_PORT",
       "ENCRYPTION_KEY",

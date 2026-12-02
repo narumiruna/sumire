@@ -8,6 +8,7 @@ import {
   type EntryId,
   type Tx,
 } from "@earendil-works/pi-durable"
+import type { ProjectAdmission, ProjectPreviewReceipt } from "../../three-projects/types.js"
 import type { GeneratedMedia } from "./media.js"
 
 export type BotSessionState = {
@@ -126,6 +127,8 @@ export type PendingResponse = {
   delivery: ResponseDelivery
   answerEntryId?: EntryId
   sceneAdmission?: SceneAdmission
+  projectAdmission?: ProjectAdmission
+  projectPreview?: ProjectPreviewReceipt
   sceneIds?: string[]
   media?: GeneratedMedia[]
   textMessageIds?: number[]

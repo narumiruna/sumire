@@ -10,6 +10,7 @@ import {
 } from "@narumitw/sumire-progress"
 import { AdminError, type AdminStore } from "../admin/store.js"
 import { isCancellation, type Logger, setSpanError, withLogSpan } from "../logging.js"
+import type { ProjectAdmission, ProjectPreviewReceipt } from "../three-projects/types.js"
 import type { durableReason } from "./durable/events.js"
 import type { GeneratedMedia } from "./durable/media.js"
 import { type DurableAnswer, NO_RESPONSE_TEXT } from "./durable/outbox.js"
@@ -32,6 +33,7 @@ export interface SubmissionOptions {
   images?: ImageContent[]
   delivery?: ResponseDelivery
   sceneActor?: SceneActor & { hasReply: boolean }
+  projectAdmission?: ProjectAdmission
   intent?: SubmissionIntent
   routing?: "main" | "reply" | "article"
   replyToMessageId?: number
@@ -57,6 +59,7 @@ export type SubmissionResult =
       text: string
       checkpoint?: SubmissionCheckpoint
       media?: GeneratedMedia[]
+      projectPreview?: ProjectPreviewReceipt
       textMessageIds?: number[]
       settlement?: SessionSettlement
     }
@@ -92,6 +95,7 @@ export interface SessionHandle {
       onAccepted?: () => void
       delivery?: ResponseDelivery
       sceneAdmission?: SceneAdmission
+      projectAdmission?: ProjectAdmission
     },
   ): Promise<SessionAnswer>
   steer(text: string, images?: ImageContent[]): Promise<"queued">
@@ -434,6 +438,11 @@ export class ChatSessionRegistry {
         ...(images.length > 0 ? { images } : {}),
         ...(options.delivery ? { delivery: options.delivery } : {}),
         ...(sceneAdmission ? { sceneAdmission } : {}),
+        ...(options.projectAdmission &&
+        options.delivery?.mode === "default" &&
+        options.routing !== "article"
+          ? { projectAdmission: options.projectAdmission }
+          : {}),
         onAccepted: options.onAccepted,
       })
       const text = answer.text
@@ -492,8 +501,15 @@ export class ChatSessionRegistry {
           })
       }
       return {
-        kind: text || answer.media?.length ? "completed" : "no_response",
-        text: text || (answer.media?.length ? "" : NO_RESPONSE_TEXT),
+        kind: text || answer.media?.length || answer.projectPreview ? "completed" : "no_response",
+        text:
+          text ||
+          (answer.media?.length
+            ? ""
+            : answer.projectPreview
+              ? "Three.js 預覽已完成。"
+              : NO_RESPONSE_TEXT),
+        ...(answer.projectPreview ? { projectPreview: answer.projectPreview } : {}),
         ...(answer.settlement ? { settlement: answer.settlement } : {}),
         ...(answer.media?.length
           ? { media: answer.media, textMessageIds: answer.textMessageIds ?? [] }

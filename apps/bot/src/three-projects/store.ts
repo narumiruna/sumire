@@ -1,0 +1,848 @@
+import { randomBytes } from "node:crypto"
+import { chmodSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { DatabaseSync, type SQLInputValue } from "node:sqlite"
+import {
+  assertDirectory,
+  digest,
+  ensureDirectory,
+  makeManifest,
+  parseState,
+  readArtifact,
+  readState,
+  readVerified,
+  syncDirectory,
+  writeArtifact,
+  writeState,
+} from "./artifacts.js"
+import { validateThreeProjectBaseDomain } from "./domain.js"
+import {
+  type ProjectArtifact,
+  type ProjectFile,
+  type ProjectOwner,
+  type ProjectTarget,
+  threeProjectIdPattern,
+  threeProjectLimits,
+} from "./types.js"
+
+const draftLifetime = 24 * 60 * 60 * 1000
+const approvalLifetime = 30 * 60 * 1000
+const draftsPerCreator = 4
+const projectsPerCreator = 10
+const totalProjects = 32
+const totalDrafts = 32
+const retainedBindings = 32
+const retainedReceipts = 32
+const id = () => randomBytes(16).toString("hex")
+
+class ApprovalError extends Error {}
+
+type ProjectRow = {
+  id: string
+  user_id: number
+  chat_id: number
+  state: string | null
+  latest: string | null
+  previous: string | null
+}
+type DraftRow = {
+  id: string
+  project_id: string
+  revision: number
+  manifest: string
+  desktop: string
+  mobile: string
+  created_at: number
+  approved: number
+  message_id: number | null
+  token: string | null
+  expires_at: number | null
+}
+type OperationRow = {
+  token: string
+  project_id: string
+  kind: "publish" | "withdraw"
+  message_id: number
+  expected: string | null
+  next: string
+  draft_id: string | null
+  withdraw_token: string | null
+  bound_message_id: number | null
+  done: number
+}
+
+type StoreOptions = { database: string; drafts: string; publicPath: string; baseDomain: string }
+
+const schema = `
+  CREATE TABLE IF NOT EXISTS projects (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    chat_id INTEGER NOT NULL,
+    state TEXT,
+    latest TEXT,
+    previous TEXT
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS drafts (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    request TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    was_new INTEGER NOT NULL,
+    manifest TEXT NOT NULL,
+    desktop TEXT NOT NULL,
+    mobile TEXT NOT NULL,
+    browser_version TEXT NOT NULL,
+    desktop_width INTEGER NOT NULL, desktop_height INTEGER NOT NULL,
+    mobile_width INTEGER NOT NULL, mobile_height INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    approved INTEGER NOT NULL DEFAULT 1,
+    message_id INTEGER,
+    token TEXT UNIQUE,
+    expires_at INTEGER
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS bindings (
+    chat_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    binding_key TEXT NOT NULL,
+    PRIMARY KEY (chat_id, message_id)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS operations (
+    token TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('publish', 'withdraw')),
+    message_id INTEGER NOT NULL,
+    expected TEXT,
+    next TEXT NOT NULL,
+    draft_id TEXT,
+    withdraw_token TEXT UNIQUE,
+    bound_message_id INTEGER,
+    done INTEGER NOT NULL DEFAULT 0
+  ) STRICT;
+  CREATE UNIQUE INDEX IF NOT EXISTS one_pending_operation ON operations(project_id) WHERE done=0;
+`
+
+const positiveId = (value: number) => Number.isSafeInteger(value) && value > 0
+const revision = (state: string | null) => (state ? parseState(state).revision : 0)
+const requireMessage = (value: number) => {
+  if (!positiveId(value)) throw new ApprovalError("Invalid Telegram project message")
+}
+const requireOwner = (owner: ProjectOwner) => {
+  if (!positiveId(owner.userId) || owner.chatId !== owner.userId)
+    throw new ApprovalError("Three.js projects require a private Telegram chat")
+}
+const unavailable = () => new ApprovalError("Three.js project approval is unavailable")
+const savedDraft = ({ id, project_id, revision }: DraftRow) => ({
+  id,
+  projectId: project_id,
+  revision,
+})
+
+/** The bot is the only writer. The display service never opens the database or drafts. */
+export class ThreeProjectStore {
+  readonly #db: DatabaseSync
+  readonly #baseDomain: string
+
+  constructor(private readonly options: StoreOptions) {
+    this.#baseDomain = validateThreeProjectBaseDomain(options.baseDomain)
+    ensureDirectory(dirname(options.database), 0o700)
+    ensureDirectory(options.drafts, 0o700)
+    ensureDirectory(options.publicPath)
+    this.#db = new DatabaseSync(options.database, { timeout: 5000 })
+    try {
+      chmodSync(options.database, 0o600)
+      // Intents and receipts must survive loss of the bot process or machine.
+      this.#db.exec("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")
+      this.#transaction(() => this.#db.exec(schema))
+    } catch (error) {
+      this.#db.close()
+      throw error
+    }
+  }
+
+  close(): void {
+    this.#db.close()
+  }
+
+  target(owner: ProjectOwner, replyTo?: number): ProjectTarget | undefined {
+    requireOwner(owner)
+    if (replyTo === undefined || !positiveId(replyTo)) return undefined
+    const project = this.#get<ProjectRow>(
+      `SELECT p.* FROM bindings b JOIN projects p ON p.id=b.project_id
+       WHERE b.chat_id=? AND b.message_id=? AND p.user_id=?`,
+      owner.chatId,
+      replyTo,
+      owner.userId,
+    )
+    if (!project) return undefined
+    this.#checkState(project.id, project.state)
+    return { projectId: project.id, revision: revision(project.state) }
+  }
+
+  save(
+    owner: ProjectOwner,
+    target: ProjectTarget | undefined,
+    requestId: string,
+    artifact: ProjectArtifact,
+  ) {
+    requireOwner(owner)
+    if (!requestId || requestId.length > 512) throw new Error("Invalid Three.js build request ID")
+    this.#pruneDrafts()
+    const request = digest(requestId)
+    try {
+      return this.#transaction(() => {
+        const existing = this.#get<DraftRow & { was_new: number }>(
+          `SELECT d.* FROM drafts d JOIN projects p ON p.id=d.project_id
+           WHERE d.request=? AND p.user_id=? AND p.chat_id=?`,
+          request,
+          owner.userId,
+          owner.chatId,
+        )
+        if (existing) {
+          if (
+            target
+              ? existing.project_id !== target.projectId ||
+                existing.revision !== target.revision ||
+                existing.was_new
+              : !existing.was_new
+          )
+            throw new Error("Three.js build request already belongs to another target")
+          return savedDraft(existing)
+        }
+        const project = target ? this.#owned(owner, target.projectId) : undefined
+        const projectId = project?.id ?? id()
+        if (target && project) {
+          this.#checkState(project.id, project.state)
+          if (revision(project.state) !== target.revision)
+            throw new ApprovalError("Three.js project revision changed; start a new build")
+        }
+        if (!target) {
+          if (
+            this.#count("SELECT count(*) AS count FROM projects WHERE user_id=?", owner.userId) >=
+              projectsPerCreator ||
+            this.#count("SELECT count(*) AS count FROM projects") >= totalProjects
+          )
+            throw new Error("Three.js project limit reached")
+          this.#run(
+            "INSERT INTO projects (id,user_id,chat_id) VALUES (?,?,?)",
+            projectId,
+            owner.userId,
+            owner.chatId,
+          )
+        }
+        this.#makeDraftRoom(owner, projectId)
+        const manifest = makeManifest(artifact.files)
+        const { desktop, mobile, browserVersion } = artifact
+        if (
+          ![desktop, mobile].every(
+            (image) =>
+              Buffer.isBuffer(image) &&
+              image.length > 0 &&
+              image.length <= threeProjectLimits.previewBytes,
+          ) ||
+          typeof browserVersion !== "string" ||
+          !browserVersion ||
+          browserVersion.length > 200
+        )
+          throw new Error("Invalid Three.js preview images or browser version")
+        const build = id()
+        const draftPath = join(this.options.drafts, build)
+        writeArtifact(draftPath, manifest, artifact.files)
+        writeFileSync(join(draftPath, "desktop"), desktop, { flag: "wx", flush: true })
+        writeFileSync(join(draftPath, "mobile"), mobile, { flag: "wx", flush: true })
+        syncDirectory(draftPath)
+        const base = target?.revision ?? 0
+        this.#run(
+          `INSERT INTO drafts (id,project_id,request,revision,was_new,manifest,desktop,mobile,browser_version,
+           desktop_width,desktop_height,mobile_width,mobile_height,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          build,
+          projectId,
+          request,
+          base,
+          target ? 0 : 1,
+          digest(manifest),
+          digest(desktop),
+          digest(mobile),
+          browserVersion,
+          threeProjectLimits.desktop.width,
+          threeProjectLimits.desktop.height,
+          threeProjectLimits.mobile.width,
+          threeProjectLimits.mobile.height,
+          Date.now(),
+        )
+        return { id: build, projectId, revision: base }
+      })
+    } finally {
+      this.#pruneDraftFiles()
+    }
+  }
+
+  preview(owner: ProjectOwner, id: string) {
+    requireOwner(owner)
+    const draft = this.#ownedDraft(owner, "d.id", id)
+    if (!draft || !this.#canPreview(draft)) return undefined
+    const dir = join(this.options.drafts, draft.id)
+    assertDirectory(dir)
+    return {
+      ...savedDraft(draft),
+      messageId: draft.message_id ?? undefined,
+      desktop: readVerified(join(dir, "desktop"), threeProjectLimits.previewBytes, draft.desktop),
+      mobile: readVerified(join(dir, "mobile"), threeProjectLimits.previewBytes, draft.mobile),
+    }
+  }
+
+  bindPreview(owner: ProjectOwner, id: string, messageId: number): string {
+    requireOwner(owner)
+    requireMessage(messageId)
+    return this.#transaction(() => {
+      const draft = this.#ownedDraft(owner, "d.id", id)
+      if (!draft || !this.#canPreview(draft)) throw unavailable()
+      if (draft.token) {
+        if (draft.message_id !== messageId) throw unavailable()
+        return draft.token
+      }
+      this.#bind(owner, draft.project_id, messageId, id)
+      const token = this.#newToken()
+      this.#run(
+        "UPDATE drafts SET token=?,message_id=?,expires_at=? WHERE id=?",
+        token,
+        messageId,
+        Date.now() + approvalLifetime,
+        id,
+      )
+      return token
+    })
+  }
+
+  confirm(owner: ProjectOwner, token: string, messageId: number, authorize: () => void) {
+    requireOwner(owner)
+    requireMessage(messageId)
+    const receipt = this.#ownedOperation(owner, token, "publish", messageId)
+    if (receipt) {
+      authorize()
+      if (!receipt.done) this.#advance(receipt, authorize)
+      return this.#publication(this.#operation(token))
+    }
+    const draft = this.#ownedDraft(owner, "d.token", token)
+    if (!draft || draft.message_id !== messageId || !this.#eligible(draft)) throw unavailable()
+    authorize()
+    const op = this.#transaction(() => {
+      const current = this.#ownedDraft(owner, "d.token", token)
+      if (!current || !this.#eligible(current)) throw unavailable()
+      const project = this.#project(current.project_id)
+      if (revision(project.state) !== current.revision)
+        throw new ApprovalError("Three.js project revision changed; start a new build")
+      return this.#intent(project, token, "publish", messageId, current)
+    })
+    this.#advance(op, authorize)
+    return this.#publication(this.#operation(token))
+  }
+
+  bindPublication(
+    owner: ProjectOwner,
+    projectId: string,
+    withdrawToken: string,
+    messageId: number,
+  ): void {
+    requireOwner(owner)
+    requireMessage(messageId)
+    this.#transaction(() => {
+      this.#owned(owner, projectId)
+      const publication = this.#get<OperationRow>(
+        "SELECT * FROM operations WHERE project_id=? AND withdraw_token=? AND done=1",
+        projectId,
+        withdrawToken,
+      )
+      if (
+        !publication ||
+        (publication.bound_message_id !== null && publication.bound_message_id !== messageId)
+      )
+        throw unavailable()
+      this.#requireCurrent(publication)
+      this.#bind(owner, projectId, messageId, publication.token)
+      this.#run(
+        "UPDATE operations SET bound_message_id=? WHERE token=?",
+        messageId,
+        publication.token,
+      )
+    })
+  }
+
+  withdraw(
+    owner: ProjectOwner,
+    token: string,
+    messageId: number,
+    authorize: () => void,
+  ): { url: string } {
+    requireOwner(owner)
+    requireMessage(messageId)
+    const receipt = this.#ownedOperation(owner, token, "withdraw", messageId)
+    if (receipt) {
+      authorize()
+      if (!receipt.done) this.#advance(receipt, authorize)
+      this.#requireCurrent(this.#operation(token))
+      return { url: this.#url(receipt.project_id) }
+    }
+    const publication = this.#get<OperationRow>(
+      `SELECT o.* FROM operations o JOIN projects p ON p.id=o.project_id
+       WHERE o.withdraw_token=? AND o.bound_message_id=? AND o.done=1 AND p.user_id=? AND p.chat_id=?`,
+      token,
+      messageId,
+      owner.userId,
+      owner.chatId,
+    )
+    if (!publication) throw unavailable()
+    authorize()
+    const op = this.#transaction(() => {
+      const project = this.#project(publication.project_id)
+      if (project.state !== publication.next) throw unavailable()
+      return this.#intent(project, token, "withdraw", messageId)
+    })
+    this.#advance(op, authorize)
+    return { url: this.#url(op.project_id) }
+  }
+
+  invalidate(owner: ProjectOwner): void {
+    requireOwner(owner)
+    this.#run(
+      "UPDATE drafts SET approved=0 WHERE project_id IN (SELECT id FROM projects WHERE user_id=? AND chat_id=?)",
+      owner.userId,
+      owner.chatId,
+    )
+  }
+
+  previous(owner: ProjectOwner, target: ProjectTarget): ProjectFile[] | undefined {
+    requireOwner(owner)
+    const project = this.#owned(owner, target.projectId)
+    this.#checkState(project.id, project.state)
+    if (target.revision !== revision(project.state))
+      throw new ApprovalError("Three.js project revision changed")
+    if (!project.state) return undefined
+    // If the latest release was withdrawn, prefer the preceding release for recovery.
+    const state = project.previous ?? (parseState(project.state).manifest ? null : project.latest)
+    if (!state) return undefined
+    const previous = parseState(state)
+    if (!previous.manifest) throw new Error("Missing Three.js artifact digest")
+    return this.#readPublicArtifact(project.id, previous.revision, previous.manifest)
+  }
+
+  recover(authorize: (owner: ProjectOwner) => void): void {
+    const errors: unknown[] = []
+    for (const op of this.#all<OperationRow>("SELECT * FROM operations WHERE done=0")) {
+      const project = this.#project(op.project_id)
+      try {
+        this.#advance(op, () => authorize({ userId: project.user_id, chatId: project.chat_id }))
+      } catch (error) {
+        if (!(error instanceof ApprovalError)) errors.push(error)
+      }
+    }
+    this.#pruneDrafts()
+    this.#pruneDraftFiles()
+    try {
+      this.#pruneOrphanPublic()
+    } catch (error) {
+      errors.push(error)
+    }
+    for (const project of this.#all<ProjectRow>("SELECT * FROM projects WHERE state IS NOT NULL")) {
+      try {
+        this.#prunePublic(project.id)
+      } catch (error) {
+        errors.push(error)
+      }
+    }
+    if (errors.length) throw new AggregateError(errors, "Could not recover Three.js publications")
+  }
+
+  #get<T>(sql: string, ...params: SQLInputValue[]): T | undefined {
+    return this.#db.prepare(sql).get(...params) as T | undefined
+  }
+
+  #all<T>(sql: string, ...params: SQLInputValue[]): T[] {
+    return this.#db.prepare(sql).all(...params) as T[]
+  }
+
+  #run(sql: string, ...params: SQLInputValue[]): void {
+    this.#db.prepare(sql).run(...params)
+  }
+
+  #count(sql: string, ...params: SQLInputValue[]): number {
+    return this.#get<{ count: number }>(sql, ...params)?.count ?? 0
+  }
+
+  #transaction<T>(run: () => T): T {
+    this.#db.exec("BEGIN IMMEDIATE")
+    try {
+      const result = run()
+      this.#db.exec("COMMIT")
+      return result
+    } catch (error) {
+      this.#db.exec("ROLLBACK")
+      throw error
+    }
+  }
+
+  #owned(owner: ProjectOwner, id: string): ProjectRow {
+    const project = this.#get<ProjectRow>(
+      "SELECT * FROM projects WHERE id=? AND user_id=? AND chat_id=?",
+      id,
+      owner.userId,
+      owner.chatId,
+    )
+    if (!project) throw unavailable()
+    return project
+  }
+
+  #project(id: string): ProjectRow {
+    const project = this.#get<ProjectRow>("SELECT * FROM projects WHERE id=?", id)
+    if (!project) throw new Error("Missing Three.js project record")
+    return project
+  }
+
+  #ownedDraft(owner: ProjectOwner, field: "d.id" | "d.token", value: string): DraftRow | undefined {
+    if (!threeProjectIdPattern.test(value)) return undefined
+    return this.#get<DraftRow>(
+      `SELECT d.* FROM drafts d JOIN projects p ON p.id=d.project_id WHERE ${field}=? AND p.user_id=? AND p.chat_id=?`,
+      value,
+      owner.userId,
+      owner.chatId,
+    )
+  }
+
+  #ownedOperation(
+    owner: ProjectOwner,
+    token: string,
+    kind: OperationRow["kind"],
+    messageId: number,
+  ): OperationRow | undefined {
+    if (!threeProjectIdPattern.test(token)) throw unavailable()
+    const op = this.#get<OperationRow>(
+      `SELECT o.* FROM operations o JOIN projects p ON p.id=o.project_id
+       WHERE o.token=? AND o.kind=? AND o.message_id=? AND p.user_id=? AND p.chat_id=?`,
+      token,
+      kind,
+      messageId,
+      owner.userId,
+      owner.chatId,
+    )
+    return op
+  }
+
+  #bind(owner: ProjectOwner, projectId: string, messageId: number, key: string): void {
+    const binding = this.#get<{ project_id: string; binding_key: string }>(
+      "SELECT project_id,binding_key FROM bindings WHERE chat_id=? AND message_id=?",
+      owner.chatId,
+      messageId,
+    )
+    if (binding && (binding.project_id !== projectId || binding.binding_key !== key))
+      throw unavailable()
+    this.#run(
+      "INSERT OR IGNORE INTO bindings (chat_id,message_id,project_id,binding_key) VALUES (?,?,?,?)",
+      owner.chatId,
+      messageId,
+      projectId,
+      key,
+    )
+    this.#run(
+      `DELETE FROM bindings WHERE project_id=? AND message_id NOT IN
+       (SELECT message_id FROM bindings WHERE project_id=? ORDER BY message_id DESC LIMIT ?)`,
+      projectId,
+      projectId,
+      retainedBindings,
+    )
+  }
+
+  #newToken(): string {
+    const token = id()
+    if (
+      this.#get(
+        "SELECT token FROM drafts WHERE token=? UNION SELECT token FROM operations WHERE token=? OR withdraw_token=?",
+        token,
+        token,
+        token,
+      )
+    )
+      throw new Error("Three.js project token collision")
+    return token
+  }
+
+  #canPreview(draft: DraftRow): boolean {
+    if (
+      !draft.approved ||
+      draft.created_at + draftLifetime <= Date.now() ||
+      (draft.expires_at !== null && draft.expires_at <= Date.now())
+    )
+      return false
+    const project = this.#project(draft.project_id)
+    this.#checkState(project.id, project.state)
+    return draft.revision === revision(project.state)
+  }
+
+  #eligible(draft: DraftRow): boolean {
+    const now = Date.now()
+    return (
+      !!draft.approved &&
+      draft.expires_at !== null &&
+      draft.expires_at > now &&
+      draft.created_at + draftLifetime > now
+    )
+  }
+
+  #intent(
+    project: ProjectRow,
+    token: string,
+    kind: OperationRow["kind"],
+    messageId: number,
+    draft?: DraftRow,
+  ): OperationRow {
+    if (this.#get("SELECT 1 FROM operations WHERE project_id=? AND done=0", project.id))
+      throw new ApprovalError("A Three.js project change is awaiting recovery")
+    this.#checkState(project.id, project.state)
+    const next = JSON.stringify({
+      revision: revision(project.state) + 1,
+      manifest: draft?.manifest ?? null,
+    })
+    parseState(next)
+    this.#run(
+      "INSERT INTO operations (token,project_id,kind,message_id,expected,next,draft_id,withdraw_token) VALUES (?,?,?,?,?,?,?,?)",
+      token,
+      project.id,
+      kind,
+      messageId,
+      project.state,
+      next,
+      draft?.id ?? null,
+      draft ? this.#newToken() : null,
+    )
+    return this.#operation(token)
+  }
+
+  #operation(token: string): OperationRow {
+    const op = this.#get<OperationRow>("SELECT * FROM operations WHERE token=?", token)
+    if (!op) throw new Error("Missing Three.js project operation")
+    return op
+  }
+
+  #pendingDraft(op: OperationRow): DraftRow {
+    const draft = this.#get<DraftRow>(
+      "SELECT * FROM drafts WHERE id=? AND token=? AND project_id=?",
+      op.draft_id,
+      op.token,
+      op.project_id,
+    )
+    if (!draft || !this.#eligible(draft)) throw unavailable()
+    return draft
+  }
+
+  #advance(op: OperationRow, authorize: () => void): void {
+    const dir = this.#projectDir(op.project_id)
+    const state = readState(dir)
+    const next = parseState(op.next)
+    if (state === op.next) {
+      // The public switch is already committed. Do not reauthorize or change visibility.
+      if (next.manifest) this.#readPublicArtifact(op.project_id, next.revision, next.manifest)
+      syncDirectory(dir)
+      this.#transaction(() => this.#complete(op))
+    } else {
+      this.#checkState(op.project_id, op.expected)
+      try {
+        if (next.manifest) this.#stage(op, next.revision)
+        try {
+          authorize()
+        } catch (error) {
+          throw new ApprovalError("Three.js project permission denied before commit", {
+            cause: error,
+          })
+        }
+        this.#transaction(() => {
+          if (next.manifest) this.#pendingDraft(op)
+          this.#checkState(op.project_id, op.expected)
+          writeState(dir, op.next)
+          this.#complete(op)
+        })
+      } catch (error) {
+        if (error instanceof ApprovalError) this.#discard(op)
+        throw error
+      }
+    }
+    this.#prunePublic(op.project_id)
+  }
+
+  #stage(op: OperationRow, next: number): void {
+    const draft = this.#pendingDraft(op)
+    if (draft.manifest !== parseState(op.next).manifest)
+      throw new Error("Three.js intent does not match draft")
+    const files = readArtifact(join(this.options.drafts, draft.id), draft.manifest)
+    const manifest = makeManifest(files)
+    if (digest(manifest) !== draft.manifest) throw new Error("Three.js draft manifest changed")
+    const parent = this.#projectDir(op.project_id)
+    ensureDirectory(parent)
+    ensureDirectory(join(parent, "revisions"))
+    const dir = this.#revisionDir(op.project_id, next)
+    rmSync(dir, { recursive: true, force: true })
+    writeArtifact(dir, manifest, files)
+  }
+
+  #complete(op: OperationRow): void {
+    if (this.#project(op.project_id).state !== op.expected || this.#operation(op.token).done)
+      throw new Error("Three.js project receipt conflicts with stored revision")
+    if (op.kind === "publish") {
+      this.#run(
+        "UPDATE projects SET state=?,previous=latest,latest=? WHERE id=?",
+        op.next,
+        op.next,
+        op.project_id,
+      )
+    } else {
+      this.#run("UPDATE projects SET state=? WHERE id=?", op.next, op.project_id)
+    }
+    this.#run("UPDATE operations SET done=1 WHERE token=?", op.token)
+    this.#run(
+      `DELETE FROM operations WHERE project_id=? AND done=1 AND rowid NOT IN
+       (SELECT rowid FROM operations WHERE project_id=? AND done=1 ORDER BY rowid DESC LIMIT ?)`,
+      op.project_id,
+      op.project_id,
+      retainedReceipts,
+    )
+  }
+
+  #discard(op: OperationRow): void {
+    this.#checkState(op.project_id, op.expected)
+    this.#transaction(() => {
+      this.#run("UPDATE drafts SET approved=0 WHERE id=?", op.draft_id)
+      this.#run("DELETE FROM operations WHERE token=? AND done=0", op.token)
+    })
+    if (op.kind === "publish") {
+      const path = op.expected
+        ? this.#revisionDir(op.project_id, revision(op.next))
+        : this.#projectDir(op.project_id)
+      rmSync(path, { force: true, recursive: true })
+    }
+  }
+
+  #projectDir(projectId: string): string {
+    if (!threeProjectIdPattern.test(projectId)) throw new Error("Invalid Three.js project ID")
+    return join(this.options.publicPath, projectId)
+  }
+
+  #revisionDir(projectId: string, revision: number): string {
+    return join(this.#projectDir(projectId), "revisions", String(revision))
+  }
+
+  #readPublicArtifact(projectId: string, revision: number, manifest: string): ProjectFile[] {
+    const dir = this.#revisionDir(projectId, revision)
+    assertDirectory(this.#projectDir(projectId))
+    assertDirectory(dirname(dir))
+    return readArtifact(dir, manifest)
+  }
+
+  #checkState(projectId: string, expected: string | null): void {
+    if (
+      this.#project(projectId).state !== expected ||
+      readState(this.#projectDir(projectId)) !== expected
+    )
+      throw new Error("Three.js public state does not match the publication record")
+  }
+
+  #url(projectId: string): string {
+    return `https://${projectId}.${this.#baseDomain}/`
+  }
+
+  #requireCurrent(op: OperationRow): void {
+    if (!op.done || this.#project(op.project_id).state !== op.next) throw unavailable()
+    this.#checkState(op.project_id, op.next)
+  }
+
+  #publication(op: OperationRow) {
+    this.#requireCurrent(op)
+    if (!op.withdraw_token) throw new Error("Missing Three.js withdrawal token")
+    return {
+      url: this.#url(op.project_id),
+      projectId: op.project_id,
+      withdrawToken: op.withdraw_token,
+      boundMessageId: op.bound_message_id ?? undefined,
+    }
+  }
+
+  #makeDraftRoom(owner: ProjectOwner, projectId: string): void {
+    const drafts = this.#all<{ id: string }>(
+      `SELECT d.id FROM drafts d JOIN projects p ON p.id=d.project_id WHERE p.user_id=?
+       AND d.id NOT IN (SELECT draft_id FROM operations WHERE done=0 AND draft_id IS NOT NULL)
+       ORDER BY d.created_at, d.rowid`,
+      owner.userId,
+    )
+    const count = this.#count(
+      "SELECT count(*) AS count FROM drafts d JOIN projects p ON p.id=d.project_id WHERE p.user_id=?",
+      owner.userId,
+    )
+    if (count >= draftsPerCreator) {
+      const oldest = drafts[0]
+      if (!oldest) throw new Error("Three.js private draft limit reached")
+      this.#run("DELETE FROM drafts WHERE id=?", oldest.id)
+      this.#deleteEmptyProjects(projectId)
+    }
+    if (this.#count("SELECT count(*) AS count FROM drafts") >= totalDrafts)
+      throw new Error("Three.js private draft limit reached")
+  }
+
+  #pruneDrafts(): void {
+    this.#transaction(() => {
+      this.#run(
+        `DELETE FROM drafts WHERE created_at<=? AND id NOT IN
+         (SELECT draft_id FROM operations WHERE done=0 AND draft_id IS NOT NULL)`,
+        Date.now() - draftLifetime,
+      )
+      this.#deleteEmptyProjects("")
+    })
+  }
+
+  #deleteEmptyProjects(except: string): void {
+    this.#run(
+      "DELETE FROM projects WHERE id<>? AND state IS NULL AND id NOT IN (SELECT project_id FROM drafts)",
+      except,
+    )
+  }
+
+  #pruneDraftFiles(): void {
+    const ids = new Set(this.#all<{ id: string }>("SELECT id FROM drafts").map(({ id }) => id))
+    for (const entry of readdirSync(this.options.drafts)) {
+      if (threeProjectIdPattern.test(entry) && !ids.has(entry))
+        rmSync(join(this.options.drafts, entry), { recursive: true, force: true })
+    }
+  }
+
+  #pruneOrphanPublic(): void {
+    for (const id of readdirSync(this.options.publicPath)) {
+      if (!threeProjectIdPattern.test(id)) continue
+      const project = this.#get<ProjectRow>("SELECT * FROM projects WHERE id=?", id)
+      if (project?.state || this.#get("SELECT 1 FROM operations WHERE project_id=? AND done=0", id))
+        continue
+      const dir = this.#projectDir(id)
+      if (readState(dir) !== null) throw new Error("Untracked Three.js public state; do not modify")
+      rmSync(dir, { force: true, recursive: true })
+    }
+  }
+
+  #prunePublic(projectId: string): void {
+    const project = this.#project(projectId)
+    this.#checkState(projectId, project.state)
+    const pending = this.#get<OperationRow>(
+      "SELECT * FROM operations WHERE project_id=? AND done=0",
+      projectId,
+    )
+    const keep = new Set(
+      [project.latest, project.previous, pending?.next ?? null].map((state) =>
+        String(revision(state)),
+      ),
+    )
+    const dir = this.#projectDir(projectId)
+    const revisions = join(dir, "revisions")
+    assertDirectory(revisions)
+    for (const entry of readdirSync(revisions)) {
+      if (/^[1-9][0-9]*$/u.test(entry) && !keep.has(entry))
+        rmSync(join(revisions, entry), { recursive: true, force: true })
+    }
+    for (const entry of readdirSync(dir)) {
+      if (/^\.state-[a-f0-9]{32}$/u.test(entry)) rmSync(join(dir, entry), { force: true })
+    }
+  }
+}

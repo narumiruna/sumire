@@ -15,6 +15,10 @@ import { createLogger, type Logger } from "./logging.js"
 import { SceneStore } from "./scenes/store.js"
 import { createTelegramAgentBot } from "./telegram/bot.js"
 import { ChannelImageIndex } from "./telegram/channel-images.js"
+import { assertThreeProjectAccess } from "./three-projects/access.js"
+import { ThreeProjectStore } from "./three-projects/store.js"
+import { threeProjectPublicPath } from "./three-projects/types.js"
+import { ThreeProjectWorker } from "./three-projects/worker.js"
 
 export async function startApplication(): Promise<void> {
   const logger = createLogger({
@@ -24,6 +28,8 @@ export async function startApplication(): Promise<void> {
   })
   let adminStore: AdminStore | undefined
   let scenes: SceneStore | undefined
+  let projectStore: ThreeProjectStore | undefined
+  let projectWorker: ThreeProjectWorker | undefined
   let mcp: McpAdmin | undefined
   let githubAuth: GitHubAuth | undefined
   let adminServer: Awaited<ReturnType<typeof startAdmin>> | undefined
@@ -51,7 +57,26 @@ export async function startApplication(): Promise<void> {
       mcp = new McpAdmin(store, settings.botWorkdir, runtime)
       githubAuth = new GitHubAuth(store, runtime)
       scenes = new SceneStore(path.join(settings.projectRoot, ".telegramagent/three-scenes.sqlite"))
-      const control = { store, mcp, runtime, github: githubAuth, scenes }
+      if (settings.threeProjectsBaseDomain) {
+        projectStore = new ThreeProjectStore({
+          database: path.join(settings.projectRoot, ".telegramagent/three-projects.sqlite"),
+          drafts: path.join(settings.projectRoot, ".telegramagent/three-project-drafts"),
+          publicPath: threeProjectPublicPath,
+          baseDomain: settings.threeProjectsBaseDomain,
+        })
+        projectStore.recover((owner) => assertThreeProjectAccess(store, owner))
+        projectWorker = new ThreeProjectWorker()
+      }
+      const control = {
+        store,
+        mcp,
+        runtime,
+        github: githubAuth,
+        scenes,
+        ...(projectStore && projectWorker
+          ? { projects: { store: projectStore, worker: projectWorker } }
+          : {}),
+      }
       await mcp.import(settings.botMcpConfigPath)
       const documentConverter = await createConfiguredDocumentConverter(settings)
       const channelImages = new ChannelImageIndex(settings.botSessionLogDir, logger)
@@ -74,6 +99,7 @@ export async function startApplication(): Promise<void> {
       const telegram = createTelegramAgentBot(settings, registry, logger, {
         ...(documentConverter ? { documentConverter } : {}),
         channelImages,
+        ...(projectStore ? { projectStore } : {}),
         control: store,
         runtime,
         recoverChats: () => piFactory.listChats(),
@@ -128,6 +154,8 @@ export async function startApplication(): Promise<void> {
                 { name: "admin_server", close: () => adminServer?.stop() },
                 { name: "sessions", close: () => sessions?.dispose() },
               ]),
+          { name: "three_project_worker", close: () => projectWorker?.close() },
+          { name: "three_project_store", close: () => projectStore?.close() },
           { name: "scene_store", close: () => scenes?.close() },
           { name: "audio", close: closeAudioTranscriber },
           { name: "github_auth", close: () => githubAuth?.close() },

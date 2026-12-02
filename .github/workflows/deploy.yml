@@ -31,6 +31,7 @@ jobs:
           BOT_ADMIN_ID: ${{ vars.BOT_ADMIN_ID }}
           BOT_VM_BACKEND: ${{ vars.BOT_VM_BACKEND || 'qemu' }}
           ADMIN_ORIGIN: ${{ vars.ADMIN_ORIGIN }}
+          THREE_PROJECTS_BASE_DOMAIN: ${{ vars.THREE_PROJECTS_BASE_DOMAIN }}
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
           LOGFIRE_TOKEN: ${{ secrets.LOGFIRE_TOKEN }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
@@ -44,6 +45,7 @@ jobs:
             "BOT_ADMIN_ID=${BOT_ADMIN_ID}" \
             "BOT_VM_BACKEND=${BOT_VM_BACKEND}" \
             "ADMIN_ORIGIN=${ADMIN_ORIGIN}" \
+            "THREE_PROJECTS_BASE_DOMAIN=${THREE_PROJECTS_BASE_DOMAIN}" \
             "FIRECRAWL_API_KEY=${FIRECRAWL_API_KEY}" \
             "LOGFIRE_TOKEN=${LOGFIRE_TOKEN}" \
             "SENTRY_DSN=${SENTRY_DSN}" \
@@ -51,7 +53,15 @@ jobs:
             "OTTER_TOKEN=${OTTER_TOKEN}" >> .env
 
       - name: Deploy TypeScript bot with Docker Compose
+        env:
+          THREE_PROJECTS_BASE_DOMAIN: ${{ vars.THREE_PROJECTS_BASE_DOMAIN }}
         run: |
+          if [ -n "$THREE_PROJECTS_BASE_DOMAIN" ]; then
+            export COMPOSE_PROFILES=three-projects
+          else
+            unset COMPOSE_PROFILES
+            docker compose --profile three-projects stop three-projects
+          fi
           docker compose build
           docker compose up -d --no-build --remove-orphans --force-recreate --wait --wait-timeout 180
           docker image prune -f

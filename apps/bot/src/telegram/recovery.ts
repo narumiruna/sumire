@@ -9,8 +9,11 @@ import {
   setSpanError,
   withLogSpan,
 } from "../logging.js"
+import type { ThreeProjectStore } from "../three-projects/store.js"
+import type { ProjectOwner } from "../three-projects/types.js"
 import type { createTelegramDelivery } from "./delivery.js"
 import { deliverGeneratedResponse, type MediaDeliverySessions } from "./media-delivery.js"
+import { deliverThreeProjectPreview } from "./three-projects.js"
 
 export async function recoverTelegramResponses(
   bot: Bot,
@@ -18,6 +21,7 @@ export async function recoverTelegramResponses(
   delivery: ReturnType<typeof createTelegramDelivery>,
   chatIds: readonly number[],
   logger?: Logger,
+  projects?: { store: ThreeProjectStore; authorize: (owner: ProjectOwner) => void },
 ): Promise<void> {
   await withLogSpan(
     logger,
@@ -62,15 +66,38 @@ export async function recoverTelegramResponses(
                     message: {
                       message_id: saved.sourceMessageId,
                       date: 0,
-                      from: { id: 0, is_bot: false, first_name: "Recovered sender" },
+                      from: {
+                        id: answer.projectPreview?.userId ?? 0,
+                        is_bot: false,
+                        first_name: "Recovered sender",
+                      },
                       chat: { id: chatId, type: "private", first_name: "Recovered chat" },
                     },
                   },
                   bot.api,
                   bot.botInfo,
                 )
+                let previewMessageId: number | undefined
+                if (projects && answer.projectPreview) {
+                  stage = "project_preview"
+                  if (!checkpoint) return finish(false)
+                  previewMessageId = await deliverThreeProjectPreview(
+                    recoveryContext,
+                    projects.store,
+                    { userId: answer.projectPreview.userId, chatId },
+                    answer.projectPreview.id,
+                    saved.sourceMessageId,
+                    isCurrent,
+                    projects.authorize,
+                  )
+                  if (previewMessageId === undefined)
+                    answer.text = "Three.js 預覽已失效，請重新建置。"
+                  stage = answer.media?.length ? "media" : "text"
+                }
                 if (answer.media?.length) {
                   if (!checkpoint) return finish(false)
+                  if (previewMessageId !== undefined)
+                    await sessions.recordDelivery(chatId, checkpoint, [previewMessageId], false)
                   const result = await deliverGeneratedResponse(
                     recoveryContext,
                     sessions,
@@ -114,7 +141,11 @@ export async function recoverTelegramResponses(
                 if (messageId === undefined) return finish(false)
                 span.setAttribute("delivery.message_id", messageId)
                 stage = "ack"
-                await sessions.recordDelivery(chatId, checkpoint, [messageId])
+                await sessions.recordDelivery(
+                  chatId,
+                  checkpoint,
+                  previewMessageId === undefined ? [messageId] : [messageId, previewMessageId],
+                )
                 return finish(true)
               } catch (error) {
                 const metadata = errorAttributes(error)

@@ -9,6 +9,7 @@ import {
   type SubmissionRecord,
   type UserInput,
 } from "@earendil-works/pi-durable"
+import type { ProjectPreviewReceipt } from "../../three-projects/types.js"
 import { assistantText, checkpointId } from "./entries.js"
 import type { GeneratedMedia, GeneratedMediaFiles } from "./media.js"
 import {
@@ -24,6 +25,7 @@ export type DurableAnswer = {
   inputEntryId?: string
   requestId?: string
   media?: GeneratedMedia[]
+  projectPreview?: ProjectPreviewReceipt
   textMessageIds?: number[]
 }
 export const NO_RESPONSE_TEXT = "模型沒有回覆內容，請稍後再試。"
@@ -99,6 +101,7 @@ export class DurableOutbox {
       text,
       requestId,
       ...(entry ? { entryId: checkpointId(entry) } : {}),
+      ...(entry && pending?.projectPreview ? { projectPreview: pending.projectPreview } : {}),
       ...(pending?.media?.length
         ? { media: pending.media, textMessageIds: pending.textMessageIds ?? [] }
         : {}),

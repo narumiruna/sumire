@@ -24,6 +24,7 @@ export async function createTestSessionFactory(
     runtime?: RuntimeConfigAdmin
     github?: GitHubAuth
     scenes?: SceneStore
+    projects?: Parameters<typeof createPiSessionFactory>[2]["projects"]
   },
 ) {
   // Legacy harness/transport fixtures deliberately keep local execution.

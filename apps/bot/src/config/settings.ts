@@ -2,6 +2,7 @@ import path from "node:path"
 
 import { z } from "zod"
 import type { AdminConfig } from "../admin/auth.js"
+import { validateThreeProjectBaseDomain } from "../three-projects/domain.js"
 
 const optionalString = z.preprocess((value) => {
   if (typeof value !== "string") return value
@@ -28,12 +29,14 @@ const environmentSchema = z.object({
   BOT_VM_BACKEND: vmBackendSchema,
   LOGFIRE_TOKEN: optionalString,
   ADMIN_ORIGIN: optionalString,
+  THREE_PROJECTS_BASE_DOMAIN: optionalString,
   ADMIN_PORT: z.unknown().optional(),
   ADMIN_HOST: optionalString.transform((value) => value ?? "127.0.0.1"),
 })
 
 export interface Settings {
   admin: AdminConfig
+  threeProjectsBaseDomain?: string
   projectRoot: string
   botWorkdir: string
   botToken: string
@@ -105,8 +108,12 @@ export function loadSettings(
     host: parsed.ADMIN_HOST,
     assets: path.join(root, "apps/web/dist"),
   }
+  const threeProjectsBaseDomain = parsed.THREE_PROJECTS_BASE_DOMAIN
+    ? validateThreeProjectBaseDomain(parsed.THREE_PROJECTS_BASE_DOMAIN, origin.hostname)
+    : undefined
   return {
     admin,
+    ...(threeProjectsBaseDomain ? { threeProjectsBaseDomain } : {}),
     projectRoot: root,
     botWorkdir: path.resolve(workdir),
     botToken: parsed.BOT_TOKEN,
