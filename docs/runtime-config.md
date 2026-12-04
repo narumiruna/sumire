@@ -201,6 +201,7 @@ Production verification remains with these roles:
 
 - **Deployment administrator:** provision and separately back up the key after implementation is deployed; verify matched state/key restart and restoration. Production activation requires a recoverable matched backup.
 - **Service account owner:** enter real credentials and explicitly approve live Firecrawl/Morsel tests, charges, and publication content. Automated fixtures do not verify upstream acceptance. Remove legacy environment values only after the stored path works; revoke replaced service keys separately.
+  - To verify Firecrawl Scrape API v2 after deployment, select the `firecrawl` loader in `read_url_content` for a non-sensitive public URL and confirm it returns Markdown. A Firecrawl MCP smoke test does not verify the REST loader.
 - **Deployment administrator:** verify real Passkey sign-in, HTTPS origin/ingress, private backend binding, and exclusion of request bodies from logs. Virtual authenticators do not verify the physical device or production domain.
 
 ## Trust boundary

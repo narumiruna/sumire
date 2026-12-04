@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { UrlContentClient } from "../src/client.js"
 import { LoaderTimeoutError } from "../src/core/errors.js"
@@ -19,6 +19,38 @@ function loader(response: Response, timeoutMs = 1_000) {
     } as unknown as ResourceProvider,
   })
 }
+
+afterEach(() => vi.restoreAllMocks())
+
+describe("Firecrawl Scrape v2 request", () => {
+  it.each(["resource provider", "global fetch"])("requests fresh Markdown via %s", async (path) => {
+    const url = "https://example.com/article"
+    const markdown = "# Article\n\nA readable result."
+    await using resources =
+      path === "resource provider" ? new UrlContentClient().start() : undefined
+    const fetch = vi
+      .spyOn(resources ?? globalThis, "fetch")
+      .mockResolvedValue(Response.json({ success: true, data: { markdown } }))
+
+    const loader = new FirecrawlLoader({ apiKey: "test-key", timeoutMs: 12_000, resources })
+    await expect(loader.load(url)).resolves.toBe(markdown)
+
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://api.firecrawl.dev/v2/scrape",
+      expect.objectContaining({ method: "POST", signal: expect.any(AbortSignal) }),
+    )
+    const init = fetch.mock.calls[0]?.[1]
+    const headers = new Headers(init?.headers)
+    expect(headers.get("Authorization")).toBe("Bearer test-key")
+    expect(headers.get("Content-Type")).toBe("application/json")
+    expect(JSON.parse(String(init?.body))).toEqual({
+      url,
+      formats: ["markdown"],
+      timeout: 12_000,
+      maxAge: 0,
+    })
+  })
+})
 
 describe("Firecrawl result safety", () => {
   it("rejects a response declaring more than the byte limit", async () => {
