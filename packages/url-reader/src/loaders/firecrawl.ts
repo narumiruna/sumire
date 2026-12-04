@@ -15,6 +15,8 @@ import { ensureUsableContent } from "./content-guard.js"
 export const DEFAULT_FIRECRAWL_TIMEOUT_MS = 30_000
 export const MAX_FIRECRAWL_BYTES = 10 * 1024 * 1024
 
+const FIRECRAWL_SCRAPE_URL = "https://api.firecrawl.dev/v2/scrape"
+
 export class FirecrawlLoader implements Loader {
   readonly apiKey: string
   readonly timeoutMs: number
@@ -48,11 +50,11 @@ export class FirecrawlLoader implements Loader {
       const init = {
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ url, formats: ["markdown"], timeout: this.timeoutMs }),
+        body: JSON.stringify({ url, formats: ["markdown"], timeout: this.timeoutMs, maxAge: 0 }),
         signal: activeSignal,
       }
-      const response = await (this.resources?.fetch("https://api.firecrawl.dev/v1/scrape", init) ??
-        fetch("https://api.firecrawl.dev/v1/scrape", init))
+      const response = await (this.resources?.fetch(FIRECRAWL_SCRAPE_URL, init) ??
+        fetch(FIRECRAWL_SCRAPE_URL, init))
       if (!response.ok) {
         await response.body?.cancel()
         throw safeError(new FirecrawlApiHttpError(safeUrl, response.status))
