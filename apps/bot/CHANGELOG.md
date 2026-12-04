@@ -1,5 +1,11 @@
 # @narumitw/sumire
 
+## 0.23.1
+
+### Patch Changes
+
+- 1353f8a: Migrate the Firecrawl URL loader to Scrape API v2 and preserve fresh Markdown results by bypassing cached responses.
+
 ## 0.23.0
 
 ### Minor Changes
