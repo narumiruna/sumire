@@ -27,6 +27,7 @@ on:
       - "packages/issues/**"
       - "packages/github-notifications/**"
       - "packages/three-projects/**"
+      - "biome.json"
   pull_request:
     branches:
       - main
@@ -52,6 +53,7 @@ on:
       - "packages/issues/**"
       - "packages/github-notifications/**"
       - "packages/three-projects/**"
+      - "biome.json"
 
 permissions:
   contents: read
@@ -79,8 +81,8 @@ jobs:
       - name: Lint
         run: npm run lint
       - name: Check CI scripts
-        run: npm exec -- biome check scripts/build-packages.mjs scripts/build-packages.test.mjs
-      - name: Check CI build plan
+        run: npm exec -- biome check scripts
+      - name: Check CI build plan and repository policy
         run: npm run test:ci
       - name: Build shared packages once
         run: npm run build:packages

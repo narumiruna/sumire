@@ -90,7 +90,8 @@ Use Node.js 26 or newer for local commands. CI, release workflows, and Docker im
 The root `package.json` manages `apps/*` and `packages/*` npm workspaces. GitHub CI, container publishing, and deployment target `apps/bot`.
 
 The root `biome.json` defines formatting and lint rules for all TypeScript
-workspaces. `npm ci` installs the root tools. Install
+workspaces. CI rejects `biome.json` and `biome.jsonc` files under `apps/` or
+`packages/`. `npm ci` installs the root tools. Install
 [prek](https://prek.j178.dev/installation/) and run `prek install` to enable the
 pre-commit hooks defined in `prek.toml`.
 
@@ -161,8 +162,9 @@ and Docker layer caches remain enabled. More runners may reduce wall-clock
 latency at the cost of additional runner-minutes.
 
 `npm run test:ci` validates the package build plan, workspace/shard coverage,
-local hook preservation, and the required-check gate. The generated Polymarket
-API check previously supplied by `pretest` runs explicitly in the quality job.
+local hook preservation, the required-check gate, and the root-only Biome
+configuration. The quality job also runs the generated Polymarket API check
+that `pretest` previously supplied.
 Existing local `npm test`, `npm run typecheck`, and `npm run build` commands keep
 their normal dependency-building hooks. This CI-only change does not alter
 product behavior or require a release changeset. Compare completed Actions runs
