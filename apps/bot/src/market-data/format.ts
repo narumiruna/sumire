@@ -43,6 +43,7 @@ export interface QuotePrices {
   bid?: number
   changeFrom?: number
   currency?: string
+  fallbackClose?: number
   high?: number
   last?: number
   low?: number
@@ -208,9 +209,14 @@ function formatQuoteSection(quotes: readonly MarketQuote[]): MarketSection {
         maximumFractionDigits: Math.max(2, values.maximumFractionDigits ?? 2),
       }).format(value)
     const change = changeText(values)
+    const { last, fallbackClose } = values
+    const displayedPrice = last ?? fallbackClose
+    const usesFallbackClose = last === undefined && fallbackClose !== undefined
     const cells = [
       `**${escapeMarkdownText(quote.symbol)}**${sessionText(quote.session)}`,
-      values.last === undefined ? "—" : `**${price(values.last)}**`,
+      displayedPrice === undefined
+        ? "—"
+        : `**${price(displayedPrice)}**${usesFallbackClose ? " 前收參考" : ""}`,
       change === undefined ? "—" : `**${change}**`,
     ]
     const hasName = quote.name !== quote.symbol && quote.name !== quote.source
@@ -226,6 +232,7 @@ function formatQuoteSection(quotes: readonly MarketQuote[]): MarketSection {
       row: `| ${cells.join(" | ")} |`,
       detailRow: `| ${detailCells.join(" | ")} |`,
       hasDetails: hasName || columns.some(([field]) => values[field] !== undefined),
+      usesFallbackClose,
     }
   })
   const details = rendered.some((quote, index) => !quotes[index]?.session && quote.hasDetails)
@@ -250,7 +257,7 @@ function formatQuoteSection(quotes: readonly MarketQuote[]): MarketSection {
     summary: [
       heading,
       "",
-      "| 標的 | 現價 | 漲跌 |",
+      `| 標的 | ${rendered.some((quote) => quote.usesFallbackClose) ? "價格" : "現價"} | 漲跌 |`,
       "| --- | ---: | ---: |",
       ...rendered.map((quote) => quote.row),
     ].join("\n"),

@@ -33,9 +33,11 @@ function formatTwseStock(value: unknown): MarketQuote | undefined {
 
   const midpoint = orderBookMidpoint(text(stock.a), text(stock.b))
   const last = positiveNumber(stock.z) ?? positiveNumber(stock.pz) ?? midpoint
+  const previousClose = positiveNumber(stock.y)
   const prices: QuotePrices = {
-    changeFrom: positiveNumber(stock.y),
+    changeFrom: last === undefined ? undefined : previousClose,
     currency: "TWD",
+    fallbackClose: last === undefined ? previousClose : undefined,
     high: positiveNumber(stock.h),
     last,
     low: positiveNumber(stock.l),
@@ -44,7 +46,7 @@ function formatTwseStock(value: unknown): MarketQuote | undefined {
     volume: positiveNumber(stock.v),
   }
   if (
-    [prices.last, prices.open, prices.high, prices.low, prices.volume].every(
+    [prices.last, prices.fallbackClose, prices.open, prices.high, prices.low, prices.volume].every(
       (value) => value === undefined,
     )
   )

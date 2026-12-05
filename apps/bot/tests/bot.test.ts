@@ -1845,6 +1845,52 @@ describe("Telegram bot update routing", () => {
     expect(sessions.submit).not.toHaveBeenCalled()
   })
 
+  it("shows the TWSE prior close beside the Yahoo quote when TWSE has no current price", async () => {
+    const sessions = createSessions()
+    const telegram = createTelegramAgentBot(
+      loadSettings({ BOT_ADMIN_ID: "7", BOT_TOKEN: "test-token" }),
+      sessions,
+      logger,
+      {
+        control: approvedStore([7, -100]),
+        botInfo,
+        marketDataQuery: (input) =>
+          queryMarketDataMessages(input, {
+            fetchImplementation: async (url) => {
+              const { hostname, pathname } = new URL(String(url))
+              if (hostname === "mis.twse.com.tw") {
+                return Response.json({
+                  msgArray: [
+                    { c: "2330", n: "台積電", z: "-", pz: "-", v: "0", y: "2260.0000" },
+                    { c: "", z: "-" },
+                  ],
+                })
+              }
+              expect(hostname).toBe("query1.finance.yahoo.com")
+              expect(pathname).toBe("/v8/finance/chart/NVDA")
+              return Response.json({
+                chart: {
+                  result: [{ meta: { symbol: "NVDA", currency: "USD", regularMarketPrice: 160 } }],
+                },
+              })
+            },
+          }),
+      },
+    )
+    const calls = installApiMock(telegram.bot)
+
+    await telegram.bot.handleUpdate(commandMessage(3, "/t 2330 NVDA"))
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.method).toBe("sendRichMessage")
+    const visible = telegramPayloadText(calls[0]?.payload)?.split("<details>")[0]
+    expect(visible).toContain("**Yahoo｜USD**\n\n| 標的 | 現價 | 漲跌 |")
+    expect(visible).toContain("| **NVDA** 時段未確認 | **160.00** | — |")
+    expect(visible).toContain("**TWSE｜TWD**\n\n| 標的 | 價格 | 漲跌 |")
+    expect(visible).toContain("| **2330** | **2,260.00** 前收參考 | — |")
+    expect(sessions.submit).not.toHaveBeenCalled()
+  })
+
   it("reports when /t has no matching market data", async () => {
     const sessions = createSessions()
     const telegram = createTelegramAgentBot(
