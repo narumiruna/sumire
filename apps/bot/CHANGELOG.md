@@ -1,5 +1,12 @@
 # @narumitw/sumire
 
+## 0.23.2
+
+### Patch Changes
+
+- ef09e6d: Edit the original Telegram progress message to show the final text answer. Keep a separate reply as a fallback when the original status cannot be reused.
+- 6f0ee04: Keep Taiwan stocks in `/t` replies when TWSE provides only a previous close. Label it as a reference price and omit the percentage change.
+
 ## 0.23.1
 
 ### Patch Changes
