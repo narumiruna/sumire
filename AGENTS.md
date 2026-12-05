@@ -2,12 +2,11 @@
 
 ## Code style
 
-- Keep TypeScript formatting and lint policy in the root `biome.json`; do not add workspace-specific overrides.
 - Change tracked sources and configuration, not ignored output or local state such as `.venv/`, `dist/`, `node_modules/`, coverage files, caches, `.events/`, or `.telegramagent/`.
 
 ## Commands
 
-- [UNREVIEWED] Work from the repository root with Node.js 26 or newer unless a documented command requires another directory.
+- [UNREVIEWED] Work from the repository root unless a documented command requires another directory.
 - [UNREVIEWED] Run `npm ci` to install workspace dependencies; install prek and run `prek install` to enable the hooks in `prek.toml` (see `README.md` for migration from Husky).
 - Apply formatting with `npm run format`; run a focused script with `npm run <script> --workspace <package-name>` when only one workspace is affected.
 - Run the bot through `docker compose ...` from the repository root so the build can access all workspaces and shared runtime resources.
@@ -55,7 +54,6 @@
 
 ## Repository structure
 
-- `apps/bot/` contains the Telegram service; `packages/progress/`, `packages/url-reader/`, and `packages/pi-url-reader/` contain the shared Pi and URL-loading packages.
 - The root `package.json` and `package-lock.json` own all npm workspaces; do not move them into an app or package.
 - Keep bot-owned runtime resources at the root (`instructions/`, `skills/`, `.env`, `.events/`, `.telegramagent/`); bundle package-specific Pi skills under the owning package's `skills/` directory.
 
