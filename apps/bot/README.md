@@ -98,6 +98,7 @@ Use `/t` with one or more whitespace- or comma-separated symbols:
 /t AAPL          # Yahoo Finance stock
 /t NVDA          # Includes a pre/post-market price when that session is active
 /t 2330          # TWSE/TPEX stock
+/t 2330 NVDA     # Taiwan and US stocks in separate groups
 /t 00980A        # TWSE active ETF
 /t 2881A         # TWSE preferred share
 /t BTC-USD       # Yahoo Finance cryptocurrency pair
@@ -110,7 +111,7 @@ Use `/t` with one or more whitespace- or comma-separated symbols:
 
 A request accepts at most 10 unique symbols. Bare supported three-letter currencies are treated as foreign-currency queries against TWD. Supported fiat pairs can be written as `TWDJPY`, `TWD/JPY`, `TWD-JPY`, or `TWD_JPY`. Every fiat query returns the Frankfurter v2 daily reference mid-rate. Pairs involving TWD also return Bank of Taiwan spot and cash quotes; reversed TWD pairs are calculated from the bank's published quote and clearly marked. MAX-like suffixes are matched against the MAX markets catalogue; symbols absent from that catalogue (such as `GBTC`) fall back to Yahoo Finance. If the catalogue request fails, candidates still try Yahoo; the original MAX error is retained when no fallback returns data. Failures querying listed MAX markets are not retried through Yahoo.
 
-Stock and cryptocurrency results use compact three-column Markdown summaries through Telegram’s native Rich Message API: symbol, current price, and signed percentage change. Each source/currency group has its own bold heading (`Yahoo｜USD`, `TWSE｜TWD`, etc.); currencies and sources are never mixed. Yahoo session labels (`盤前`, `交易中`, `盤後`, `已收盤`, or `時段未確認`) sit beside the symbol, without a separate per-stock timestamp paragraph. Bare Taiwan symbols such as `0050` and `2330` retain TWSE routing and do not receive US session labels. For example, `/t NVDA TSM 0050 2330` normally produces one reply with two groups.
+Stock and cryptocurrency results use compact three-column Markdown summaries through Telegram’s native Rich Message API: symbol, current price, and signed percentage change. Each source/currency group has its own bold heading (`Yahoo｜USD`, `TWSE｜TWD`, etc.); currencies and sources are never mixed. Yahoo session labels (`盤前`, `交易中`, `盤後`, `已收盤`, or `時段未確認`) sit beside the symbol, without a separate per-stock timestamp paragraph. Bare Taiwan symbols such as `0050` and `2330` retain TWSE routing and do not receive US session labels. For example, `/t 2330 NVDA` normally produces one reply with two groups. If TWSE does not provide a current price but provides a previous close, the Taiwan group uses a price column labeled `價格` instead of `現價`. The previous close is marked `前收參考` and has no percentage change.
 
 A reply shows **one query-start timestamp**, formatted as `查詢時間：YYYY-MM-DD HH:mm（台灣）` in Asia/Taipei. This is when the request started, **not a trade timestamp or a guarantee that every provider is current**. Actual provider timestamps are displayed only inside the disclosure, separately from the query time. If native output must be split, every complete part repeats the same query-start time once.
 

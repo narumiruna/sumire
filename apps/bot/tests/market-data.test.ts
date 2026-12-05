@@ -309,6 +309,15 @@ describe("market-data query", () => {
     expect(onError).toHaveBeenCalledWith("Frankfurter", expect.any(Error))
   })
 
+  it("does not report a TWSE quote when the previous close and current values are unavailable", async () => {
+    await expect(
+      queryMarketData("2330", {
+        fetchImplementation: async () =>
+          Response.json({ msgArray: [{ c: "2330", n: "台積電", z: "-", v: "0", y: "0" }] }),
+      }),
+    ).resolves.toBe("")
+  })
+
   it("returns no data when providers succeed without matches", async () => {
     const onError = vi.fn()
 
