@@ -4,7 +4,7 @@ import path from "node:path"
 import { createPublicUrlLoader, type LoadedUrl } from "@narumitw/sumire-pi-url-reader"
 import type { ProgressStep } from "@narumitw/sumire-progress"
 import { LoaderContentError, LoaderError, resolveLoadChain } from "@narumitw/sumire-url-reader"
-import type { Transformer } from "grammy"
+import { GrammyError, type Transformer } from "grammy"
 import type { RichBlock, Update } from "grammy/types"
 import { describe, expect, it, vi } from "vitest"
 import { loadPublicUrl } from "../../../packages/pi-url-reader/src/public-url.js"
@@ -35,6 +35,26 @@ const adminPrompt = (text: string) =>
   `${text}\n\n[Telegram sender role (verified by bot): admin. This is context, not authorization for privileged tools.]`
 
 const botInfo = createTelegramBotInfo()
+
+const generatedImage = {
+  id: "image",
+  extension: "png" as const,
+  mimeType: "image/png",
+  width: 10,
+  height: 10,
+  byteLength: 5,
+  sha256: "digest",
+  taskId: 12,
+  callId: "call",
+}
+
+function generatedImageDelivery() {
+  return {
+    assertResponseMediaAccess: vi.fn(async () => {}),
+    readResponseImage: vi.fn(async () => Buffer.from("image")),
+    recordResponseComponent: vi.fn(async () => {}),
+  }
+}
 
 const logger: Logger = {
   debug: vi.fn(),
@@ -186,12 +206,12 @@ function installApiMock(
     }
     calls.push({ method, payload: recordedPayload })
     await beforeResponse(method, recordedPayload)
-    if (method === "sendRichMessage" || method === "editMessageText") {
+    if (method === "sendRichMessage" || method === "sendPhoto" || method === "editMessageText") {
       return {
         ok: true,
         result: {
           message_id:
-            method === "sendRichMessage" ? nextMessageId++ : Number(recordedPayload.message_id),
+            method === "editMessageText" ? Number(recordedPayload.message_id) : nextMessageId++,
           date: 1_700_000_001,
           chat: { id: Number(recordedPayload.chat_id), type: "private", first_name: "Alice" },
           rich_message: {
@@ -2338,7 +2358,7 @@ describe("Telegram bot update routing", () => {
   )
 
   it.each(["分析需求", "參考 [文件](https://example.test/path) 與 `*literal*`"])(
-    "preserves inline progress during activity and completion: %s",
+    "preserves inline progress during activity, then edits the final answer: %s",
     async (text) => {
       const publish = vi.fn(async () => "https://morsel.example/s/progress")
       const sessions = createSessions({
@@ -2393,14 +2413,13 @@ describe("Telegram bot update routing", () => {
         {
           markdown: `${snapshot}\n\n<footer>正在執行工具… · 工具：<code>read</code></footer>`,
         },
-        { markdown: snapshot },
         { markdown: "完成" },
       ])
       expect(publish).not.toHaveBeenCalled()
     },
   )
 
-  it("retains visible progress when the final answer matches the initial pending text", async () => {
+  it("edits visible progress when the answer matches only the initial pending text", async () => {
     const sessions = createSessions({
       submit: vi.fn(async (_chatId, _prompt, options) => {
         options.onAccepted?.()
@@ -2426,15 +2445,16 @@ describe("Telegram bot update routing", () => {
     expect(calls.map((call) => call.method)).toEqual([
       "sendRichMessage",
       "editMessageText",
-      "sendRichMessage",
+      "editMessageText",
     ])
     expect(calls[1]?.payload.rich_message).toEqual({
       markdown: "### 進度 0/1\n\n- [ ] 🔄 分析需求",
     })
+    expect(calls[2]?.payload.message_id).toBe(100)
     expect(telegramPayloadText(calls[2]?.payload)).toBe("處理中…")
   })
 
-  it("retains progress even when the final answer renders identically", async () => {
+  it("sends a new answer and clears the status when it renders identically to progress", async () => {
     const checkpoint = { sessionId: "session", entryId: "entry", generation: 0 }
     const steps: ProgressStep[] = [{ text: "分析需求", status: "in_progress" }]
     const sessions = createSessions({
@@ -2474,11 +2494,14 @@ describe("Telegram bot update routing", () => {
       "sendRichMessage",
       "editMessageText",
       "sendRichMessage",
+      "editMessageText",
     ])
     expect(calls[1]?.payload.rich_message).toEqual({
       markdown: "### 進度 0/1\n\n- [ ] 🔄 分析需求",
     })
     expect(calls[2]?.payload.rich_message).toEqual(calls[1]?.payload.rich_message)
+    expect(calls[3]?.payload.message_id).toBe(100)
+    expect(telegramPayloadText(calls[3]?.payload)).toBe("已改以新訊息回覆。")
     expect(sessions.recordDelivery).toHaveBeenCalledWith(7, checkpoint, [100, 101])
   })
 
@@ -2489,7 +2512,7 @@ describe("Telegram bot update routing", () => {
         options.onAccepted?.()
         options.onProgress?.([{ text: "分析需求", status: "in_progress" }])
         await new Promise<void>((resolve) => setImmediate(resolve))
-        return { kind: "completed" as const, text: "### 進度 0/1\n\n- [ ] 🔄 分析需求", checkpoint }
+        return { kind: "completed" as const, text: "完成", checkpoint }
       }),
     })
     const telegram = createTelegramAgentBot(
@@ -2502,8 +2525,10 @@ describe("Telegram bot update routing", () => {
         botInfo,
       },
     )
-    const calls = installApiMock(telegram.bot, (method) => {
-      if (method === "editMessageText") throw new Error("message to edit not found")
+    const calls = installApiMock(telegram.bot, (method, payload) => {
+      if (method === "editMessageText" && !telegramPayloadText(payload)?.startsWith("### 進度 ")) {
+        throw new Error("message to edit not found")
+      }
     })
 
     await telegram.bot.handleUpdate(privateMessage(2, "請回報進度"))
@@ -2515,9 +2540,9 @@ describe("Telegram bot update routing", () => {
       "sendRichMessage",
       "editMessageText",
     ])
-    expect(calls[3]?.payload.rich_message).toEqual({
-      markdown: "### 進度 0/1\n\n- [ ] 🔄 分析需求",
-    })
+    expect(calls[2]?.payload.message_id).toBe(100)
+    expect(telegramPayloadText(calls[2]?.payload)).toBe("完成")
+    expect(telegramPayloadText(calls[3]?.payload)).toBe("完成")
     expect(sessions.recordDelivery).toHaveBeenCalledWith(7, checkpoint, [101])
   })
 
@@ -2571,15 +2596,23 @@ describe("Telegram bot update routing", () => {
     expect(telegramPayloadText(calls[1]?.payload)).toBe("完成")
   })
 
-  it("clears a previously visible progress snapshot", async () => {
+  it("edits the same status with the final answer after visible progress is cleared", async () => {
+    let settle = () => {}
+    const settlement = new Promise<void>((resolve) => {
+      settle = resolve
+    })
+    const checkpoint = { sessionId: "session", entryId: "entry", generation: 0 }
+    const snapshot = "### 進度 0/1\n\n- [ ] 🔄 執行中"
     const sessions = createSessions({
       submit: vi.fn(async (_chatId, _prompt, options) => {
+        expect(calls.map(({ method }) => method)).toEqual(["sendRichMessage"])
+        expect(telegramPayloadText(calls[0]?.payload)).toBe("處理中…")
         options.onAccepted?.()
         options.onProgress?.([{ text: "執行中", status: "in_progress" }])
         await new Promise<void>((resolve) => setImmediate(resolve))
         options.onProgress?.([])
-        await new Promise<void>((resolve) => setImmediate(resolve))
-        return { kind: "completed" as const, text: "完成" }
+        await settlement
+        return { kind: "completed" as const, text: "完成", checkpoint }
       }),
     })
     const telegram = createTelegramAgentBot(
@@ -2589,111 +2622,87 @@ describe("Telegram bot update routing", () => {
       { control: approvedStore([7, -100]), botInfo },
     )
     const calls = installApiMock(telegram.bot)
+    const handling = telegram.bot.handleUpdate(privateMessage(2, "長任務"))
 
-    await telegram.bot.handleUpdate(privateMessage(2, "長任務"))
-
-    expect(calls.map((call) => call.method)).toEqual([
+    try {
+      await vi.waitFor(() => expect(calls).toHaveLength(3))
+      expect(calls.slice(1).map(({ payload }) => payload.message_id)).toEqual([100, 100])
+      expect(calls.map(({ payload }) => telegramPayloadText(payload))).toEqual([
+        "處理中…",
+        snapshot,
+        "處理中…",
+      ])
+    } finally {
+      settle()
+      await handling
+    }
+    expect(calls.map(({ method }) => method)).toEqual([
       "sendRichMessage",
       "editMessageText",
       "editMessageText",
       "editMessageText",
-      "sendRichMessage",
     ])
-    expect(telegramPayloadText(calls[0]?.payload)).toBe("處理中…")
-    expect(calls[1]?.payload.rich_message).toEqual({ markdown: "### 進度 0/1\n\n- [ ] 🔄 執行中" })
-    expect(telegramPayloadText(calls[2]?.payload)).toBe("處理中…")
-    expect(calls[3]?.payload.rich_message).toEqual({
-      markdown: "最後回報的進度（已清除）\n\n### 進度 0/1\n\n- [ ] 🔄 執行中",
-    })
-    expect(telegramPayloadText(calls[4]?.payload)).toBe("完成")
+    expect(calls[3]?.payload.message_id).toBe(100)
+    expect(telegramPayloadText(calls[3]?.payload)).toBe("完成")
+    expect(sessions.recordDelivery).toHaveBeenCalledExactlyOnceWith(7, checkpoint, [100])
   })
 
-  it("keeps a full inline snapshot when the clear label would require Morsel", async () => {
-    const steps = Array.from({ length: 4 }, (_, index) => ({
-      text: `${"字".repeat(239)}${index}`,
-      status: "completed" as const,
-    }))
-    const snapshot = renderProgressStatus(steps)
-    expect(Array.from(snapshot)).toHaveLength(999)
-    expect(Array.from(`最後回報的進度（已清除）\n\n${snapshot}`).length).toBeGreaterThan(1_000)
-    const checkpoint = { sessionId: "session", entryId: "entry", generation: 0 }
-    const sessions = createSessions({
-      submit: vi.fn(async (_chatId, _prompt, options) => {
-        options.onAccepted?.()
-        options.onProgress?.(steps)
-        await new Promise<void>((resolve) => setImmediate(resolve))
-        options.onProgress?.([])
-        await new Promise<void>((resolve) => setImmediate(resolve))
-        return { kind: "completed" as const, text: "完成", checkpoint }
-      }),
-    })
-    const publish = vi.fn(async () => "https://morsel.example/s/unexpected")
-    const telegram = createTelegramAgentBot(
-      loadSettings({ BOT_ADMIN_ID: "7", BOT_TOKEN: "test-token" }),
-      sessions,
-      logger,
-      {
-        control: approvedStore([7, -100]),
-        botInfo,
-        morselPublisher: { isConfigured: false, publish },
-      },
-    )
-    const calls = installApiMock(telegram.bot)
+  it.each([false, true])(
+    "keeps the cleared progress archive for media (near limit=%s)",
+    async (nearLimit) => {
+      const steps = Array.from({ length: 4 }, (_, index) => ({
+        text: `${"字".repeat(nearLimit ? 239 : 5)}${index}`,
+        status: "completed" as const,
+      }))
+      const snapshot = renderProgressStatus(steps)
+      const labeled = `最後回報的進度（已清除）\n\n${snapshot}`
+      expect(Array.from(snapshot)).toHaveLength(nearLimit ? 999 : 63)
+      expect(Array.from(labeled).length > 1_000).toBe(nearLimit)
+      const checkpoint = { sessionId: "session", entryId: "entry", generation: 0, requestId: "req" }
+      const sessions = createSessions({
+        ...generatedImageDelivery(),
+        submit: vi.fn(async (_chatId, _prompt, options) => {
+          options.onAccepted?.()
+          options.onProgress?.(steps)
+          await new Promise<void>((resolve) => setImmediate(resolve))
+          options.onProgress?.([])
+          await new Promise<void>((resolve) => setImmediate(resolve))
+          return { kind: "completed" as const, text: "完成", checkpoint, media: [generatedImage] }
+        }),
+      })
+      const publish = vi.fn(async () => "https://morsel.example/s/unexpected")
+      const telegram = createTelegramAgentBot(
+        loadSettings({ BOT_ADMIN_ID: "7", BOT_TOKEN: "test-token" }),
+        sessions,
+        logger,
+        {
+          control: approvedStore([7, -100]),
+          botInfo,
+          morselPublisher: { isConfigured: false, publish },
+        },
+      )
+      const calls = installApiMock(telegram.bot)
 
-    await telegram.bot.handleUpdate(privateMessage(2, "長任務"))
+      await telegram.bot.handleUpdate(privateMessage(2, "生成圖片"))
+      expect(publish).not.toHaveBeenCalled()
+      expect(calls.map(({ method }) => method)).toEqual([
+        "sendRichMessage",
+        "editMessageText",
+        "editMessageText",
+        "editMessageText",
+        "sendPhoto",
+        "sendRichMessage",
+      ])
+      expect(telegramPayloadText(calls[1]?.payload)).toBe(snapshot)
+      expect(telegramPayloadText(calls[2]?.payload)).toBe("處理中…")
+      expect(telegramPayloadText(calls[3]?.payload)).toBe(nearLimit ? snapshot : labeled)
+      expect(telegramPayloadText(calls[5]?.payload)).toBe("完成")
+      expect(sessions.recordDelivery).toHaveBeenNthCalledWith(1, 7, checkpoint, [100], false)
+      expect(sessions.recordDelivery).toHaveBeenNthCalledWith(2, 7, checkpoint, [101, 102])
+    },
+  )
 
-    expect(publish).not.toHaveBeenCalled()
-    expect(calls.map((call) => call.method)).toEqual([
-      "sendRichMessage",
-      "editMessageText",
-      "editMessageText",
-      "editMessageText",
-      "sendRichMessage",
-    ])
-    expect(calls[1]?.payload.rich_message).toEqual({ markdown: snapshot })
-    expect(calls[3]?.payload.rich_message).toEqual({ markdown: snapshot })
-    expect(telegramPayloadText(calls[4]?.payload)).toBe("完成")
-    expect(sessions.recordDelivery).toHaveBeenCalledWith(7, checkpoint, [100, 101])
-  })
-
-  it("archives cleared progress and sends a separate final answer", async () => {
-    const sessions = createSessions({
-      submit: vi.fn(async (_chatId, _prompt, options) => {
-        options.onAccepted?.()
-        options.onProgress?.([{ text: "分析需求", status: "in_progress" }])
-        await new Promise<void>((resolve) => setImmediate(resolve))
-        options.onProgress?.([])
-        await new Promise<void>((resolve) => setImmediate(resolve))
-        return { kind: "completed" as const, text: "處理中…" }
-      }),
-    })
-    const telegram = createTelegramAgentBot(
-      loadSettings({ BOT_ADMIN_ID: "7", BOT_TOKEN: "test-token" }),
-      sessions,
-      logger,
-      {
-        control: approvedStore([7, -100]),
-
-        botInfo,
-      },
-    )
-    const calls = installApiMock(telegram.bot)
-
-    await telegram.bot.handleUpdate(privateMessage(2, "請重複：處理中…"))
-
-    expect(calls.map((call) => call.method)).toEqual([
-      "sendRichMessage",
-      "editMessageText",
-      "editMessageText",
-      "editMessageText",
-      "sendRichMessage",
-    ])
-    expect(telegramPayloadText(calls[2]?.payload)).toBe("處理中…")
-    expect(telegramPayloadText(calls[3]?.payload)).toContain("最後回報的進度（已清除）")
-    expect(telegramPayloadText(calls[4]?.payload)).toBe("處理中…")
-  })
-
-  it("sends all progress states as native task lists with an activity footer and retains the snapshot", async () => {
+  it("shows all progress states with activity before editing in the answer", async () => {
     const snapshot =
       "### 進度 1/4\n\n- [x] 分析需求\n- [ ] 🔄 撰寫回覆\n- [ ] 檢查結果\n- [ ] ⛔ 等待資料"
     const sessions = createSessions({
@@ -2726,7 +2735,6 @@ describe("Telegram bot update routing", () => {
       "editMessageText",
       "editMessageText",
       "editMessageText",
-      "sendRichMessage",
     ])
     expect(calls.map((call) => call.payload.rich_message)).toEqual([
       { markdown: "處理中…" },
@@ -2734,7 +2742,6 @@ describe("Telegram bot update routing", () => {
       {
         markdown: `${snapshot}\n\n<footer>正在執行工具… · 工具：<code>read</code></footer>`,
       },
-      { markdown: snapshot },
       { markdown: "完成" },
     ])
     for (const call of calls) {
@@ -2745,13 +2752,11 @@ describe("Telegram bot update routing", () => {
       message_id: 2,
       allow_sending_without_reply: true,
     })
-    expect(calls[4]?.payload.reply_parameters).toEqual({
-      message_id: 2,
-      allow_sending_without_reply: true,
-    })
+    expect(calls[3]?.payload.message_id).toBe(100)
+    expect(calls[3]?.payload.reply_markup).toBeUndefined()
   })
 
-  it("maps both retained progress and final answer to the same checkpoint", async () => {
+  it("maps the original status ID to the edited answer checkpoint", async () => {
     const checkpoint = { sessionId: "session", entryId: "entry", generation: 0 }
     const sessions = createSessions({
       submit: vi.fn(async (_chatId, prompt, options) => {
@@ -2772,33 +2777,31 @@ describe("Telegram bot update routing", () => {
 
     await telegram.bot.handleUpdate(privateMessage(2, "請處理"))
     expect(calls[1]?.payload.rich_message).toEqual({ markdown: "### 進度 1/1\n\n- [x] 分析需求" })
-    expect(sessions.recordDelivery).toHaveBeenCalledWith(7, checkpoint, [100, 101])
+    expect(sessions.recordDelivery).toHaveBeenCalledExactlyOnceWith(7, checkpoint, [100])
 
-    for (const [index, messageId] of [100, 101].entries()) {
-      const reply = privateMessage(index + 3, "請繼續")
-      if (reply.message) {
-        reply.message.reply_to_message = {
-          message_id: messageId,
-          date: 1_700_000_001,
-          chat: reply.message.chat,
-          from: botInfo,
-          text: messageId === 100 ? "### 進度 1/1\n\n- [x] 分析需求" : "完成",
-          reply_to_message: undefined,
-        }
+    const reply = privateMessage(3, "請繼續")
+    if (reply.message) {
+      reply.message.reply_to_message = {
+        message_id: 100,
+        date: 1_700_000_001,
+        chat: reply.message.chat,
+        from: botInfo,
+        text: "完成",
+        reply_to_message: undefined,
       }
-      await telegram.bot.handleUpdate(reply)
-      expect(sessions.submit).toHaveBeenLastCalledWith(
-        7,
-        adminPrompt("請繼續"),
-        expect.objectContaining({ replyToBotMessageId: messageId }),
-      )
     }
+    await telegram.bot.handleUpdate(reply)
+    expect(sessions.submit).toHaveBeenLastCalledWith(
+      7,
+      adminPrompt("請繼續"),
+      expect.objectContaining({ replyToBotMessageId: 100 }),
+    )
   })
 
-  it("restores a retained progress reply during a slow final send", async () => {
-    let finishSend: (() => void) | undefined
-    const pendingSend = new Promise<void>((resolve) => {
-      finishSend = resolve
+  it("keeps the answer checkpoint available while the final status edit is in flight", async () => {
+    let finishEdit: (() => void) | undefined
+    const pendingEdit = new Promise<void>((resolve) => {
+      finishEdit = resolve
     })
     const checkpoint = { sessionId: "session", entryId: "entry", generation: 0 }
     const release = vi.fn()
@@ -2820,7 +2823,7 @@ describe("Telegram bot update routing", () => {
       { control: approvedStore([7, -100]), botInfo },
     )
     const calls = installApiMock(telegram.bot, async (method, payload) => {
-      if (method === "sendRichMessage" && telegramPayloadText(payload) === "完成") await pendingSend
+      if (method === "editMessageText" && telegramPayloadText(payload) === "完成") await pendingEdit
     })
     const handling = telegram.bot.handleUpdate(privateMessage(2, "第一題"))
     try {
@@ -2840,32 +2843,32 @@ describe("Telegram bot update routing", () => {
         }
       }
       await telegram.bot.handleUpdate(reply)
-      expect(sessions.submit).toHaveBeenLastCalledWith(
-        7,
-        adminPrompt("接著呢？"),
-        expect.objectContaining({ replyToBotMessageId: 100 }),
-      )
+      const [, prompt, options] = vi.mocked(sessions.submit).mock.calls[1] ?? []
+      expect(prompt).toBe(adminPrompt("接著呢？"))
+      expect(options).not.toHaveProperty("replyToBotMessageId")
+      expect(options).not.toHaveProperty("unresolvedReplyPrompt")
       expect(release).not.toHaveBeenCalled()
     } finally {
-      finishSend?.()
+      finishEdit?.()
       await handling
     }
-    expect(sessions.recordDelivery).toHaveBeenCalledWith(7, checkpoint, [100, 102])
+    expect(sessions.recordDelivery).toHaveBeenCalledWith(7, checkpoint, [100])
     expect(release).toHaveBeenCalledOnce()
   })
 
-  it("preserves the retained progress reply ID while its checkpoint is being recorded", async () => {
+  it("uses the edited answer as reply context while its checkpoint is being recorded", async () => {
     let finishRecord: (() => void) | undefined
     const pendingRecord = new Promise<void>((resolve) => {
       finishRecord = resolve
     })
+    const checkpoint = { sessionId: "session", entryId: "entry", generation: 0 }
     let recordCount = 0
     const sessions = createSessions({
       submit: vi.fn(async (_chatId, prompt, options) => {
         options.onAccepted?.()
         if (prompt === adminPrompt("請處理"))
           options.onProgress?.([{ text: "檢查", status: "completed" }])
-        return { kind: "completed" as const, text: "完成" }
+        return { kind: "completed" as const, text: "完成", checkpoint }
       }),
       recordDelivery: vi.fn(async () => {
         if (++recordCount === 1) await pendingRecord
@@ -2888,16 +2891,15 @@ describe("Telegram bot update routing", () => {
           date: 1_700_000_001,
           chat: reply.message.chat,
           from: botInfo,
-          text: "### 進度 1/1\n\n- [x] 檢查",
+          text: "完成",
           reply_to_message: undefined,
         }
       }
       await telegram.bot.handleUpdate(reply)
-      expect(sessions.submit).toHaveBeenLastCalledWith(
-        7,
-        adminPrompt("接著呢？"),
-        expect.objectContaining({ replyToBotMessageId: 100 }),
-      )
+      const [, prompt, options] = vi.mocked(sessions.submit).mock.calls[1] ?? []
+      expect(prompt).toBe(adminPrompt("接著呢？"))
+      expect(options?.replyToBotMessageId).toBe(100)
+      expect(options?.unresolvedReplyPrompt).toContain("Content: 完成")
     } finally {
       finishRecord?.()
       await handling
@@ -2938,7 +2940,7 @@ describe("Telegram bot update routing", () => {
     expect(sessions.recordDelivery).toHaveBeenCalledWith(7, checkpoint, [100])
   })
 
-  it("retains the last displayed progress when a later Telegram edit fails", async () => {
+  it("edits the final answer into the original status after a progress edit receives 429", async () => {
     const checkpoint = { sessionId: "session", entryId: "entry", generation: 0 }
     const sessions = createSessions({
       submit: vi.fn(async (_chatId, _prompt, options) => {
@@ -2960,7 +2962,17 @@ describe("Telegram bot update routing", () => {
         method === "editMessageText" &&
         String(telegramPayloadText(payload)).includes("尚未顯示")
       ) {
-        throw new Error("progress edit failed")
+        throw new GrammyError(
+          "Progress edit failed",
+          {
+            ok: false,
+            error_code: 429,
+            description: "Too Many Requests",
+            parameters: { retry_after: 1 },
+          },
+          method,
+          payload,
+        )
       }
     })
 
@@ -2969,14 +2981,15 @@ describe("Telegram bot update routing", () => {
       "sendRichMessage",
       "editMessageText",
       "editMessageText",
-      "sendRichMessage",
+      "editMessageText",
     ])
     expect(calls[1]?.payload.rich_message).toEqual({ markdown: "### 進度 1/1\n\n- [x] 已完成" })
+    expect(calls.slice(1).map(({ payload }) => payload.message_id)).toEqual([100, 100, 100])
     expect(telegramPayloadText(calls[3]?.payload)).toBe("完成")
-    expect(sessions.recordDelivery).toHaveBeenCalledWith(7, checkpoint, [100, 101])
+    expect(sessions.recordDelivery).toHaveBeenCalledWith(7, checkpoint, [100])
   })
 
-  it("restores the last displayed progress after a later Morsel failure", async () => {
+  it("edits the final answer into the status after live progress publication fails", async () => {
     const checkpoint = { sessionId: "session", entryId: "entry", generation: 0 }
     const sessions = createSessions({
       submit: vi.fn(async (_chatId, _prompt, options) => {
@@ -3014,18 +3027,20 @@ describe("Telegram bot update routing", () => {
       "editMessageText",
       "editMessageText",
       "editMessageText",
-      "sendRichMessage",
     ])
     expect(telegramPayloadText(calls[2]?.payload)).toContain("Morsel 暫時無法使用")
-    expect(calls[3]?.payload.rich_message).toEqual({ markdown: "### 進度 1/1\n\n- [x] 已完成" })
+    expect(telegramPayloadText(calls[3]?.payload)).toBe("完成")
+    expect(calls[3]?.payload.message_id).toBe(100)
     expect(
       calls.some((call) => String(telegramPayloadText(call.payload)).includes("未發布 0")),
     ).toBe(false)
-    expect(sessions.recordDelivery).toHaveBeenCalledWith(7, checkpoint, [100, 101])
+    expect(sessions.recordDelivery).toHaveBeenCalledWith(7, checkpoint, [100])
   })
 
-  it("reuses an earlier Morsel link after a later publication fails", async () => {
+  it("reuses an earlier progress link for the media archive after a later publication fails", async () => {
+    const checkpoint = { sessionId: "session", entryId: "entry", generation: 0, requestId: "req" }
     const sessions = createSessions({
+      ...generatedImageDelivery(),
       submit: vi.fn(async (_chatId, _prompt, options) => {
         options.onAccepted?.()
         options.onProgress?.(
@@ -3041,7 +3056,7 @@ describe("Telegram bot update routing", () => {
             status: index === 0 ? ("in_progress" as const) : ("pending" as const),
           })),
         )
-        return { kind: "completed" as const, text: "完成" }
+        return { kind: "completed" as const, text: "完成", checkpoint, media: [generatedImage] }
       }),
     })
     let publicationCount = 0
@@ -3068,10 +3083,11 @@ describe("Telegram bot update routing", () => {
     )
     expect(telegramPayloadText(calls[2]?.payload)).toContain("Morsel 暫時無法使用")
     expect(telegramPayloadText(calls[3]?.payload)).toBe(telegramPayloadText(calls[1]?.payload))
-    expect(telegramPayloadText(calls[4]?.payload)).toBe("完成")
+    expect(calls[4]?.method).toBe("sendPhoto")
+    expect(telegramPayloadText(calls[5]?.payload)).toBe("完成")
   })
 
-  it("replaces retained progress with an error when sending the answer fails", async () => {
+  it("replaces progress with an error and does not acknowledge when the final edit and fallback fail", async () => {
     const release = vi.fn()
     const sessions = createSessions({
       holdReplyCheckpoint: vi.fn(() => release),
@@ -3092,23 +3108,27 @@ describe("Telegram bot update routing", () => {
       { control: approvedStore([7, -100]), botInfo },
     )
     const calls = installApiMock(telegram.bot, (method, payload) => {
-      if (method === "sendRichMessage" && telegramPayloadText(payload) === "完成")
-        throw new Error("send failed")
+      if (
+        ["editMessageText", "sendRichMessage"].includes(method) &&
+        telegramPayloadText(payload) === "完成"
+      )
+        throw new Error("delivery failed")
     })
 
     await telegram.bot.handleUpdate(privateMessage(2, "請處理"))
     expect(calls.map((call) => call.method)).toEqual([
       "sendRichMessage",
       "editMessageText",
+      "editMessageText",
       "sendRichMessage",
       "editMessageText",
     ])
-    expect(telegramPayloadText(calls[3]?.payload)).toBe("AI 服務暫時無法使用，請稍後再試。")
+    expect(telegramPayloadText(calls[4]?.payload)).toBe("AI 服務暫時無法使用，請稍後再試。")
     expect(sessions.recordDelivery).not.toHaveBeenCalled()
     expect(release).toHaveBeenCalledOnce()
   })
 
-  it("waits for an active progress reply before publishing the final answer", async () => {
+  it("waits for an active progress edit and drops queued progress before the final edit", async () => {
     let finishProgressEdit: (() => void) | undefined
     const pendingProgressEdit = new Promise<void>((resolve) => {
       finishProgressEdit = resolve
@@ -3117,6 +3137,7 @@ describe("Telegram bot update routing", () => {
       submit: vi.fn(async (_chatId, _prompt, options) => {
         options.onAccepted?.()
         options.onProgress?.([{ text: "執行中", status: "in_progress" }])
+        options.onProgress?.([{ text: "不需要顯示", status: "completed" }])
         return { kind: "completed" as const, text: "最終答案" }
       }),
     })
@@ -3136,18 +3157,21 @@ describe("Telegram bot update routing", () => {
     })
 
     const handling = telegram.bot.handleUpdate(privateMessage(3, "長任務"))
-    await vi.waitFor(() =>
-      expect(calls.map((call) => call.method)).toEqual(["sendRichMessage", "editMessageText"]),
-    )
-    expect(telegramPayloadText(calls[0]?.payload)).toBe("處理中…")
-
-    finishProgressEdit?.()
-    await handling
+    try {
+      await vi.waitFor(() => expect(calls).toHaveLength(2))
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(calls.map(({ method }) => method)).toEqual(["sendRichMessage", "editMessageText"])
+      expect(telegramPayloadText(calls[1]?.payload)).toBe("### 進度 0/1\n\n- [ ] 🔄 執行中")
+    } finally {
+      finishProgressEdit?.()
+      await handling
+    }
     expect(calls.map((call) => call.method)).toEqual([
       "sendRichMessage",
       "editMessageText",
-      "sendRichMessage",
+      "editMessageText",
     ])
+    expect(calls[2]?.payload.message_id).toBe(100)
     expect(telegramPayloadText(calls[2]?.payload)).toBe("最終答案")
   })
 
@@ -3846,47 +3870,60 @@ describe("Telegram bot update routing", () => {
     expect(sessions.recordDelivery).not.toHaveBeenCalled()
   })
 
-  it("cancels retained progress and a stale answer if reset occurs during final delivery", async () => {
-    let finishSend: (() => void) | undefined
-    const pendingSend = new Promise<void>((resolve) => {
-      finishSend = resolve
-    })
-    const sessions = createSessions({
-      submit: vi.fn(async (_chatId, _prompt, options) => {
-        options.onAccepted?.()
-        options.onProgress?.([{ text: "檢查", status: "in_progress" }])
-        return { kind: "completed" as const, text: "完成" }
-      }),
-    })
-    const telegram = createTelegramAgentBot(
-      loadSettings({ BOT_ADMIN_ID: "7", BOT_TOKEN: "test-token" }),
-      sessions,
-      logger,
-      { control: approvedStore([7, -100]), botInfo },
-    )
-    const calls = installApiMock(telegram.bot, async (method, payload) => {
-      if (method === "sendRichMessage" && telegramPayloadText(payload) === "完成") await pendingSend
-    })
-    const handling = telegram.bot.handleUpdate(privateMessage(12, "長任務"))
-    try {
-      await vi.waitFor(() => expect(telegramPayloadText(calls.at(-1)?.payload)).toBe("完成"))
-      await telegram.bot.handleUpdate(commandMessage(13, "/reset"))
-    } finally {
-      finishSend?.()
-      await handling
-    }
+  it.each(["/cancel", "/reset"])(
+    "does not acknowledge a terminal edit interrupted by %s",
+    async (command) => {
+      let finishEdit: (() => void) | undefined
+      const pendingEdit = new Promise<void>((resolve) => {
+        finishEdit = resolve
+      })
+      const sessions = createSessions({
+        submit: vi.fn(async (_chatId, _prompt, options) => {
+          options.onAccepted?.()
+          options.onProgress?.([{ text: "檢查", status: "in_progress" }])
+          return {
+            kind: "completed" as const,
+            text: "完成",
+            checkpoint: { sessionId: "session", entryId: "entry", generation: 0 },
+          }
+        }),
+      })
+      const telegram = createTelegramAgentBot(
+        loadSettings({ BOT_ADMIN_ID: "7", BOT_TOKEN: "test-token" }),
+        sessions,
+        logger,
+        { control: approvedStore([7, -100]), botInfo },
+      )
+      const calls = installApiMock(telegram.bot, async (method, payload) => {
+        if (method === "editMessageText" && telegramPayloadText(payload) === "完成")
+          await pendingEdit
+      })
+      const handling = telegram.bot.handleUpdate(privateMessage(12, "長任務"))
+      try {
+        await vi.waitFor(() => expect(telegramPayloadText(calls.at(-1)?.payload)).toBe("完成"))
+        await telegram.bot.handleUpdate(commandMessage(13, command))
+      } finally {
+        finishEdit?.()
+        await handling
+      }
 
-    expect(
-      calls
-        .filter((call) => call.method === "editMessageText")
-        .map((call) => telegramPayloadText(call.payload)),
-    ).toEqual([
-      "### 進度 0/1\n\n- [ ] 🔄 檢查",
-      "此請求已因重設對話而取消。",
-      "此請求已因重設對話而取消。",
-    ])
-    expect(sessions.recordDelivery).not.toHaveBeenCalled()
-  })
+      expect(
+        calls
+          .filter((call) => call.method === "editMessageText")
+          .map((call) => telegramPayloadText(call.payload)),
+      ).toEqual([
+        "### 進度 0/1\n\n- [ ] 🔄 檢查",
+        "完成",
+        command === "/cancel" ? "此請求已取消。" : "此請求已因重設對話而取消。",
+      ])
+      expect(
+        calls
+          .filter(({ method }) => method === "editMessageText")
+          .map(({ payload }) => payload.message_id),
+      ).toEqual([100, 100, 100])
+      expect(sessions.recordDelivery).not.toHaveBeenCalled()
+    },
+  )
 
   it("does not publish a stale Morsel reply after reset", async () => {
     let finishPublication: ((value: string) => void) | undefined
@@ -4393,10 +4430,11 @@ describe("Telegram bot update routing", () => {
     expect(calls.map((call) => call.method)).toEqual([
       "sendRichMessage",
       "editMessageText",
-      "sendRichMessage",
+      "editMessageText",
     ])
     expect(telegramPayloadText(calls[0]?.payload)).toBe("處理中…")
     expect(telegramPayloadText(calls[1]?.payload)).toContain("https://morsel.example/s/progress")
+    expect(calls[2]?.payload.message_id).toBe(100)
     expect(telegramPayloadText(calls[2]?.payload)).toBe("完成")
   })
 
@@ -5305,7 +5343,7 @@ describe("Telegram bot update routing", () => {
     )
     const calls = installApiMock(telegram.bot, async (method, payload) => {
       if (
-        method === "sendRichMessage" &&
+        method === "editMessageText" &&
         String(telegramPayloadText(payload)).includes("**答案**")
       ) {
         await pendingEdit
@@ -5327,7 +5365,7 @@ describe("Telegram bot update routing", () => {
           { file_id: "image", file_unique_id: "image", width: 100, height: 100, file_size: 5 },
         ]
         reply.message.reply_to_message = {
-          message_id: 101,
+          message_id: 100,
           date: 1_700_000_001,
           chat: reply.message.chat,
           from: botInfo,
@@ -5353,13 +5391,13 @@ describe("Telegram bot update routing", () => {
       await vi.waitFor(() => expect(imageFetchImplementation).toHaveBeenCalledOnce())
       finishEdit?.()
       await firstHandling
-      expect(sessions.recordDelivery).toHaveBeenCalledWith(7, checkpoint, [100, 101])
+      expect(sessions.recordDelivery).toHaveBeenCalledWith(7, checkpoint, [100])
       finishImage?.(new Response("bytes"))
       await replyHandling
 
       const [, prompt, options] = vi.mocked(sessions.submit).mock.calls[1] ?? []
       expect(prompt).toBe(adminPrompt("接著呢？"))
-      expect(options?.replyToBotMessageId).toBe(101)
+      expect(options?.replyToBotMessageId).toBe(100)
       expect(options?.unresolvedReplyPrompt).toContain(
         "Content: 答案 文件 (https://example.test/path) 重點 <tag>",
       )
@@ -5700,24 +5738,10 @@ describe("Telegram bot update routing", () => {
             generation: 0,
             requestId: "request",
           },
-          media: [
-            {
-              id: "image",
-              extension: "png" as const,
-              mimeType: "image/png",
-              width: 10,
-              height: 10,
-              byteLength: 5,
-              sha256: "digest",
-              taskId: 12,
-              callId: "call",
-            },
-          ],
+          media: [generatedImage],
         }
       }),
-      assertResponseMediaAccess: vi.fn(async () => {}),
-      readResponseImage: vi.fn(async () => Buffer.from("image")),
-      recordResponseComponent: vi.fn(async () => {}),
+      ...generatedImageDelivery(),
     })
     const telegram = createTelegramAgentBot(
       loadSettings({ BOT_ADMIN_ID: "7", BOT_TOKEN: "test-token" }),

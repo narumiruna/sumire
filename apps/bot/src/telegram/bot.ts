@@ -1458,10 +1458,15 @@ export function createTelegramAgentBot(
       failureStage = "delivery"
       const modelOutcome = modelRequestOutcome(result)
       cancelled = modelOutcome?.outcome === "cancelled"
-      if (result.kind === "completed" && reportedProgress) await progressStatus.flush()
+      const mediaDelivery =
+        result.kind === "completed" && result.media?.length && result.checkpoint && sourceMessageId
+          ? { answer: result, checkpoint: result.checkpoint, sourceMessageId }
+          : undefined
+      // Only media delivery keeps a progress archive. Text delivery replaces the status.
+      if (mediaDelivery && reportedProgress) await progressStatus.flush()
       const lastProgress = lastDeliveredProgress
       let archiveText: string | undefined
-      if (result.kind === "completed" && reportedProgress && lastProgress) {
+      if (mediaDelivery && reportedProgress && lastProgress) {
         // Reuse an existing Morsel notice instead of republishing a long snapshot after failure.
         const progressText =
           (!progressCleared && lastDeliveredStatusText === lastProgress.text) ||
@@ -1487,14 +1492,15 @@ export function createTelegramAgentBot(
       await abortButton.close()
       const retainedProgressMessageId =
         archiveText && lastDeliveredStatusText === archiveText ? status?.message_id : undefined
-      if (retainedProgressMessageId !== undefined) {
+      const replyCheckpoint =
+        result.kind === "completed" || result.kind === "no_response" ? result.checkpoint : undefined
+      if (status && replyCheckpoint && (!mediaDelivery || retainedProgressMessageId !== undefined))
         releaseReplyCheckpoint = sessions.holdReplyCheckpoint(
           chatId,
-          result.kind === "completed" ? result.checkpoint : undefined,
-          retainedProgressMessageId,
+          replyCheckpoint,
+          status.message_id,
         )
-        clearPendingReply()
-      }
+      if (retainedProgressMessageId !== undefined) clearPendingReply()
       if (status && pendingMessageId === status.message_id && statusDisplayText !== undefined) {
         const finalizing = finalizingBotReplies.get(chatId) ?? new Map<number, string>()
         finalizing.set(pendingMessageId, statusDisplayText)
@@ -1521,24 +1527,20 @@ export function createTelegramAgentBot(
         )
         if (projectPreviewMessageId === undefined) result.text = "Three.js 預覽已失效，請重新建置。"
       }
-      if (
-        result.kind === "completed" &&
-        result.media?.length &&
-        result.checkpoint &&
-        sourceMessageId
-      ) {
+      if (mediaDelivery) {
+        const { answer, checkpoint, sourceMessageId } = mediaDelivery
         try {
           const additionalMessages = [retainedProgressMessageId, projectPreviewMessageId].filter(
             (id): id is number => id !== undefined,
           )
           if (additionalMessages.length)
-            await sessions.recordDelivery(chatId, result.checkpoint, additionalMessages, false)
+            await sessions.recordDelivery(chatId, checkpoint, additionalMessages, false)
           const outcome = await deliverGeneratedResponse(
             context,
             sessions,
             delivery,
-            result,
-            result.checkpoint,
+            answer,
+            checkpoint,
             {
               sourceMessageId,
               ...(status && retainedProgressMessageId === undefined
@@ -1588,17 +1590,7 @@ export function createTelegramAgentBot(
         },
         async (span) => {
           let outcome: "delivered" | "unavailable" | "stale"
-          if (retainedProgressMessageId !== undefined) {
-            const finalReply = await delivery.guardedReply(
-              context,
-              result.text,
-              replyOptions,
-              isCurrent,
-              resultDeliveryMode,
-            )
-            if (finalReply.message) status = finalReply.message
-            outcome = finalReply.result
-          } else if (status) {
+          if (status) {
             // Telegram has no API to check whether an unchanged reply still exists.
             // Send the answer as a new message and clear the old status if possible.
             const replace =
@@ -1639,18 +1631,7 @@ export function createTelegramAgentBot(
         },
       )
       if (deliveryResult === "stale") {
-        const finalStatusId = status?.message_id
         await cancelStatus()
-        if (
-          retainedProgressMessageId !== undefined &&
-          retainedProgressMessageId !== finalStatusId
-        ) {
-          try {
-            await delivery.edit(context, chatId, retainedProgressMessageId, cancellationText())
-          } catch (error) {
-            logger.warn(`Could not clear stale progress for chat_id=${chatId}`, error)
-          }
-        }
         return { outcome: "cancelled", stage: "delivery" }
       }
       if (deliveryResult === "delivered" && status) rememberFinalReply(chatId, status.message_id)
@@ -1663,11 +1644,9 @@ export function createTelegramAgentBot(
         await sessions.recordDelivery(
           chatId,
           result.checkpoint,
-          [
-            retainedProgressMessageId ?? previousStatusId,
-            status.message_id,
-            projectPreviewMessageId,
-          ].filter((id): id is number => id !== undefined),
+          [previousStatusId, status.message_id, projectPreviewMessageId].filter(
+            (id): id is number => id !== undefined,
+          ),
         )
       }
       if (deliveryResult === "unavailable")
