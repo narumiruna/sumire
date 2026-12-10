@@ -83,6 +83,8 @@ for limits, native platform requirements, and unverified production checks.
 
 See the [TypeScript app README](apps/bot/README.md) for local development, configuration, and behavior. Before upgrading existing durable conversations, read the [native Pi Durable upgrade and recovery procedure](docs/pi-durable-native-upgrade.md).
 
+The [former implementation plans](https://github.com/narumiruna/sumire/tree/e11673f248fa8f837ccb887ce8d52486bd3f14a0/docs/plans) and their outstanding handoffs remain in Git history. Removing the plans does not confirm acceptance or deployment.
+
 ## Node workspaces
 
 Use Node.js 26 or newer for local commands. CI, release workflows, and Docker images use Node.js 26.

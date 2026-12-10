@@ -109,7 +109,7 @@ The final browser suite passed 306 cases with normal test timeouts. One local at
 
 A separate read-only source review checked correctness, security boundaries, lifecycle cleanup, compatibility, regressions, and scope. It found two actionable items: ambiguity between draft-aware access filters and saved labels, and the missing package changeset. The filter now explains its draft scope and each affected row exposes draft access separately. The changeset now bumps `@narumitw/sumire-admin` with a patch entry. Source review alone is not rendered-layout or remote-provider evidence. Final diff review also confirmed that test changes retain draft isolation, save boundaries, stale-result checks, pagination failure paths, and the existing narrow-screen geometry bounds.
 
-Actual user acceptance remains open. Automated fixture flows do not prove that the administrator finds the revised interface clear. Keep `docs/plans/2026-10-23_admin-task-centered-plan.md` until the user confirms status/reason/next-action clarity and the staged review/cancel/return-to-search flow.
+Actual user acceptance remains open. Automated fixture flows do not prove that the administrator finds the revised interface clear. The administrator still needs to confirm that the status, reason, and next action are clear and that they can review a staged change, cancel it, and return to their search.
 
 Real devices, live provider acceptance, production ingress, and production deployment are not verified by this change. No live setting change, model request, package publication, version tag, or release workflow is part of this work.
 

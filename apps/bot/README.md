@@ -765,7 +765,7 @@ query-time footer. Other sources retain their existing detail-table format.
 
 ## Extended 3D scene authoring
 
-See the [Three.js capability expansion plan](../../docs/plans/threejs-capability-expansion.md) for phased delivery, security boundaries, acceptance criteria, and work not included in this PR.
+See [3D scene administration and public viewing](../../docs/admin-webui.md#3d-scenes).
 
 The existing `create_three_scene`, `read_three_scene`, `update_three_scene`, and
 `unpublish_three_scene` tools retain the same publication, request attribution,
