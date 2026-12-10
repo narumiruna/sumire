@@ -12,7 +12,9 @@ import { createPolymarketTools, publicPolymarketToolNames } from "@narumitw/sumi
 import { createPublicUrlLoader } from "@narumitw/sumire-pi-url-reader"
 import { inherited } from "@narumitw/sumire-policy"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { McpAdmin } from "../src/admin/mcp.js"
 import { ProviderAdmin } from "../src/admin/providers.js"
+import { AdminStore } from "../src/admin/store.js"
 import { DurableSession } from "../src/agent/durable/session.js"
 import { McpCapability } from "../src/agent/mcp-capability.js"
 import { createPiSessionFactory as createProductionFactory } from "../src/agent/pi-session-factory.js"
@@ -36,6 +38,7 @@ const logger: Logger = {
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..")
 const instructionsSource = path.join(repositoryRoot, "instructions")
 const otterSkillSource = path.join(repositoryRoot, "skills/otter-manage-expenses")
+const attachmentToolNames = ["search_chat_attachments", "read_chat_attachment"]
 
 async function installInstructions(projectRoot: string): Promise<void> {
   await cp(instructionsSource, path.join(projectRoot, "instructions"), { recursive: true })
@@ -461,7 +464,40 @@ describe("createPiSessionFactory", () => {
     },
   )
 
-  it("creates isolated persistent Durable sessions with native tools by default", async () => {
+  it("makes attachment tools available for explicit approval without enabling them by default", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sumire-attachment-policy-"))
+    const store = new AdminStore(path.join(root, "admin.sqlite"), 7)
+    try {
+      await installInstructions(root)
+      const settings = loadSettings({ BOT_ADMIN_ID: "7" }, root)
+      const factory = await createProductionFactory(settings, logger, {
+        store,
+        mcp: new McpAdmin(store, settings.botWorkdir),
+      })
+      const { policy, revision } = store.snapshot()
+      for (const name of attachmentToolNames) {
+        expect(factory.toolNames).toContain(name)
+        expect(policy.tools).not.toContain(name)
+        expect(policy.defaults.tools).not.toContain(name)
+      }
+
+      policy.privateUsers = [7, 8]
+      policy.tools.push(...attachmentToolNames)
+      policy.chats["7"] = { ...inherited, enabled: true, tools: attachmentToolNames }
+      const saved = store.save(policy, revision, "7")
+      store.applied(saved.revision, true)
+      expect(store.allows(8)).toBe(true)
+      for (const name of attachmentToolNames) {
+        expect(store.allowsTool(7, name)).toBe(true)
+        expect(store.allowsTool(8, name)).toBe(false)
+      }
+    } finally {
+      store.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it("creates isolated persistent Durable sessions with approved tools", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "telegramagent-pi-"))
     await installInstructions(root)
     const settings = {
@@ -507,6 +543,7 @@ describe("createPiSessionFactory", () => {
         "publish_markdown_to_morsel",
         "read_image",
         ...publicPolymarketToolNames,
+        ...attachmentToolNames,
         "update_progress",
         "codemode",
       ])
@@ -644,6 +681,7 @@ describe("createPiSessionFactory", () => {
         "publish_markdown_to_morsel",
         "read_image",
         ...publicPolymarketToolNames,
+        ...attachmentToolNames,
         "update_progress",
         "codemode",
       ])
