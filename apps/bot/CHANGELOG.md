@@ -1,5 +1,15 @@
 # @narumitw/sumire
 
+## 0.24.0
+
+### Minor Changes
+
+- 2f18c8a: Add opt-in current-chat/topic attachment search and retrieval tools. Index received and successfully sent Telegram photos/documents, return images to the model, and save original files into the isolated chat workspace without exposing Telegram credentials or file identifiers.
+
+### Patch Changes
+
+- 52f34cc: Use the former `mcp.docker.json` as the bundled `mcp.json`. Docker Compose mounts it at the same container path. Outside Docker, adjust or disable the Docker-only Chrome DevTools entry before first startup. Existing WebUI settings are unchanged.
+
 ## 0.23.2
 
 ### Patch Changes
