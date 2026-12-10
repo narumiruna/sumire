@@ -67,4 +67,4 @@ All five new regression cases from the first review failed before source changes
 
 ## Limits
 
-Manual browser verification remains open. Chromium fixture results do not certify screen-reader output, real-device behavior, remote authentication, or runtime availability. No production deployment was performed. Keep `docs/plans/2026-10-17_chat-workspace-layout-plan.md` until the manual verification has evidence or the user explicitly accepts that limitation.
+Manual browser verification remains open. Chromium fixture results do not certify screen-reader output, real-device behavior, remote authentication, or runtime availability. No production deployment was performed. Record manual Access and History tab verification, or record the user's explicit acceptance of that limitation.
