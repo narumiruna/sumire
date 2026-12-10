@@ -205,3 +205,7 @@ its dependencies from the same revision.
 ## Security
 
 Never commit `.env`, bot tokens, API keys, cookies, private URLs, or sensitive personal data. Keep `instructions/` free of secrets.
+
+## Historical chat attachments
+
+See [Chat attachment history](docs/chat-attachments.md) for opt-in scoped photo/document search and retrieval.

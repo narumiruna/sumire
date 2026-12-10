@@ -45,6 +45,7 @@ import { singleUrlFingerprint, traceUrlLoad } from "../url-telemetry.js"
 import { type AbortButton, registerAbortButtons } from "./abort-button.js"
 import { type AudioTranscriber, promptWithAudioContext, TelegramAudioTranscriber } from "./audio.js"
 import { ChannelImageIndex } from "./channel-images.js"
+import { ChatAttachmentIndex } from "./chat-attachments.js"
 import { createTelegramDelivery, type DeliveryMode, morselPublicationFailure } from "./delivery.js"
 import {
   downloadTelegramFile,
@@ -386,6 +387,53 @@ export function createTelegramAgentBot(
       (!settings.botChannelImageInputEnabled || !settings.botImageInputEnabled)
     )
       return
+    await next()
+  })
+
+  const attachments = new ChatAttachmentIndex(settings.botSessionLogDir)
+  const indexAttachment = (value: unknown) => {
+    const message = value as {
+      chat?: { id?: number }
+      photo?: unknown
+      document?: { mime_type?: string }
+    } | null
+    const chatId = message?.chat?.id
+    try {
+      if (
+        chatId === undefined ||
+        !dependencies.control.allows(chatId) ||
+        !dependencies.control.allowsTool(chatId, "read_chat_attachment")
+      )
+        return
+      const image = Boolean(selectImageReference(value as TelegramMessageLike))
+      if (image ? !settings.botImageInputEnabled : !settings.botDocumentInputEnabled) return
+      attachments.recordMessage(value)
+    } catch {
+      logger.warn("Could not index Telegram attachment", {
+        "event.name": "telegram.attachment.index_failed",
+        "telegram.chat_id": chatId,
+      })
+    }
+  }
+  // Observe only successful sends; indexing must never cause an accepted upload to be retried.
+  bot.api.config.use(async (previous, method, payload, signal) => {
+    const result = await previous(method, payload, signal)
+    if (method === "sendPhoto" || method === "sendDocument" || method === "sendMediaGroup") {
+      const response = result as { ok: boolean; result?: unknown }
+      if (response.ok) {
+        for (const message of Array.isArray(response.result) ? response.result : [response.result])
+          indexAttachment(message)
+      }
+    }
+    return result
+  })
+  // Runs after chat admission and before commands, including passive group photos.
+  bot.use(async (context, next) => {
+    if (context.message) {
+      indexAttachment(context.message)
+      const reply = context.message.reply_to_message
+      if (reply) indexAttachment(reply)
+    }
     await next()
   })
 

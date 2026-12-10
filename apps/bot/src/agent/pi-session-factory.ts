@@ -28,10 +28,16 @@ import type { Logger } from "../logging.js"
 import { buildMorselTools, createMorselPublisher } from "../morsel.js"
 import type { SceneStore } from "../scenes/store.js"
 import { ChannelImageIndex } from "../telegram/channel-images.js"
+import { ChatAttachmentIndex } from "../telegram/chat-attachments.js"
 import type { ThreeProjectStore } from "../three-projects/store.js"
 import { threeProjectToolName } from "../three-projects/types.js"
 import { createBotUrlLoader } from "../url-loader.js"
 import { traceUrlLoad } from "../url-telemetry.js"
+import {
+  chatAttachmentToolNames,
+  createChatAttachmentTools,
+  type SaveChatAttachment,
+} from "./durable/chat-attachments.js"
 import {
   createDurableCodemode,
   createToolSelectionExtension,
@@ -77,6 +83,7 @@ export interface CodingExecution {
   tools: import("@earendil-works/pi-durable").ToolRegistration[]
   env?: () => ExecutionEnv
   close(): Promise<void>
+  saveAttachment?: SaveChatAttachment
 }
 
 /** Trusted test seam, not a runtime-configurable unsandboxed fallback. */
@@ -146,6 +153,7 @@ export async function createPiSessionFactory(
   }
   const coding = await nativeCodingTools()
   const capacity = new SandboxCapacity()
+  const attachments = new ChatAttachmentIndex(settings.botSessionLogDir)
   const morselPublisher = createMorselPublisher(settings, control.runtime)
   const sceneStore =
     new URL(settings.admin.origin).protocol === "https:" ? control.scenes : undefined
@@ -164,6 +172,7 @@ export async function createPiSessionFactory(
   }
   const toolNames = [
     ...coding.map((tool) => tool.name),
+    ...chatAttachmentToolNames,
     ...baseTools.map((tool) => tool.name),
     ...builtInToolGroups.polymarket,
     ...builtInToolGroups["three-scenes"],
@@ -175,6 +184,7 @@ export async function createPiSessionFactory(
   control.store.registerTools(
     [
       IMAGEGEN_TOOL,
+      ...chatAttachmentToolNames,
       "read_variable",
       "publish_markdown_to_morsel",
       threeProjectToolName,
@@ -365,12 +375,32 @@ export async function createPiSessionFactory(
               authorize,
               authorizeShell,
             })
-            return { cwd, tools: await gondolinCodingTools(sandbox), close: () => sandbox.close() }
+            return {
+              cwd,
+              tools: await gondolinCodingTools(sandbox),
+              close: () => sandbox.close(),
+              saveAttachment: (filename, bytes, signal) =>
+                sandbox.run("read_chat_attachment", signal, 60, async (vm, scopedSignal) => {
+                  const directory = `${guestWorkdir}/telegram-attachments`
+                  await vm.fs.mkdir(directory, { recursive: true, signal: scopedSignal })
+                  const file = `${directory}/${filename}`
+                  await vm.fs.writeFile(file, bytes, { signal: scopedSignal })
+                  return file
+                }),
+            }
           })()
       const chatCoding = [...execution.tools, ...(imagegen ? [imagegen] : [])].filter((tool) =>
         control.store.allowsTool(chatId, tool.name),
       )
       const chatBaseTools = [...baseTools, ...polymarket.tools].filter(allowed).map(guard)
+      const attachmentTools = createChatAttachmentTools(
+        attachments,
+        settings,
+        chatId,
+        authorize,
+        logger,
+        execution.saveAttachment,
+      ).filter((tool) => control.store.allowsTool(chatId, tool.name))
       const sceneTools = sceneStore
         ? createThreeSceneTools(sceneStore, settings.admin.origin, chatId, authorize).filter(
             (tool) => control.store.allowsTool(chatId, tool.name),
@@ -398,7 +428,7 @@ export async function createPiSessionFactory(
         nativeTools.splice(0, nativeTools.length, ...chatBaseTools, ...mcpTools)
         currentGenerations = Object.fromEntries([
           ...chatCoding.map((tool) => [tool.name, `coding-v2:${tool.name}`]),
-          ...[...chatBaseTools, ...sceneTools, ...projectTools].map((tool) => [
+          ...[...chatBaseTools, ...sceneTools, ...projectTools, ...attachmentTools].map((tool) => [
             tool.name,
             `capability-v1:${tool.name}`,
           ]),
@@ -491,6 +521,7 @@ export async function createPiSessionFactory(
             ...chatBaseTools.map(adaptTool),
             ...sceneTools,
             ...projectTools,
+            ...attachmentTools,
           ].map(guardedTool),
           sections: [
             section("system", () => systemPrompt, { tag: false }),
