@@ -26,17 +26,11 @@ feature. An isolated implementation worker and a separate explicit approval are 
 
 ## Core and host boundaries
 
-- `packages/issues` owns strict report/request schemas, queue/version/selection storage and
-  the inert SVG template. Its browser export contains no filesystem or model capability.
-- `apps/bot/src/issues/session.ts` opens real Harness storage and registers only
-  `publish_issue_proposals`. No coding tools, MCP servers, skills, execution environment,
-  Telegram session, credentials or transcript are inherited by the issue conversation.
-- `apps/bot/src/issues/runtime.ts` owns the bounded admission queue, one serialized session
-  owner, credential/policy checks, deadlines, shutdown/cancellation and file cleanup.
-- Pi Durable, not the worker, owns model turns, scheduling, retries and transcript persistence.
-- `IssueAnalysisPanel` shows recorded session/conversation/submission metadata, report history,
-  questions, bounded wireframes and a version-bound selection action. Session IDs identify
-  committed local records; they are not a live-health guarantee or a filesystem path.
+The [issue core](../packages/issues/README.md) exposes no filesystem or model capability to
+browser code. The issue worker admits requests and owns session cleanup. Pi Durable owns
+model turns, scheduling, retries, and transcripts. The isolated issue Harness exposes only
+`publish_issue_proposals`. It does not inherit tools, skills, credentials, or Telegram history.
+Session IDs identify committed local records, not live health or filesystem paths.
 
 The model must call the constrained publish tool. Prose, fenced JSON and apparent markup in
 an assistant answer are never parsed or repaired into proposals. The tool validates again on
@@ -63,11 +57,11 @@ execution starts under that same revision. Credential availability is checked un
 persisted execution deadline; local credentials alone do not prove a successful provider
 request.
 
-Authorization is checked before every actual model request and report publication. A
-500 ms guard also cancels in-flight work when policy changes, the issue closes, or the
-persisted deadline expires. An unrelated policy revision change intentionally blocks replay;
-review current settings and make a fresh explicit request. Error responses contain fixed
-reason codes, not upstream bodies, credentials or private transcript paths.
+The worker checks authorization before every model request and report publication. It
+cancels in-flight work when policy changes, the issue closes, or the persisted deadline
+expires. An unrelated policy revision change intentionally blocks replay. Review current
+settings and make a fresh explicit request. Error responses contain fixed reason codes,
+not upstream bodies, credentials, or private transcript paths.
 
 Only one admin process can own the issue directory. Admin startup fails if it cannot acquire
 the SQLite writer lock in `.owner.sqlite`. Shutdown releases the lock after admin shutdown
@@ -145,10 +139,9 @@ flag. Existing authenticated issue reads/close/reopen/deletion retain their orig
 The browser freezes an ambiguous admission payload and retries its UUID unchanged. A new
 explicit request is a new attempt, not an automatic retry after an uncertain response.
 
-While a visible detail is initializing/queued/running, the panel makes bounded three-second
-metadata refreshes (up to 120 polls); visibility restoration and manual refresh can read
-again. These reads do not create sessions or start model work. Extra context not yet submitted
-is a page-local draft, not saved configuration, and is discarded when leaving the page.
+While visible, the panel makes bounded metadata refreshes for initializing, queued, or
+running analyses. Returning to the tab or refreshing manually can read again. These reads
+do not create sessions or start model work. Leaving the page discards unsent context.
 
 ## Privacy, deletion and rollback
 

@@ -10,11 +10,9 @@ The WebUI stores an explicit choice in this browser as `sumire.admin.locale`. On
 
 Chat names, messages, tool output, provider metadata, skill descriptions, server diagnostics, and raw JSON remain in their original language. Technical IDs, API values, URLs, and saved policies do not change. Telegram bot messages are not part of this setting.
 
-The WebUI uses i18next for translation and plural selection, with react-i18next subscriptions for language changes. Catalogs are bundled and initialized before the first render; changing language does not fetch resources or remount editors.
+The WebUI bundles its translation catalogs. Changing language does not fetch them or remount editors.
 
-Translation catalogs are JSON files grouped by language and feature in `apps/web/src/locales/`, such as `en/common.json` and `ja/providers.json`. The TypeScript entry modules `en.ts`, `zh-tw.ts`, and `ja.ts` import and combine those files into the existing `translation` namespace. Each JSON file contains text for one language only; a message key maps directly to a string, not a multilingual tuple. JSON imports are bundled locally; they do not require an HTTP backend.
-
-English JSON defines the typed message keys. Mapped types require each combined locale catalog to include the shared English keys. English count messages use i18next `_one` and `_other` forms; Traditional Chinese and Japanese require only `_other`. Catalog tests check each JSON feature's exact key set, unique keys across features in every language, nonempty text, matching interpolation fields, and lookup in every language. JSON values do not retain string literal types for interpolation inference, so placeholder consistency is checked by tests. When adding a label, update the matching JSON file in all three language directories.
+When adding a label, update the matching JSON feature file in all three directories in [`apps/web/src/locales/`](../apps/web/src/locales/). The [catalog tests](../apps/web/src/i18n.test.ts) check key coverage, plural forms, and interpolation fields.
 
 Add presentation text through the typed `t()` helper in `apps/web/src/i18n.ts`; keep protocol and policy identifiers outside the catalogs. Keys remain flat dotted strings, such as `app.actor`. Use `{{name}}` placeholders in catalog strings and pass values with `t("app.actor", { actor: name })`. Use `countText(count, "chat")` for count labels; it passes a numeric `count` to i18next. Interpolation values remain literal data, not nested translation keys or HTML; React escapes rendered text. Resolve translated labels when rendering or calling a presentation helper, not at module initialization.
 
@@ -466,11 +464,9 @@ MCP may depend on private Docker endpoints. Existing MCP HTTP protections remain
 
 ## Trust boundary
 
-Tools are capabilities, not an OS sandbox. Pi, shell tools, and stdio MCP processes run with the container user's permissions. A working directory does not confine file access. A shell or file tool can read process-readable state, modify policy or credential files, and reach the network without using another named tool. Administrator-supplied MCP code has the same trust requirement.
+Tool permission is not an OS sandbox. Production coding tools use the [Gondolin boundary](gondolin-sandbox.md), with per-chat workspaces and scoped credential placeholders. Validate the exact VM deployment before rollout.
 
-Shell tools receive a restricted environment: system and runtime paths, locale fields, the existing Otter skill credential, and the applied managed `GH_TOKEN`. GitHub CLI prompts are disabled. Managed Firecrawl/Morsel secrets and the runtime master key are not injected. They do not directly inherit bot tokens, unused legacy Telegram login secrets, or ambient model provider keys. MCP retains its existing explicit environment policy.
-
-Sumire does not inject stored model provider credentials into tool or MCP environments. Coding tools now use the separate [Gondolin boundary](gondolin-sandbox.md), with per-chat workspace mounts and scoped credential placeholders. MCP and other host capabilities remain trusted and can still access same-user state. Do not grant unrestricted host tools to untrusted chats or describe this as complete credential isolation. Validate the exact VM deployment before rollout.
+MCP and other host capabilities are outside that boundary. An MCP working directory and explicit environment do not restrict access to files readable by the bot user. Sumire does not inject stored model provider credentials into tool or MCP environments, but trusted host processes can still access same-user state. Do not grant unrestricted host capabilities to untrusted chats.
 
 ## Backup and recovery
 
