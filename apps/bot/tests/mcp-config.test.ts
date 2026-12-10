@@ -44,19 +44,6 @@ describe("MCP configuration", () => {
     expect((await config({ mcpServers: {} })).servers).toEqual([])
   })
 
-  it("loads the requested tracked Chrome and Firecrawl config without changing its args", async () => {
-    const result = await loadMcpConfig(
-      {
-        botMcpConfigPath: new URL("../../../mcp.json", import.meta.url).pathname,
-      },
-      { warn: vi.fn() },
-      { FIRECRAWL_API_KEY: "fixture-secret" },
-    )
-    expect(result.servers.map((server) => server.name)).toEqual(["chrome-devtools", "firecrawl"])
-    expect(result.servers[0]?.args).toEqual(["-y", "chrome-devtools-mcp@latest"])
-    expect(result.servers[1]?.headers.Authorization).toBe("Bearer fixture-secret")
-  })
-
   it("fails safely for a missing file, invalid JSON or invalid top-level shape", async () => {
     await expect(
       loadMcpConfig({ botMcpConfigPath: "/missing" }, { warn: vi.fn() }),

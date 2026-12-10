@@ -10,7 +10,7 @@ Implementation and review fixes are present in `apps/bot/src/agent/mcp-*.ts` and
 
 Browser fixes `0cbda8e` and `5ce8fc3`, the Chromium wrapper, and the non-root seccomp profile supersede the original blanket sandbox-startup blocker. [Chromium deployment notes](../../apps/bot/resources/chromium/README.md) record sandbox-enabled launch evidence. That evidence does not establish successful MCP public-page snapshot/screenshot acceptance.
 
-Current Compose mounts `mcp.docker.json`; desktop uses `mcp.json`. MCP is enabled by default and the old enable flag is removed. No checks were rerun during documentation cleanup.
+Docker Compose mounts the root `mcp.json` read-only. Non-Docker startup reads the same file directly. See [MCP setup](../../apps/bot/README.md#mcp-servers). The old MCP enable flag is removed.
 
 ## Plan
 
