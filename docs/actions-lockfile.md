@@ -28,22 +28,24 @@ gh actions-lock --verify
 git diff -- .github/workflows/
 ```
 
-Use a full-directory run so deleted workflow entries are pruned. Keep
-`--no-narrow`: without it the tool can rewrite full SHA references to tags.
-Review and commit the workflow changes and regenerated lockfile together. Keep
-the existing full-length SHA references; adopting the lockfile is not an action
-upgrade.
+Use a full-directory run to remove entries for deleted workflows. Keep
+`--no-narrow` so the tool does not rewrite full commit SHAs as tags. Adopting the
+lockfile is not an action upgrade: keep the existing full-length SHA references.
+Review and commit the workflow changes and regenerated lockfile together.
 
-Review changed commits as dependency upgrades. Investigate changes to
-`owner_id` or `repo_id`, and unexpected transitive dependencies, before merging.
-For an intentionally moved reference, review upstream history before running
-`gh actions-lock --relock --no-narrow`. This does not resolve `unreachable-pin`
-when an upstream tag moves to an unrelated commit. For a direct dependency,
-review the upstream history and new commit before manually running
-`gh actions-lock --accept-moved --no-narrow`, or select a trusted new full-SHA
-`uses:` reference and regenerate the lockfile. Review all resulting changes and
-run `gh actions-lock --verify` before committing. Never use `--accept-moved` in
-automation.
+Review changed commits as dependency upgrades. Before merging, investigate
+changes to `owner_id` or `repo_id` and any unexpected transitive dependencies.
+
+- For an intentionally moved reference, review upstream history before running
+  `gh actions-lock --relock --no-narrow`.
+- If an upstream tag moves to an unrelated commit, relocking does not resolve
+  `unreachable-pin`. For a direct dependency, choose one of these options:
+  1. Review the upstream history and new commit, then manually run
+     `gh actions-lock --accept-moved --no-narrow`. Never use `--accept-moved` in
+     automation.
+  2. Select a trusted new full-SHA `uses:` reference and regenerate the lockfile.
+
+Review the resulting changes and run `gh actions-lock --verify` before committing.
 
 The existing GitHub Actions Dependabot configuration remains enabled. GitHub
 documents automatic lockfile updates for already-onboarded workflows; review
@@ -54,11 +56,13 @@ those changes and require verification to pass just like manual updates.
 [Actions Lockfile](../.github/workflows/verify-lockfile.yml) runs on pull requests,
 pushes to `main`, and manual dispatch. It uses read-only `contents` permission,
 the job's built-in GitHub token, and a version-pinned verifier. No new repository
-secret is needed. `--verify` performs online coverage and provenance checks
-without rewriting files; `--verify-local` is only an offline coverage check.
-The CLI's bare-SHA advisory is expected while SHA references are deliberately
-retained; it does not fail verification. Do not replace these SHAs with tags just
-to silence that advisory.
+secret is needed.
+
+- `--verify` checks coverage and provenance online without rewriting files.
+- `--verify-local` checks coverage only, offline.
+
+The CLI's bare-SHA advisory is expected and does not fail verification. Do not
+replace full commit SHAs with tags to silence it.
 
 A repository administrator can require the `verify-actions-lockfile` check in
 branch protection or a ruleset. This PR does not change repository settings.

@@ -2,27 +2,29 @@
 
 ## Scope
 
-Collected feedback now has real, independent Pi Durable sessions. An issue starts with a
-persisted initialization intent, not an invented session ID. The worker opens its private
-SQLite storage, creates a root conversation and a session identity document, then projects
-those committed IDs into the administration database. Initialization can be pending or fail;
-the UI does not label an uninitialized intent as a running agent.
+Each issue starts with a persisted intent to initialize an independent Pi Durable session.
+The worker opens private SQLite storage and creates a root conversation and a session identity
+document. It copies the IDs to the administration database only after they are committed.
+Initialization can be pending or fail. The UI does not label an uninitialized intent as a
+running agent.
 
-**Initialization does not call a model.** Existing issues are backfilled with local empty
-sessions, without retroactive consent to send feedback to a provider. To run analysis, either
-check the explicit analysis consent option when collecting feedback or select **Request
-analysis** in its detail. The description, flattened screenshot, optional additional
-context and prior clarification questions from this same issue are then sent to the configured shared model. Requests consume model quota.
+**Initialization does not call a model.** Existing issues get empty local sessions. This
+backfill does not grant consent to send feedback to a provider.
+
+To consent, check the analysis consent option when collecting feedback or select
+**Request analysis** in the issue detail. Analysis sends the description, flattened
+screenshot, optional context, and prior clarification questions from the same issue to the
+configured shared model. Requests consume model quota.
 
 The agent publishes 1–3 structured improvement options, or clarification questions when
 intent is ambiguous. Each option contains rationale, concrete changes, tradeoffs and a
 concept wireframe. All reports must state limitations. No source-code inspection is performed
 in this phase: proposals are based only on the supplied feedback, not repository evidence.
 
-Users can record or clear a choice against the latest immutable analysis version. **This
-choice is not implementation approval.** No code is edited, command executed, imagegen
-request made, branch pushed, PR created, merge performed or deployment triggered by this
-feature. An isolated implementation worker and a separate explicit approval are phase 3.
+Users can record or clear a choice on the latest immutable analysis version.
+**Choosing a proposal does not approve implementation.** Analysis does not edit code, run
+commands, request image generation, push branches, create PRs, merge, or deploy. Phase 3
+requires an isolated implementation worker and separate explicit approval.
 
 ## Core and host boundaries
 
@@ -40,28 +42,32 @@ only a valid committed report while its job and issue remain authorized and acti
 
 ## Authorization and recovery
 
-Admission requires the existing administrator session, exact Origin and CSRF. Admission is
-a durable grant for that analysis, not a browser connection: logout or closing a tab does
-not cancel already admitted work. Use **Cancel analysis** to withdraw it. The worker checks
-that the recorded actor is still the configured administrator.
+Issue analysis requires HTTPS. Admission requires the existing administrator session, an
+exact Origin match, and CSRF validation. The worker checks that the recorded actor is still
+the configured administrator. The durable grant applies to the analysis, not the browser
+connection. Logging out or closing the tab does not cancel admitted work. To withdraw the
+grant, select **Cancel analysis**.
 
-Model execution requires a successfully applied policy revision, an enabled provider, an
-allowed shared-default physical model and compatible thinking level. Image feedback requires
-an image-capable model, including when an analysis resumes. Issue analysis requires HTTPS.
-Custom provider requests also validate public addresses and reject redirects. The worker
-blocks a plain HTTP model endpoint as unavailable; use an HTTPS endpoint and make a fresh
-request. No fallback provider or model is selected. The policy revision is captured with the
-consented request. A queued request is blocked if that revision changes, rather than silently
-adopting a different provider or model. The physical model and thinking level are pinned when
-execution starts under that same revision. Credential availability is checked under the same
-persisted execution deadline; local credentials alone do not prove a successful provider
-request.
+Model execution requires:
+
+- A successfully applied policy revision, an enabled provider, an allowed shared-default
+  physical model, and a compatible thinking level. There is no fallback provider or model.
+- An image-capable model for image feedback, including on resume.
+- An HTTPS endpoint. Requests to custom providers also validate public addresses and reject
+  redirects. The worker blocks plain HTTP endpoints as unavailable. Use HTTPS and make a
+  fresh request.
+- Available credentials within the persisted execution deadline. Local credentials alone do
+  not prove that a provider request will succeed.
+
+The worker records the policy revision with the consented request. Any revision change,
+including an unrelated change, blocks queued requests and replay. When execution starts,
+the worker pins the physical model and thinking level under the recorded revision. Review the
+current settings and make a fresh explicit request after a policy change.
 
 The worker checks authorization before every model request and report publication. It
 cancels in-flight work when policy changes, the issue closes, or the persisted deadline
-expires. An unrelated policy revision change intentionally blocks replay. Review current
-settings and make a fresh explicit request. Error responses contain fixed reason codes,
-not upstream bodies, credentials, or private transcript paths.
+expires. Error responses contain fixed reason codes, not upstream bodies, credentials, or
+private transcript paths.
 
 Only one admin process can own the issue directory. Admin startup fails if it cannot acquire
 the SQLite writer lock in `.owner.sqlite`. Shutdown releases the lock after admin shutdown
@@ -69,12 +75,12 @@ work settles. A process exit also releases the lock; an existing lock file is no
 an active owner. Stop the old process before starting its replacement against the same
 directory. Do not remove the lock file as part of deployment.
 
-A process shutdown closes Harness storage while preserving admitted native work. Restart
-reopens the same file/root identity and submits the same request ID, so an already admitted
-submission is reacquired instead of duplicated. A report committed before an interrupted
-projection can be projected without another model turn. If a previously linked session file
-is missing or its actual identity changed, the old job fails rather than silently creating
-another model conversation. A fresh explicit analysis is required.
+Shutdown closes Harness storage but preserves admitted native work. On restart, the worker
+reopens the same session file and root conversation and submits the same request ID. This
+reacquires the admitted submission instead of duplicating it. If the report was committed
+but its projection was interrupted, the worker can project it without another model turn.
+If a linked session file is missing or its actual identity changed, the old job fails
+instead of creating another model conversation. Request a new analysis explicitly.
 
 Cancellation and policy revocation abort native conversation work; their terminal jobs are
 not replayed. Native model requests already received by a provider cannot be unsent and may
@@ -102,11 +108,13 @@ model turn by itself. Blocked/failed/cancelled attempts require an explicit new 
 - The detail API returns at most three validated report records. It never exposes raw native
   entries, prompt documents, credentials, arbitrary paths or full session databases.
 
-A full model queue does not lose collected feedback: explicit automatic-analysis collection
-records a blocked intent with the capacity reason. Manual admission returns 429. Missing
-model setup likewise retains the issue and its initialized session with a visible blocker.
-Storage-initialization failures can leave an intent without an actual session; the UI shows
-that distinction. Unrequested local-session initialization can wait behind admitted work.
+A full model queue does not discard collected feedback. If the administrator opts in to
+analysis during collection, the system records a blocked intent with the capacity reason.
+A manual analysis request returns 429. If model setup is missing, the issue and its
+initialized session remain, and the UI shows why analysis is blocked. A storage
+initialization failure can leave an intent without a session. The UI distinguishes these
+states. Local session initialization without an analysis request can wait behind admitted
+work.
 
 ## Preview safety
 

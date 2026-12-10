@@ -6,8 +6,12 @@ Pi Durable 1.7.0 owns model turns, direct and nested tool tasks, script journals
 
 - Production coding tools use the [Gondolin sandbox](gondolin-sandbox.md#boundary-and-lifecycle), not a host execution environment. See the [CodeMode tool interface](../apps/bot/README.md#codemode) for tool availability and structured results.
 - Tool discovery does not grant access. Live chat and tool permissions apply at execution, including recovery. MCP also checks server access and connection identity. Model requests and capabilities remain blocked during startup until changed-trust conversations have all been cancelled.
-- A task memo saves an absolute host deadline before discovery or VM admission. Script options can shorten, but cannot extend, that deadline. Each nested execution checks it again. Native success transactions check the deadline before and after their callback, so slow output formatting cannot commit late store writes. A success already committed before a crash remains successful after its deadline passes.
-- Another memo saves the admitted capability generations and namespace aliases. Direct model requests save generations from the tool declarations committed during preparation, not from the later live registry. A host-owned schema annotation carries this identity in stored declarations and is removed before provider requests. Neither a retained script handle nor a pending direct call can call a same-name MCP replacement. After restart, a new MCP connection also invalidates unfinished old selections; start new work after inspecting effects.
+- A task memo saves an absolute host deadline before discovery or VM admission. Script options can shorten the deadline but cannot extend it.
+  - Each nested execution checks the deadline again. Native success transactions check it before and after their callback, so slow output formatting cannot commit late store writes.
+  - A success committed before a crash remains successful after the deadline passes.
+- Another memo saves the admitted capability generations and namespace aliases.
+  - Direct model requests save generations from the tool declarations committed during preparation, not from the later live registry. A host-owned schema annotation carries this identity in stored declarations and is removed before provider requests.
+  - Neither a retained script handle nor a pending direct call can call a replacement MCP tool with the same name. After restart, a new MCP connection also invalidates unfinished old selections. Inspect effects before starting new work.
 - Each script owns its sandbox. Shutdown requests worker termination and waits for actual worker exit before Harness and SQLite shutdown finish.
 - Only model-facing output and UI details enter the transcript. Program-only structured results remain on native nested task channels. A caller does not count a child's reported usage again.
 
@@ -15,9 +19,9 @@ The host adapters do not schedule nested calls or implement a second model loop.
 
 ### Session-routing contracts
 
-See the [bot integration's routing and recovery contracts](../apps/bot/src/agent/durable/README.md#session-routing). For upgrade verification, distinguish fresh article conversations, stable group main, and forks of the mapped source checkpoint. If a reply has no valid checkpoint, use only its bounded Telegram reply context, never the current main leaf.
+See the [bot integration's routing and recovery contracts](../apps/bot/src/agent/durable/README.md#session-routing). For upgrade verification, distinguish fresh article conversations, stable group main, and forks of the mapped source checkpoint. If a reply has no valid checkpoint, use only its bounded Telegram reply context, not the current main leaf.
 
-Compare delivery with the native submission's `settled.answer`; conversation idle, transcript order, and a cached answer alone cannot establish ownership. An unsettled request must not block delivery of settled peers. Per-chat limits are not a global concurrency or performance guarantee. See the [operator handoff](#session-routing-operator-handoff) for the acceptance checks.
+Compare delivery with the native submission's `settled.answer`. Do not infer ownership from an idle conversation, transcript order, or a cached answer alone. An unsettled request must not block delivery of settled peers. Per-chat limits do not guarantee global concurrency or performance. See the [operator handoff](#session-routing-operator-handoff) for the acceptance checks.
 
 ## Pi version compatibility
 
@@ -59,7 +63,12 @@ Run from the repository root with Node.js 26 or newer. Use disposable storage; d
 3. Run the affected session-routing suites, including native conversation/migration, exact-answer ownership, registry/bot routing, reply index, recovery, policy, lifecycle, passive-context, media, and offline telemetry tests.
 4. Run `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` from the root.
 
-Session-routing verification on 2026-11-14: clean `npm ci` and all five root gates passed with Node.js 26.11.1 and npm 11.20.0. The test gate passed 3,864 tests across 222 files, including 2,101 bot tests. The existing headless Admin session-field/link check also passed. Native conversation, migration, real bot/registry routing, cached-answer, restored-admission, observer-cleanup, private related-media, and telemetry cases use offline fixtures. No required gate was waived. Unchanged non-failing template-literal information and the Admin `localStorage` warning remain.
+Session-routing verification on 2026-11-14 used Node.js 26.11.1 and npm 11.20.0:
+
+- A clean `npm ci` and all five root gates passed. No required gate was waived.
+- The test gate passed 3,864 tests across 222 files, including 2,101 bot tests. The existing headless Admin session-field/link check also passed.
+- Native conversation, migration, real bot/registry routing, cached-answer, restored-admission, observer-cleanup, private related-media, and telemetry cases use offline fixtures.
+- The non-failing template-literal information and Admin `localStorage` warning remain unchanged.
 
 Deployment, live A/B/C routing, actual Logfire receipt, and controlled production-image restart remain separately authorized and unverified.
 
@@ -67,9 +76,9 @@ The migration tests create representative pre-upgrade SQLite fixtures, close the
 
 ## Operator procedure
 
-Production deployment requires a separate authorized maintenance window. Record the exact old and new image digests and backup location privately before starting.
+Production deployment requires a separately authorized maintenance window.
 
-1. Confirm required gates and separate deployment authorization. Record old/new image digests and the private backup location. Stop new Telegram input. Drain admitted work or record every admitted/pending request explicitly; ordinary shutdown preserves work and is not a drain operation.
+1. Confirm that the required gates passed and that deployment is authorized. Before starting, privately record the exact old and new image digests and backup location. Stop new Telegram input. Drain admitted work or record every admitted or pending request. Ordinary shutdown preserves pending work; it does not drain it.
 2. Stop the sole owner. Back up complete consistent state: shared administration state, every chat database, reply indexes, and referenced delivery artifacts. Include SQLite WAL recovery files when present. Do not copy only the main SQLite file while its owner is writing. Keep backups private and outside Git.
 3. Rehearse migration and rollback on disposable copies with external transports disabled and offline fixtures. Verify repeat opens preserve chat identity, legacy-active-to-main adoption, history, forks, valid mappings, and outbox ownership. Verify rollback with the matching old image and pre-upgrade backup. Never attach two owners to the same database or test rollback on production volumes.
 4. On copied state, verify historical checkpoints, pending work in every conversation, inspector links, permissions, cancellation, and recovery. Retain existing admitted legacy runs, including counts above four; verify new admissions wait. Verify settled peer deliveries are not blocked by an unsettled article, with no repeated confirmed effects.

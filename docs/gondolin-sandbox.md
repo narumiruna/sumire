@@ -5,17 +5,22 @@ Sumire's production `read`, `write`, `edit`, and `bash` tools now use Gondolin m
 ## Boundary and lifecycle
 
 - Pi Durable, model access, authorization, the administration database, and Telegram delivery stay in the trusted bot process.
-- Each coding-tool invocation runs in a disposable VM. At most four VMs run per bot factory, each with one vCPU and 512 MiB guest memory. VM creation, boot, and policy failures return errors; there is no host fallback.
-- Commands default to a 300-second deadline and may request up to 3,600 seconds. File operations have a 300-second deadline. Boot readiness has a separate 30-second bound. Cancellation and owner shutdown close the whole VM, not just the local wait for a command. Image resolution inside the SDK's `VM.create()` is not cancellable: a cancelled setup is drained and its eventual VM closed before the call finishes, without dispatching guest code.
-- The host directory `.telegramagent/sessions/<chat-id>/workspace` is the only writable host mount, exposed as `/workspace`. It survives VM disposal and restart. The SQLite database and other chat workspaces are not mounted. Only that chat's approved skill directories are mounted, read-only, under `/skills/<name>`; prompts reference those guest paths.
-- `read` uses the active model's image size and byte limits for direct and nested calls. CodeMode receives file text or an image block, which can be passed to `image()`.
-- The root disk, `/root`, `/tmp`, installed ad-hoc packages, background processes, and shell state do not survive a tool call. Put scripts, repositories and outputs under `/workspace`. A shell command must encompass any related background work it needs.
-- Shell output streams to Durable's bounded output channel. Full output is written inside `/workspace/.sumire-output`, retained only when the result is truncated, and can be read by a later tool call. Operators must budget and clean retained workspace/output storage; this is not a disk quota.
-- Old shared `/workdir` content is not copied automatically. An operator may copy reviewed, non-secret project data into an individual workspace while the bot is stopped. Do not mount the old whole workspace, bot home, application directory, Docker socket, credential files, or state directory as a shortcut. Old transcript paths do not authorize host access.
+- Each coding-tool call runs in a disposable VM. At most four VMs run per bot factory, each with one vCPU and 512 MiB of guest memory. VM creation, boot, and policy failures return errors. There is no host fallback.
+- Commands have a 300-second default deadline and can request up to 3,600 seconds. File operations have a 300-second deadline. Boot readiness has a separate 30-second limit.
+- Cancellation and owner shutdown close the VM, not just the local wait for a command.
+  - The SDK cannot cancel image resolution in `VM.create()`. If setup is cancelled, the call waits for setup to finish and closes any VM it creates before returning. It does not dispatch guest code.
+- `read` applies the active model's image size and byte limits to direct and nested calls. CodeMode receives file text or an image block. You can pass the block to `image()`.
+
+**What persists across calls**
+
+- The host directory `.telegramagent/sessions/<chat-id>/workspace` is the only writable host mount. It appears as `/workspace` and survives VM disposal and restart. The SQLite database and other chats' workspaces are not mounted. Only that chat's approved skill directories are mounted, read-only, under `/skills/<name>`. Prompts use those guest paths.
+- The root disk, `/root`, `/tmp`, ad-hoc packages, background processes, and shell state do not survive a tool call. Keep scripts, repositories, and outputs under `/workspace`. Include any related background work in the same shell command.
+- Shell output streams to Durable's bounded output channel. Full output is written to `/workspace/.sumire-output` and kept only if the result is truncated. A later tool call can read it. The output channel's size limit is not a disk quota: operators must budget space and clean up retained workspace files and output.
+- The bot does not copy old shared `/workdir` content automatically. While the bot is stopped, an operator can copy reviewed, non-secret project data to an individual workspace. Do not mount the entire old workspace, bot home, application directory, Docker socket, credential files, or state directory. Old transcript paths do not authorize host access.
 
 ## Network and credentials
 
-Only `bash` VMs receive a network interface. HTTP is rejected: egress must use HTTPS, to an allowlisted public host, with synthetic DNS and internal-range blocking enabled. There are no SSH, raw TCP, ingress, or WebSocket exceptions. Redirects and resolved destination IPs remain subject to Gondolin policy.
+Only `bash` VMs receive a network interface. Outbound connections must use HTTPS to an allowlisted public host. Gondolin uses synthetic DNS and blocks internal ranges. It rejects plain HTTP and allows no SSH, raw TCP, ingress, or WebSocket exceptions. Gondolin policy also applies to redirects and resolved destination IPs.
 
 The bot uses this fixed HTTPS host allowlist:
 
@@ -82,7 +87,12 @@ This is not protection against a malicious host account, VMM vulnerabilities, si
 
 `tests/gondolin.test.ts` covers real Durable direct/nested dispatch with a mocked VM transport, VM cleanup, failed creation, revocation during setup, late creation after cancellation, shutdown, capacity cancellation, guest path mapping, egress/IP policy, placeholders, and the actual published host provider's symlink rejection. Existing harness/transport fixtures explicitly inject local execution; they do not count as VM execution tests.
 
-On 2026-11-24, root `format:check`, `lint`, `typecheck`, `build`, and `git diff --check` passed. The focused sandbox/skill suite passed 18 tests at default timeouts. A complete bot run passed 2,297 tests across 146 files with `npm --ignore-scripts test --workspace @narumitw/sumire -- --testTimeout=30000 --hookTimeout=30000 --maxWorkers=2`. The other workspaces passed 2,014 tests. Root `npm test` at default 5-second test bounds did **not** pass: the latest constrained-worker attempt had four timeouts in existing bulk notification, chat-directory capacity, and provisional MCP-registration cases. Their source timeouts were not relaxed in the repository. These are successful distinct suite runs, not a clean default all-workspace test run.
+Results on 2026-11-24:
+
+- Root `format:check`, `lint`, `typecheck`, `build`, and `git diff --check` passed.
+- The focused sandbox/skill suite passed 18 tests at default timeouts.
+- A complete bot run passed 2,297 tests across 146 files with `npm --ignore-scripts test --workspace @narumitw/sumire -- --testTimeout=30000 --hookTimeout=30000 --maxWorkers=2`. The other workspaces passed 2,014 tests.
+- Root `npm test` did **not** pass at the default 5-second test timeout. The latest attempt with constrained workers had four timeouts in existing bulk notification, chat-directory capacity, and provisional MCP-registration cases. The repository's source timeouts were not relaxed. The separate passing suites do not count as a clean default all-workspace run.
 
 Real VM execution and a full Docker image build must also pass before rollout. Earlier ARM64 tests timed out with the bundled guest even after installing the required iPXE ROMs. In a later offline comparison, the same container under QEMU 7.2.22 TCG timed out with Alpine's EFI zboot kernel and passed with the extracted Linux Image. The comparison did not require `/dev/kvm` or a change to the seccomp profile.
 
@@ -100,6 +110,14 @@ On 2026-11-27, the full ARM64 Docker image built successfully and passed this ch
 
 The takeover branch passed this offline check on Linux x86_64: the Docker `gondolin-image` target built guest `5e765c06-afa5-5a98-87ca-0f35ef3e6f35`, and a separate Debian Bookworm test container ran it as a non-root user with QEMU 7.2 TCG and no container network. The full production image build stopped at a Debian package checksum mismatch. This smoke pass does not verify the production image or the staging checks below.
 
-On a staging host, also verify command execution/exit status, read/write/multi-edit and images, truncated-output follow-up reads, per-chat isolation, symlink escape denial for reads and writes, read-only skills, blocked metadata/private destinations and redirects, wrong credential destinations, cancellation with a delayed write, owner shutdown, and absence of residual QEMU children. Measure cold/warm startup, peak memory and command latency. Exercise approved GitHub/Otter reads without logging credentials. Do not merge/deploy on mock evidence alone.
+On a staging host, verify all of the following before rollout:
+
+- Command execution and exit status; read, write, multi-edit, and images; and follow-up reads of truncated output.
+- Per-chat isolation, denied symlink escapes for reads and writes, and read-only skill mounts.
+- Blocked metadata and private destinations and redirects; handling of wrong credential destinations.
+- Cancellation with a delayed write, owner shutdown, and no QEMU child processes left running.
+- Approved GitHub and Otter reads, without logging credentials.
+
+Measure cold and warm startup, peak memory, and command latency. Do not merge or deploy based only on mock test results.
 
 References: [v0.14.0 VM API](https://github.com/earendil-works/gondolin/blob/v0.14.0/docs/sdk-vm.md), [VFS](https://github.com/earendil-works/gondolin/blob/v0.14.0/docs/vfs.md), [network](https://github.com/earendil-works/gondolin/blob/v0.14.0/docs/sdk-network.md), [secrets](https://github.com/earendil-works/gondolin/blob/v0.14.0/docs/secrets.md), [security model](https://github.com/earendil-works/gondolin/blob/v0.14.0/docs/security.md), [Docker security](https://docs.docker.com/engine/security/).

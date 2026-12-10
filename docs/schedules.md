@@ -2,18 +2,40 @@
 
 ## Scope and interface
 
-The administration **Schedule** page (`?section=Schedule`) manages scheduled **user messages**, not shell commands or a second agent loop. It supports adding, deleting, pausing, and resuming tasks. Results are delivered to the selected Telegram chat through the existing delivery and recovery paths. There is no deployment, automatic task creation, Telegram scheduling command, or agent-facing schedule mutation tool in this change.
+Use the administration **Schedule** page (`?section=Schedule`) to add, delete, pause, and
+resume scheduled **user messages**. Tasks are not shell commands and do not use a second
+agent loop. The bot delivers replies to the selected Telegram chat through the existing
+delivery and recovery paths. This feature does not add deployment, automatic task creation,
+a Telegram scheduling command, or an agent-facing tool to change schedules.
 
-The page follows the shared reading-first design: one primary **Add task** action, an inline draft editor, status filtering, and cards showing the literal message, target chat, next planned time, repeat interval, last attempt, and relevant actions. Expand **How scheduled tasks run** below the list for timing, delivery, and pause/delete behavior. Navigation retains an unfinished draft in memory; the existing pending-editor bar can return to it. Expiry, sign-out, or reload does not persist that draft. The task text is rendered as escaped text, not HTML or Markdown. English, Traditional Chinese, and Japanese catalogs cover the new page.
+The page follows the shared reading-first design. **Add task** is the primary action and
+opens an inline editor. Filter tasks by status. Each card shows the literal message, target
+chat, next planned time, repeat interval, last attempt, and available actions. The page shows
+task text as escaped text, not HTML or Markdown. Expand **How scheduled tasks run** below the
+list for timing, delivery, and pause and delete behavior. The page is available in English,
+Traditional Chinese, and Japanese.
+
+Navigation keeps an unfinished draft in memory. Use the existing pending-editor bar to
+return to it. The draft does not persist through expiry, sign-out, or reload.
 
 Creating a task requires:
 
 - **Task (user message)**: nonblank text, at most 8,000 UTF-16 code units.
-- **Target chat**: an existing chat currently allowed by the applied policy. The selector uses saved access, not an unsaved policy draft. If the selected chat loses access while the editor is open, the selector and preview switch to the first remaining allowed chat. Creating a task does not grant chat or tool access.
-- **First execution**: a future date and time in this browser's time zone. The editor previews the actual UTC offset and destination before submission.
-- **Repeat**: once, every hour, every 24 hours, or every 7 days.
+- **Target chat**: an existing chat allowed by the applied policy. The selector uses saved
+  access, not an unsaved policy draft. If the selected chat loses access while the editor is
+  open, the selector and preview switch to the first remaining allowed chat. Creating a task
+  does not grant chat or tool access.
+- **First execution**: a future date and time in this browser's time zone. The editor previews
+  the actual UTC offset and destination before submission. It rejects invalid dates and
+  nonexistent spring-forward times. For an ambiguous fall-back hour, JavaScript selects the
+  earlier instant; the preview shows its offset.
+- **Repeat**: once, every hour, every 24 hours, or every 7 days. Recurrence uses a fixed
+  elapsed-time interval, **not cron or a fixed local clock time**. After a daylight saving time
+  (DST) change, a 24-hour recurrence can move by one local clock hour.
 
-Stored instants are Unix milliseconds. The browser's resolved time zone is saved for presentation; it is not a free-form date parser. Invalid dates and nonexistent spring-forward times are rejected. For an ambiguous fall-back hour, JavaScript selects the earlier instant, whose offset is visible in the preview. Recurrence is a fixed elapsed-time interval, **not cron or a fixed local clock time**: after a DST change a 24-hour recurrence can move by one local clock hour. There is no separate timezone selector, arbitrary interval, or cron editor in this first version.
+The system stores instants as Unix milliseconds and saves the browser's resolved time zone
+for display. This first version has no free-form date parser, separate time zone selector,
+arbitrary repeat interval, or cron editor.
 
 ## Execution and lifecycle
 
@@ -33,13 +55,28 @@ A successful status means a model answer was delivered, **not** that every reque
 
 ## Failure and restart safety
 
-Each attempt is claimed durably **before** external I/O, with a unique run receipt and a revision increment. Failures pause the schedule instead of automatically re-admitting a potentially side-effecting message. A failed one-time attempt cannot be resumed: inspect the chat and external effects, then explicitly create a replacement if needed. A failed repeating schedule can be resumed for the next future interval, not to retry the old attempt.
+The dispatcher claims each attempt durably **before** external I/O. It records a unique run
+receipt and increments the revision. On failure, it pauses the schedule instead of
+resubmitting a message that may have had side effects.
 
-If the database cannot record a result, the dispatcher keeps the receipt and result in memory. It retries only that database write before claiming more work. It never reruns the task to record its result.
+- If a one-time attempt fails, it cannot be resumed. Inspect the chat and any external
+  effects, then explicitly create a replacement if needed.
+- If a repeating schedule fails, it can be resumed for the next future interval, not to
+  retry the failed attempt.
+- If the database cannot record a result, the dispatcher keeps the receipt and result in
+  memory. It retries only the database write before claiming more work. It never reruns the
+  task to record its result.
 
-Shutdown first stops the dispatcher. It does not await or abort a model from the scheduling layer; existing registry shutdown preserves admitted work. Stopped callbacks never write back to AdminStore after it may have closed.
+Shutdown stops the dispatcher first. The scheduling layer does not wait for or abort a model;
+the existing registry shutdown preserves admitted work. Stopped callbacks do not write to
+AdminStore after it may have closed.
 
-At startup, abandoned `running` receipts become **paused / outcome unknown** and cannot be resumed. The scheduler never resubmits them. Pi can independently recover the already-admitted turn or its unsent answer through the normal outbox, so inspect the target chat before scheduling a replacement. A crash between the claim and durable admission can leave an attempt unexecuted but still marked unknown: manual review is intentionally preferred over unsafe replay. Recovered deliveries do not rewrite the scheduler's historical failed/unknown result.
+At startup, abandoned `running` receipts become **paused / outcome unknown** and cannot be
+resumed. The scheduler never resubmits them. A crash between claim and durable admission can
+leave an attempt unexecuted but still marked unknown. Inspect the target chat before
+scheduling a replacement: Pi can independently recover an already-admitted turn or its unsent
+answer through the normal outbox. Manual review avoids unsafe replay. Recovered deliveries do
+not rewrite the scheduler's historical failed or unknown result.
 
 ## API and storage bounds
 
@@ -69,6 +106,16 @@ Automated coverage lives in:
 
 Adding the navigation destination also requires keeping the feedback launcher clear of the rail controls. Desktop feedback placement follows the expanded/compact sidebar width, including the 200 px intermediate layout; the mobile placement is unchanged. Browser regressions exercise both rail states and existing pending-save controls.
 
-Local verification: root formatting, lint, type checking, and production build passed. The selected browser regression run passed **71 tests** across scheduling, reading-first layout, localization, usability, and navigation/discard flows. All **4,249 distinct workspace unit cases** have successful runs, but **not in a single clean default run**: the default five-second run hit capacity-test timeouts; a four-worker run with a 30-second timeout passed 4,248 cases and hit `ECONNRESET` in the existing `issue-mcp.test.ts` capacity scenario. That complete file then passed **18/18** in isolation with one worker. No test timeout, network behavior, or unrelated test implementation was changed to hide these results.
+Local verification results:
+
+- Root formatting, lint, type checking, and production build passed.
+- The selected browser regression run passed **71 tests** across scheduling, reading-first
+  layout, localization, usability, and navigation and discard flows.
+- All **4,249 distinct workspace unit cases** passed across multiple runs, **not in a single
+  clean default run**. Capacity tests timed out in the default five-second run. A four-worker
+  run with a 30-second timeout passed 4,248 cases and hit `ECONNRESET` in the existing
+  `issue-mcp.test.ts` capacity scenario. That complete file then passed **18/18** in isolation
+  with one worker. No test timeout, network behavior, or unrelated test implementation was
+  changed to hide these results.
 
 Browser screenshots remain local under `/tmp`; they are neither committed nor attached to the PR. Tests do not call a real model, create real Telegram schedules, or verify production uptime, delivery timing, quota, or remote deployment.
