@@ -1,7 +1,7 @@
 # Issues MCP
 
-Connect a coding agent to Sumire Issues over HTTPS with Streamable HTTP. The agent can read
-reports and screenshots. With your approval, it can also rename, close, reopen, and
+Connect a coding agent to Sumire Issues with Streamable HTTP over HTTPS. The agent can read
+reports and screenshots. If you grant write access, it can also rename, close, reopen, and
 permanently delete issues. It cannot overwrite reported text or screenshots, start issue
 analysis, or run implementation jobs.
 
@@ -39,11 +39,11 @@ set the scope in the user-level MCP configuration:
 }
 ```
 
-Run `pi mcp login sumire-issues` and confirm that the consent page shows
-`issues:write` before you approve. If Pi is already signed in, run
-`pi mcp logout sumire-issues` first. Changing the configuration does not change an
-existing grant. You can revoke old grants under **Issues > Manage Issues MCP grants**.
-WebUI sign-out does not revoke a grant.
+If Pi is already signed in, run `pi mcp logout sumire-issues` first. Then run
+`pi mcp login sumire-issues` and confirm that the consent page shows `issues:write`
+before you approve. Changing the configuration does not change an existing grant.
+To revoke an old grant, use **Issues > Manage Issues MCP grants**. WebUI sign-out
+does not revoke a grant.
 
 ## Available tools
 
@@ -81,14 +81,17 @@ only clients you trust with these data.
   used refresh token revokes the grant. Sumire stores hashes, not token values. Revoking a
   grant does not affect the Passkey account or other grants.
 - MCP uses stateless JSON responses. It does not open a standalone event stream or accept
-  batches. Public registrations and pending requests have limits. At capacity, a new
-  registration can replace the oldest idle client. Pending consent requests, approved
-  codes, and live grants are not removed to make room. If every provisional slot has
-  pending consent, the client must retry registration later.
-  MCP is not available on the local HTTP admin origin. No new environment variable,
+  batches.
+- Public registrations and pending requests have limits.
+  - At capacity, a new registration can replace the oldest idle client. Sumire does not
+    remove pending consent requests, approved codes, or live grants to make room.
+  - If every provisional slot has pending consent, the client must retry registration later.
+- MCP is not available on the local HTTP admin origin. No new environment variable,
   external identity provider, or migration of existing Issues is required.
 
 After deployment, verify the reverse proxy and sign in with a real Passkey using your target
-coding agent. Use a read grant first. To roll back, revoke the grants before downgrading if the
-same database could later run this feature again; otherwise the older build ignores the grant
-tables without deleting them. Do not restore an old database just to remove this endpoint.
+coding agent. Use a read grant first.
+
+To roll back, revoke the grants before downgrading if the same database could later run this
+feature again. The older build ignores the grant tables without deleting them. Do not restore
+an old database just to remove this endpoint.

@@ -2,16 +2,16 @@
 
 Audit date: 2026-09-22
 
-This matrix compares `@narumitw/sumire-url-reader` with Kabigon at commit [`b68986bd4bf76f89aeacde31ad278e1d067ddb65`](https://github.com/narumiruna/kabigon/tree/b68986bd4bf76f89aeacde31ad278e1d067ddb65) (`0.19.6` baseline). The authoritative registries are [Sumire's `loader-registry.ts`](../packages/url-reader/src/loader-registry.ts) and [Kabigon's pinned `loader_registry.py`](https://github.com/narumiruna/kabigon/blob/b68986bd4bf76f89aeacde31ad278e1d067ddb65/src/kabigon/loader_registry.py).
+The audit compared `@narumitw/sumire-url-reader` with Kabigon at commit [`b68986bd4bf76f89aeacde31ad278e1d067ddb65`](https://github.com/narumiruna/kabigon/tree/b68986bd4bf76f89aeacde31ad278e1d067ddb65) (`0.19.6` baseline). The comparison used the authoritative registries: [Sumire's `loader-registry.ts`](../packages/url-reader/src/loader-registry.ts) and [Kabigon's pinned `loader_registry.py`](https://github.com/narumiruna/kabigon/blob/b68986bd4bf76f89aeacde31ad278e1d067ddb65/src/kabigon/loader_registry.py).
 
-All 20 Kabigon loader IDs exist in Sumire. Sumire additionally registers `anydoc`, `threads`, `google-docs`, `nytimes`, and `wallhop`. Kabigon's `loaders/audio.py` supports transcription but is not a registered loader.
+Sumire registered all 20 Kabigon loader IDs and five outside that baseline: `anydoc`, `threads`, `google-docs`, `nytimes`, and `wallhop`. Kabigon's `loaders/audio.py` supported transcription but was not registered as a loader.
 
 ## Reading the matrix
 
 - **S/K kind** is the Sumire/Kabigon admission class: request, browser, or worker.
 - **Requirements** distinguishes registry requirements from runtime dependencies. `FIRECRAWL_API_KEY` is the only registry requirement in either implementation.
-- Limits and cancellation describe Sumire. A reusable `UrlContentClient` also applies its total deadline while waiting for admission, validates public HTTP(S) targets and redirects, and preserves capacity until admitted work settles.
-- Automatic generic fallback uses a fair share of remaining time for eligible alternatives, capped at 15 s for fast Playwright, 20 s for other local methods, and 30 s for opted-in Firecrawl. Explicit/source-required plans retain their own limits.
+- Limits and cancellation describe the audited Sumire implementation. The reusable `UrlContentClient` applies its total deadline even while waiting for admission. It validates public HTTP(S) targets and redirects, and holds capacity until admitted work settles.
+- Automatic generic fallback gives eligible alternatives a fair share of the remaining time, capped at 15 s for fast Playwright, 20 s for other local methods, and 30 s for opted-in Firecrawl. Explicit plans and plans required by the source keep their own limits.
 - Every loader returns a string. Sumire's load chain adds `loaderId`, `contentType`, downgrade state, ordered attempts, and typed errors around that string.
 
 ## Baseline matrix
@@ -41,13 +41,12 @@ All 20 Kabigon loader IDs exist in Sumire. Sumire additionally registers `anydoc
 
 ## Compatibility limits and audit outcome
 
-Name parity does not mean byte-for-byte output parity. The audit found and fixed one lifecycle gap in Sumire's bounded media path: when the direct command child exited after `SIGTERM`, cancellation cleared the pending `SIGKILL` escalation even if another process-group member survived. The regression test starts a descendant that confirms readiness and ignores `SIGTERM`; `runCommand` now preserves escalation until that group is terminated.
+Matching loader IDs does not guarantee byte-for-byte output parity. The audit found and fixed one lifecycle gap in Sumire's bounded media path. If the direct command child exited after `SIGTERM`, cancellation cleared the pending `SIGKILL` escalation even when another process-group member survived. The regression test starts a descendant that confirms readiness and ignores `SIGTERM`. The fix made `runCommand` keep the escalation pending until the process group was terminated.
 
-The remaining observed differences are retained intentionally:
+The audit intentionally retained these differences:
 
 1. Sumire narrows PTT and LTN automatic applicability to article URLs, verifies requested social-post IDs, and rejects broad BBC/CNN `<main>` shells. These checks prevent a strict source pipeline from returning a listing, login page, or unrelated shell.
 2. Sumire enforces public-target and redirect validation, response/media limits, bounded browser defaults, caller cancellation, context/process cleanup, and worker admission where Kabigon relies more heavily on its shared deadline or blocking runner.
 3. JavaScript runtime substitutions can change Markdown whitespace or transcript availability: `fetch` replaces `httpx`, `impers` replaces `curl_cffi`, `youtube-transcript` replaces `youtube-transcript-api`, and command-line Whisper replaces the embedded Python model.
-4. Sumire's extra `anydoc`, `threads`, `google-docs`, `nytimes`, and `wallhop` loaders remain outside the Kabigon baseline set.
 
-No live source smoke was needed: URL routing, selectors, fallback decisions, limits, cancellation, cleanup, and output contracts are covered by deterministic fixtures. The relevant evidence is in [`applicability.test.ts`](../packages/url-reader/tests/applicability.test.ts), [`extractors.test.ts`](../packages/url-reader/tests/extractors.test.ts), [`loaders.test.ts`](../packages/url-reader/tests/loaders.test.ts), [`browser.test.ts`](../packages/url-reader/tests/browser.test.ts), [`youtube.test.ts`](../packages/url-reader/tests/youtube.test.ts), [`ytdlp.test.ts`](../packages/url-reader/tests/ytdlp.test.ts), and [`loader-registry-parity.test.ts`](../packages/url-reader/tests/loader-registry-parity.test.ts).
+The audit did not require live source smoke tests. Deterministic fixtures covered URL routing, selectors, fallback decisions, limits, cancellation, cleanup, and output contracts. The relevant evidence is in [`applicability.test.ts`](../packages/url-reader/tests/applicability.test.ts), [`extractors.test.ts`](../packages/url-reader/tests/extractors.test.ts), [`loaders.test.ts`](../packages/url-reader/tests/loaders.test.ts), [`browser.test.ts`](../packages/url-reader/tests/browser.test.ts), [`youtube.test.ts`](../packages/url-reader/tests/youtube.test.ts), [`ytdlp.test.ts`](../packages/url-reader/tests/ytdlp.test.ts), and [`loader-registry-parity.test.ts`](../packages/url-reader/tests/loader-registry-parity.test.ts).

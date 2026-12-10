@@ -1,26 +1,29 @@
 # Shared administration design
 
-Extends the approved chat-management design and the three follow-up concepts to
-all ten administration destinations. Interface text supports English, Traditional
-Chinese, and Japanese. URL identifiers and policy values remain stable; labels
-and accessible names follow the selected language. External data stays literal.
+This design extends the approved chat-management design and three follow-up
+concepts to all ten administration destinations. Interface text supports English,
+Traditional Chinese, and Japanese. Labels and accessible names follow the selected
+language. URL identifiers and policy values stay stable. External data stays
+literal.
 See [interface language selection](../admin-webui.md#interface-language).
 
 ## Shared presentation
 
 - Off-white `#fafaf9`, forest-green `#24553e`, neutral borders, white 12px cards.
 - 30px page headings (28px at viewport widths of 360px or less), 20px primary
-  card headings, readable 16px fields and body copy. Secondary metadata can remain 14px. Native permission checkbox semantics
-  and role-specific conversation colors are retained.
-- The same compact mobile menu/brand/account header across pages; desktop keeps
-  the navigation sidebar. At narrow widths, language selection is inside the
-  Sections menu. Form controls and primary actions retain touch targets.
-- Previously applied revision metadata is folded below the editor. Unsaved edits
-  still have the existing fixed changes bar. Failed, waiting, busy and uncertain
-  outcomes remain visible rather than being hidden in a clean-state disclosure.
-- Provider cards add independent directory search and local-credential status
-  filters. Catalog search in Add provider remains separate. Credentials are never
-  displayed, and configured locally is not presented as a successful remote test.
+  card headings, and 16px fields and body text. Secondary metadata can remain
+  14px. Native permission checkbox semantics and role-specific conversation
+  colors are retained.
+- All pages share a compact mobile header with the menu, brand, and account
+  controls. Desktop keeps the navigation sidebar. At narrow widths, the Sections
+  menu contains the language selector. Form controls and primary actions retain
+  their touch targets.
+- Applied revision metadata is collapsed below the editor. Unsaved edits still
+  use the fixed changes bar. Failed, waiting, busy, and uncertain outcomes remain
+  visible.
+- The provider directory has its own search and local credential status filters.
+  Catalog search in Add provider remains separate. The interface never displays
+  credentials or treats local configuration as proof of a successful remote test.
 - Scope controls, security warnings, explicit policy review/save, credential
   dialogs, MCP connection saves, retry/recovery and destructive confirmations
   retain their original behavior. No changes to backend permissions or transport.
@@ -46,9 +49,9 @@ review dialog were also captured during acceptance checks.
 ## Local screenshot acceptance
 
 `apps/web/tests/admin-design-fixture.ts` intercepts every API request using
-synthetic policy, inventory, chat, audit and runtime metadata. Conversation reads
-fall back to the existing intercepted Durable fixture. No production API is used.
-The dedicated acceptance tests assert that browsing/filtering never mutates data.
+synthetic policy, inventory, chat, audit, and runtime metadata. Conversation reads
+fall back to the existing intercepted Durable fixture. The tests use no production
+API and verify that browsing and filtering do not change data.
 
 ```sh
 npm run test:browser --workspace @narumitw/sumire-admin -- tests/admin-design.spec.ts --workers=3
@@ -56,10 +59,11 @@ npm run test:browser --workspace @narumitw/sumire-admin -- tests/admin-design.sp
 
 The spec produces 60 local captures: all ten pages at 320, 390, 768 and 1440px,
 plus a 640px viewport at 200% CSS zoom; eight expanded-editor/dialog captures;
-and two signed-out screens. Asynchronous metadata is awaited before capture.
-Checks cover shared palette/type, contrast, folded clean metadata, horizontal
-reflow, and the horizontal bounds of visible controls. Mobile and desktop page
-captures were visually inspected, including the expanded editors and review flow.
+and two signed-out screens. The spec waits for asynchronous metadata before each
+capture. Checks cover the shared palette and typography, contrast, collapsed
+revision metadata in the clean state, horizontal reflow, and the horizontal bounds
+of visible controls. Visual inspection covered mobile and desktop captures,
+including expanded editors and the review flow.
 
 Images are written only to ignored `apps/web/test-results/` or local `/tmp/`
 review directories. No screenshots, image links or generated image files are
@@ -81,7 +85,7 @@ npm run test:browser --workspace @narumitw/sumire-admin -- --workers=3 --timeout
   acceptance group also passed.
 - All 3,276 workspace unit tests passed with two workers and a 20s per-test limit,
   including 440 administration unit tests.
-- The required plain root `npm test` was also attempted: eight bot tests failed
-  under default concurrency/5s limits in this environment. The bounded rerun
-  passed every workspace without changing backend code, assertions or timeout
-  configuration. The default-command failure is not reported as a pass.
+- The required plain root `npm test` did not pass: eight bot tests failed in this
+  environment with default concurrency and a 5s per-test limit. The bounded rerun
+  passed every workspace without changes to backend code, assertions, or timeout
+  configuration.

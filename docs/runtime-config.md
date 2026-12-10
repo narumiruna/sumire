@@ -1,6 +1,6 @@
 # Runtime secrets and variables
 
-The administrator manages service credentials and non-confidential values on **Secrets & variables** in the existing Passkey-authenticated Web UI. The page has **Secrets** and **Variables** tabs. Open it with `?section=Secrets%20%26%20variables` on the configured administration origin.
+Sign in to the administration Web UI with a Passkey. Use the **Secrets** tab for service credentials and the **Variables** tab for non-confidential values. Both tabs are under **Secrets & variables** (`?section=Secrets%20%26%20variables` on the configured administration origin).
 
 ## Storage and access
 
@@ -19,9 +19,9 @@ The bot owns authorization, audit, and settings application. Browser code does n
 
 ## Configure the encryption key
 
-Do this on the trusted deployment host, before entering real service credentials. Do not send keys through Telegram or paste them into an issue, pull request, or agent conversation.
+Configure the key on the trusted deployment host before entering real service credentials. Do not send keys through Telegram or paste them into an issue, pull request, or agent conversation. If an encrypted database already exists, keep its matching key. If the deployment uses the old environment variable, see [Rename an existing bootstrap setting](#rename-an-existing-bootstrap-setting).
 
-Generate a 32-byte key in a private host file. This command refuses to overwrite an existing key and does not print it:
+To create a new key, write 32 bytes as 64 hex characters to a private host file. The command does not print the key or overwrite an existing file:
 
 ```sh
 install -d -m 700 "$HOME/.config/sumire"
@@ -36,13 +36,15 @@ Restart through the repository-root Compose workflow:
 docker compose up -d --build sumire
 ```
 
-Use `openssl rand -hex 32` to generate 64 hex characters representing exactly 32 bytes. Existing canonical Base64 keys remain supported, so an environment-variable rename does not require changing the key bytes or ciphertext. Every existing encrypted entry is authenticated before secret writes or import are allowed. A missing/invalid key shows **unavailable**; a valid-format key that cannot authenticate existing ciphertext shows **locked**. Authentication failure does not overwrite ciphertext or create mixed-key data.
+Sumire authenticates every existing encrypted entry before it allows secret writes or import. A missing or invalid key shows **unavailable**. A valid-format key that cannot authenticate the ciphertext shows **locked**. Authentication failure does not overwrite ciphertext or create mixed-key data.
 
-Administrator login and variable management remain available while secrets are unavailable/locked. Secret consumers and mutations fail closed. Repair the key through trusted host configuration and restart. Do not change the master key independently of its ciphertext. In-place master-key rotation is not included in this release.
+In either state, administrator login and variable management still work, but secret consumers and mutations fail closed. Repair the key through trusted host configuration and restart. Do not change the master key independently of its ciphertext. In-place master-key rotation is not supported in this release.
 
 ## Rename an existing bootstrap setting
 
-If a deployment already uses `SUMIRE_SECRETS_KEY`, rename it to `ENCRYPTION_KEY` and keep its existing value. The old environment-variable name is no longer read. Existing canonical Base64 values remain valid under `ENCRYPTION_KEY`; no database migration or re-encryption is needed. Do not generate a new key for an existing encrypted database. Restore the matching key if the store becomes locked. If a stored entry already uses the newly reserved name, it remains visible and can be deleted explicitly; creation and replacement under that name are blocked.
+If a deployment already uses `SUMIRE_SECRETS_KEY`, change the name to `ENCRYPTION_KEY` but keep the value. Sumire no longer reads the old name. Existing canonical Base64 keys still work; renaming requires no database migration or re-encryption. Do not generate a new key for an existing encrypted database. Restore the matching key if the store becomes locked.
+
+An existing stored entry named `ENCRYPTION_KEY` remains visible and can be deleted explicitly. You cannot create or replace an entry under this reserved name.
 
 ## Add or change a value
 
@@ -56,9 +58,9 @@ If a deployment already uses `SUMIRE_SECRETS_KEY`, rename it to `ENCRYPTION_KEY`
    - Already started operations can complete. Replacing a key does not revoke it at the provider or roll back a publication.
 5. For deletion, remove every saved MCP reference first, including references in disabled entries. Confirm **Delete and apply**. Built-in Morsel/Firecrawl consumers become unavailable when their key is deleted.
 
-A stale revision returns a conflict. A lost response can follow a committed write. Neither condition triggers automatic resubmission. Use **Reload safe metadata**, discard the current draft when prompted, and explicitly decide whether another replacement is needed. Secret values are not returned for comparison. A failed related-data refresh is not evidence that persistence failed.
+After a stale-revision conflict or a lost response, Sumire does not resubmit the write. A lost response or a failed related-data refresh does not prove that the write failed. Select **Reload safe metadata**, discard the draft when prompted, and decide whether to submit a new replacement. The Web UI does not return saved secret values for comparison.
 
-Secret drafts exist only in component memory. Successful persistence, Cancel, confirmed navigation/tab changes, sign-out, and session expiry clear them. Drafts are not placed in browser storage, URLs, the shared policy draft, or review JSON. Request-body logging must remain disabled at ingress.
+Secret drafts stay in component memory, not in browser storage, URLs, the shared policy draft, or review JSON. A successful write, Cancel, confirmed navigation or tab changes, sign-out, and session expiry clear them. Keep request-body logging disabled at ingress.
 
 ## Bot and MCP consumers
 
@@ -85,16 +87,16 @@ The production image includes `gh`. The Secrets tab supports **Connect GitHub** 
 
 ### Connect with a GitHub OAuth App
 
-1. Configure and separately back up `ENCRYPTION_KEY` as described above. Before deployment, verify the production startup restriction below.
+1. Configure and separately back up `ENCRYPTION_KEY`. Before deployment, verify startup under the intended security profile as described in [GitHub CLI verification and deployment restriction](#github-cli-verification-and-deployment-restriction).
 2. The deployment administrator registers a dedicated [GitHub OAuth App](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/creating-an-oauth-app) and enables **Device Flow**. Keep the default token-expiration setting. Registration can require account-owner access and MFA. Use only public, non-secret registration metadata. Device Flow does not use a callback handler or client secret.
 3. Open **Secrets & variables → Secrets → Configure GitHub Client ID**. Enter the app's public Client ID, then select **Save GitHub Client ID**. It is saved as the non-confidential runtime variable `GITHUB_OAUTH_CLIENT_ID`; no environment or GitHub Actions variable is required. Wait for successful application.
 4. Select **Connect GitHub** and review the fixed `repo` and `read:org` scopes. `repo` includes public/private repository read/write and some organization resources. OAuth cannot restrict access to one selected repository. Explicitly confirm replacement if `GH_TOKEN` is already configured.
 5. Select **Start GitHub authorization**, open the displayed GitHub device link, and enter the temporary user code. Only authorize a code from your own current interaction. No credential is saved yet.
 6. Check the verified account and actual granted scopes, then select **Save and apply this account**. Account verification contacts GitHub; it does not prove access to every repository. Successful application makes the token available to the next authorized direct or codemode `bash` call without restart.
 
-A changed settings revision invalidates an unfinished login. Cancellation, logout, session expiry, and server shutdown stop the local interaction. Pending authorizations do not resume after restart. Device codes expire within 15 minutes; only the initiating administrator session can inspect or cancel a flow.
+A settings revision change invalidates an unfinished login. Cancellation, logout, session expiry, and shutdown stop the local flow. Pending authorizations do not resume after restart. Only the administrator session that started the flow can inspect or cancel it. Device codes expire within 15 minutes.
 
-If a response is lost, use **Reload GitHub status**. Completed receipts retain their saved revision for five minutes, within a 16-state bound. A later settings revision is shown separately. **Saved; application failed** requires only **Retry application**, not another login or save. An evicted receipt or restarted server can leave the historical outcome unknown; inspect current safe metadata before another action. Page loads and local status checks never start a new GitHub authorization.
+If a response is lost, select **Reload GitHub status**. Completed receipts keep their saved revision for five minutes, subject to a 16-state limit. The Web UI shows a later settings revision separately. If a restart or receipt eviction leaves the result unknown, inspect current safe metadata before taking another action. For **Saved; application failed**, select **Retry application** instead of repeating login or save. Page loads and local status checks never start authorization.
 
 ### Expiry, refresh, and reset
 
@@ -162,7 +164,7 @@ Import source MCP files remain administrator-owned and read-only. Inline MCP cre
 - If the key is wrong or unavailable, keep the store locked and restore the matching key. Never repair this by deleting the complete administration database, bypassing authentication, or restoring environment fallback.
 - Deletion does not erase backups or old conversation history. A compromised service key must be revoked upstream.
 
-If no matching key backup exists, obtain replacement credentials from the service owners. Only a trusted host operator can perform this stopped-service reset of encrypted entries after a consistent backup:
+If no matching key backup exists, obtain replacement credentials from the service owners. This reset discards every encrypted runtime secret. There is no HTTP reset endpoint. Only a trusted host operator can perform the reset. Stop the service and take a consistent backup before running it. Do not run it on a live database.
 
 ```sql
 BEGIN IMMEDIATE;
@@ -174,7 +176,7 @@ SELECT 'host-recovery',CAST(strftime('%s','now') AS INTEGER)*1000,
 COMMIT;
 ```
 
-Retain variables, policies, Passkeys, administrator sessions, audit history, import markers, and transcripts. Provision a new master key through trusted host configuration, restart, and enter replacement service credentials in the authenticated UI. This discards every encrypted runtime secret, including any other service keys, and must not run against a live database. There is no HTTP reset endpoint. Retaining the import marker prevents legacy credentials from returning.
+Retain variables, policies, Passkeys, administrator sessions, audit history, import markers, and transcripts. The import marker prevents legacy credentials from returning. Provision a new master key through trusted host configuration, restart, and enter replacement service credentials in the authenticated UI.
 
 For rollback, stop ingress and the bot and restore the old image with its matching pre-upgrade state/bootstrap snapshot. Older binaries reject databases newer than their supported schema. Review access and revoke administrator sessions before reopening ingress; old backups can restore revoked permissions or keys. Do not delete volumes or automatically replay interrupted Morsel/MCP side effects.
 
@@ -199,10 +201,9 @@ Full-suite testing also found and fixed a fixture-only UTF-8 issue: local model 
 
 Production verification remains with these roles:
 
-- **Deployment administrator:** provision and separately back up the key after implementation is deployed; verify matched state/key restart and restoration. Production activation requires a recoverable matched backup.
-- **Service account owner:** enter real credentials and explicitly approve live Firecrawl/Morsel tests, charges, and publication content. Automated fixtures do not verify upstream acceptance. Remove legacy environment values only after the stored path works; revoke replaced service keys separately.
-  - To verify Firecrawl Scrape API v2 after deployment, select the `firecrawl` loader in `read_url_content` for a non-sensitive public URL and confirm it returns Markdown. A Firecrawl MCP smoke test does not verify the REST loader.
-- **Deployment administrator:** verify real Passkey sign-in, HTTPS origin/ingress, private backend binding, and exclusion of request bodies from logs. Virtual authenticators do not verify the physical device or production domain.
+- **Deployment administrator:** after deployment, provision and separately back up the key. Verify restart and recovery with a matching state and key pair. Do not activate production without a recoverable matched backup. Check real Passkey sign-in, HTTPS origin and ingress, private backend binding, and that logs omit request bodies. Virtual authenticators do not verify the physical device or production domain.
+- **Service account owner:** enter real credentials and explicitly approve live Firecrawl and Morsel tests, charges, and publication content. Automated fixtures do not verify upstream acceptance. Remove legacy environment values only after the managed credentials work. Revoke replaced service keys separately.
+  - To verify Firecrawl Scrape API v2 after deployment, select the `firecrawl` loader in `read_url_content` for a non-sensitive public URL and confirm that it returns Markdown. A Firecrawl MCP smoke test does not verify the REST loader.
 
 ## Trust boundary
 
