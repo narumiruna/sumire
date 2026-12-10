@@ -64,7 +64,7 @@ Select a title to open the issue and see its status, actions, and original repor
 
 Policy review includes every staged policy edit across pages. MCP saves, credentials, availability additions, and runtime-value writes remain separate operations, even though they share revision checks. Saving immediately attempts application; Retry application does not repeat persistence. Application can cancel active work. Discard cannot undo committed writes, completed authorization, or external actions.
 
-See [workflow validation and external handoff](admin-workflow-redesign-validation.md#2026-11-05-interaction-structure) for current evidence and release limits. Earlier sections in that document are historical results.
+See [External acceptance handoff](#external-acceptance-handoff) for live provider and deployment checks.
 
 ## Enable passkey login
 
@@ -275,7 +275,7 @@ Authenticated `GET /api/chats/:chatId/durable` accepts `view=conversations|tasks
 - **Native allocation limit:** public Pi Storage scans materialize complete task/entry records, and an approved `document()` read materializes its complete value before projection. Response limits do not bound that native allocation. Cancellation cannot interrupt synchronous SQLite/JSON work. The read lease remains held until the underlying read actually settles; a deadline does not release it early or allow storage to close underneath it.
 - API errors are sanitized. Invalid filters/cursors return 400, missing/unavailable document details 404, owner conflicts 409, deadline cancellation 408, oversized metadata 413, and failed reads 503. Session expiry returns 401. No raw payload, SQL, or database path is included in an error.
 
-The feature adds no durable schema migration. Roll back the matching bot, admin, and contracts build together after inspection reads drain. Do not abort agent work or restore an older database snapshot for a display-only rollback. See [chat-centered Durable validation and rollout handoff](chat-centered-durable-validation.md) for earlier regression evidence, screenshot artifacts, and name-recovery limits. [Conversation History validation](conversation-history-validation.md) records the History checks and remaining deployment review.
+The feature adds no durable schema migration. Roll back the matching bot, admin, and contracts build together after inspection reads drain. Do not abort agent work or restore an older database snapshot for a display-only rollback. See [External acceptance handoff](#external-acceptance-handoff) for deployment checks.
 
 ## Save status and scope
 
@@ -428,7 +428,7 @@ On startup, the compatibility fix saves the exact original settings row (policy 
 
 The conversion advances revision and authorization epoch, keeps the previous applied revision, and marks settings Pending until normal runtime application succeeds. An older GitHub-recipient conversion can advance them again in the same startup transaction. Reopening converted data does not repeat the conversion. Ordinary settings writes still reject `statusNotifications`; settings/import-report APIs and audit records do not expose archived values. Archive contents remain private database data, not a full backup, and are never restored automatically.
 
-Before deployment, stop the service and retain a protected state backup plus the independent encryption key through the normal backup procedure. Do not delete state volumes or edit the production policy manually to bypass validation. Deploy the corrected build only with operator authorization; verify startup, `/healthz`, applied settings, and retained allow/deny decisions. The preceding post-revert build can read converted active policy and ignores the additional archive table. Do not roll back to a notification-capable build or restore its settings/queues without a separate review: that can resume external delivery. Local fixtures do not establish production recovery.
+Before deployment, stop the service and retain a protected state backup plus the independent encryption key through the normal backup procedure. Do not delete state volumes or edit the production policy manually to bypass validation. With operator authorization, start a new Deploy run for the corrected commit. Rerunning the failed run still uses the old commit. Verify startup, `/healthz`, applied settings, administrator sign-in, and retained access decisions and provider settings. The preceding post-revert build can read converted active policy and ignores the additional archive table. Do not roll back to a notification-capable build or restore its settings/queues without a separate review: that can resume external delivery. Local fixtures do not establish production recovery.
 
 ## GitHub mention authors
 
@@ -511,8 +511,6 @@ After building, `node apps/bot/scripts/check-admin-local.mjs` runs a real Chromi
 
 `node apps/bot/scripts/check-admin.mjs` runs an offline HTTPS smoke test with temporary certificates and state. It checks production assets, session and CSRF enforcement, logout cookies, restart persistence, and the absence of same-user file isolation. It does not use real bot credentials or contact Telegram or providers. In Compose, use an isolated test override with no environment file, persistent volumes, published ports, or external network.
 
-Inspector-specific evidence and read-boundary limits are recorded in [Pi Durable Inspector validation](pi-durable-inspector-validation.md).
-
 The browser suite uses API fixtures and a strict-port development server. It includes a Chromium virtual-authenticator registration and sign-in flow. It does not prove real device enrollment, real provider OAuth, or public TLS. For a local authenticated session, use the production build at the default localhost origin. For remote access, use the configured HTTPS origin. Keep Secure cookies and all authentication checks enabled.
 
 ### External acceptance handoff
@@ -522,6 +520,7 @@ The original WebUI, Passkey, and chat-approval implementation plans are retired.
 | Responsible role | Prerequisite and action | Expected result and unverified behavior |
 | --- | --- | --- |
 | Administrator | After an approved deployment on the configured HTTPS domain, test real device registration/sign-in, denied setup/login, lost-Passkey recovery, approved/denied chats, `/admin`, and `/allow`. | Authorized access works and unauthorized access remains denied. Complete device/recovery and Stage 2 post-upgrade transport acceptance are not recorded here. |
+| Administration reviewer | In an approved environment, use a manual browser on the intended devices. Check the Access and History tabs in Chats, then review and cancel a staged change and return to the previous search. Open Conversation logs for an already loaded chat. | The tabs open the correct panels, and the status and repair action are clear. Cancelling the review does not save changes, and returning to the directory restores the previous search. History and Event details show saved content without changing the stored conversation selection or starting work. Fixtures do not establish real-device, assistive-technology, or usability acceptance. |
 | Provider account owner | With separate authorization and approved credentials, verify the selected providers. | Authentication and intended provider use succeed. Local configuration and fixtures do not establish live provider acceptance. |
 | Deployment operator | In an approved maintenance window, retain the compatible image and protected consistent state backup; verify ingress, revocation during active work, restart persistence, backup restoration, and matching image/state rollback. | HTTPS and access enforcement remain intact, with recoverable state and no restored revoked grants. Full production ingress/recovery/rollback acceptance remains unverified here. |
 

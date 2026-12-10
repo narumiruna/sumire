@@ -15,4 +15,4 @@ The new Tasks regression failed before the patch: expected `view=tasks&conversat
 
 The fix is published under `fix(admin): preserve inspected conversation across tabs`. The linked review thread records the fix commit and platform resolution. There are no deferred items or clarification requests.
 
-Remote CI status must be checked separately; an in-progress check is not a successful check. See [validation](chat-centered-durable-validation.md) for the earlier test evidence and known limits.
+Remote CI status must be checked separately; an in-progress check is not a successful check. See [Inspector API and limits](admin-webui.md#inspection-api-and-limits) for the current read contract.
