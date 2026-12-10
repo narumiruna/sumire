@@ -184,28 +184,28 @@ it("rejects unexpected launcher arguments without writing protocol stdout", () =
   expect(result.stderr).toContain("Chrome MCP launcher failed")
 })
 
-it("keeps desktop config unchanged and explicitly selects the Docker launcher in Compose", async () => {
+it("mounts the tracked MCP config in Compose and configures Chrome DevTools and Firecrawl", async () => {
   const root = new URL("../../../", import.meta.url)
-  const read = (file: string) => readFileSync(new URL(file, root), "utf8")
-  const desktop = JSON.parse(read("mcp.json"))
-  const docker = JSON.parse(read("mcp.docker.json"))
-  expect(desktop.mcpServers["chrome-devtools"]).toEqual({
-    command: "npx",
-    args: ["-y", "chrome-devtools-mcp@latest"],
-  })
-  expect(docker.mcpServers.firecrawl).toEqual(desktop.mcpServers.firecrawl)
-  expect(read("compose.yaml")).toContain("./mcp.docker.json:/app/mcp.json:ro")
+  const compose = readFileSync(new URL("compose.yaml", root), "utf8")
+  expect(compose).toContain("./mcp.json:/app/mcp.json:ro")
   const config = await loadMcpConfig(
-    { botMcpConfigPath: new URL("mcp.docker.json", root).pathname },
+    { botMcpConfigPath: new URL("mcp.json", root).pathname },
     { warn: vi.fn() },
     { FIRECRAWL_API_KEY: "test-only-key" },
   )
-  expect(config.servers[0]).toMatchObject({
-    command: "node",
-    args: ["/app/apps/bot/scripts/chrome-devtools.mjs"],
-    env: { PLAYWRIGHT_BROWSERS_PATH: "/ms-playwright" },
-  })
-  expect(config.servers[1]?.headers).toEqual({ Authorization: "Bearer test-only-key" })
+  expect(config.servers).toMatchObject([
+    {
+      name: "chrome-devtools",
+      command: "node",
+      args: ["/app/apps/bot/scripts/chrome-devtools.mjs"],
+      env: { PLAYWRIGHT_BROWSERS_PATH: "/ms-playwright" },
+    },
+    {
+      name: "firecrawl",
+      url: "https://mcp.firecrawl.dev/v2/mcp",
+      headers: { Authorization: "Bearer test-only-key" },
+    },
+  ])
 })
 
 it("uses the same npm-ci Playwright CLI for Docker browser and OS dependency installation", () => {
