@@ -29,7 +29,7 @@
     "precommit": "prek run",
     "release": "changeset publish",
     "test": "npm run test --workspaces --if-present",
-    "test:ci": "node --test scripts/build-packages.test.mjs scripts/biome-policy.test.mjs",
+    "test:ci": "node --test scripts/build-packages.test.mjs scripts/repository-policy.test.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts",
     "update": "npx npm-check-updates -u -w --root"
