@@ -7,8 +7,7 @@
 ## Commands
 
 - [UNREVIEWED] Work from the repository root unless a documented command requires another directory.
-- [UNREVIEWED] Run `npm ci` to install workspace dependencies; install prek and run `prek install` to enable the hooks in `prek.toml` (see `README.md` for migration from Husky).
-- Apply formatting with `npm run format`; run a focused script with `npm run <script> --workspace <package-name>` when only one workspace is affected.
+- [UNREVIEWED] See [Node workspaces](README.md#node-workspaces) for installation, hooks, formatting, and workspace commands.
 - Run the bot through `docker compose ...` from the repository root so the build can access all workspaces and shared runtime resources.
 
 ## Diagnostics
@@ -54,7 +53,6 @@
 
 ## Repository structure
 
-- The root `package.json` and `package-lock.json` own all npm workspaces; do not move them into an app or package.
 - Keep bot-owned runtime resources at the root (`instructions/`, `skills/`, `.env`, `.events/`, `.telegramagent/`); bundle package-specific Pi skills under the owning package's `skills/` directory.
 
 ## Git and commits

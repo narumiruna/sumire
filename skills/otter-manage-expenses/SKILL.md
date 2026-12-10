@@ -39,5 +39,5 @@ Read [the CLI command reference](references/cli.md) when choosing flags or inter
 Do not expose access tokens in commands, logs, summaries, or repository files.
 Do not claim that a client or provider hard message-size limit can be removed.
 Do not set `OTTER_ALLOW_INSECURE_HTTP=1` unless the user explicitly accepts sending credentials to that HTTP endpoint.
-Do not use this skill for receipt uploads, backup restore, sharing links, collaborator administration, custom split amounts, or exchange-rate changes because this CLI does not expose those operations.
-Do not bypass an unsupported operation with direct SQL or an undocumented API call.
+Do not use this skill for receipt uploads, backup restore, sharing links, collaborator administration, custom split amounts, or exchange-rate changes.
+Do not bypass these limits with direct SQL or an undocumented API call.

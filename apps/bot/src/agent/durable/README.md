@@ -81,7 +81,7 @@ flowchart TD
 
 - Shared administration state stays in `.telegramagent/admin.sqlite`. It includes chat metadata, policy, and managed runtime configuration. Pi-owned provider authentication files remain separate; chat databases do not isolate credentials.
 - Each chat keeps `.telegramagent/sessions/<chat-id>/durable/session.sqlite`. It holds all of that chat's conversations, forks, tasks, documents, and pending responses. A conversation is not a separate database.
-- `BotSessionDoc` and `OutboxDoc` have session scope. They store main/active conversation identities, the trust key, and delivery intents for one chat. Conversation purpose, progress, and codemode state have conversation scope; progress and codemode retain their checkpoint fork behavior.
+- Preserve the [document scopes and checkpoint fork policies](state.ts) when changing storage.
 - Conversation and entry IDs belong to their chat's storage. Resolve checkpoints through the owning chat and session identity, not a numeric ID alone.
 - The factory creates chat-specific registries, permission guards, and MCP connections. Recovery must apply current authorization and capability identity before executing stored work.
 - One active Harness owns each logical storage. Creation, inspection, recovery eviction, reset, and shutdown must coordinate through the existing session registry. Close the old owner before acquiring its replacement. SQLite transaction locks are not Pi scheduler coordination.

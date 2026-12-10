@@ -87,7 +87,7 @@ See the [TypeScript app README](apps/bot/README.md) for local development, confi
 
 Use Node.js 26 or newer for local commands. CI, release workflows, and Docker images use Node.js 26.
 
-The root `package.json` manages `apps/*` and `packages/*` npm workspaces. GitHub CI, container publishing, and deployment target `apps/bot`.
+The root `package.json` manages the `apps/*` and `packages/*` npm workspaces. Use the root `package-lock.json` for all workspaces; CI rejects workspace lockfiles and a root `npm-shrinkwrap.json`. GitHub CI, container publishing, and deployment target `apps/bot`.
 
 The root `biome.json` defines formatting and lint rules for all TypeScript
 workspaces. CI rejects `biome.json` and `biome.jsonc` files under `apps/` or
@@ -162,8 +162,8 @@ and Docker layer caches remain enabled. More runners may reduce wall-clock
 latency at the cost of additional runner-minutes.
 
 `npm run test:ci` validates the package build plan, workspace/shard coverage,
-local hook preservation, the required-check gate, and the root-only Biome
-configuration. The quality job also runs the generated Polymarket API check
+local hook preservation, the required-check gate, and root-only Biome and npm
+lockfile rules. The quality job also runs the generated Polymarket API check
 that `pretest` previously supplied.
 Existing local `npm test`, `npm run typecheck`, and `npm run build` commands keep
 their normal dependency-building hooks. This CI-only change does not alter
