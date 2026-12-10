@@ -4,13 +4,13 @@ Sign in to the administration Web UI with a Passkey. Use the **Secrets** tab for
 
 ## Storage and access
 
-- Secrets use AES-256-GCM in `.telegramagent/admin.sqlite`. The encryption key stays in trusted host bootstrap configuration, outside the database.
+- Secrets are encrypted in `.telegramagent/admin.sqlite`. Keep the encryption key in trusted host bootstrap configuration, outside the database.
   - The browser receives names, configured state, update times, and revisions, never saved secret values, hashes, or partial values.
   - A replacement field starts empty. There is no saved-secret reveal, copy, or export action.
 - Variables are literal, non-confidential strings. They are displayed in the Web UI.
   - Approved chats with `read_variable` can read every variable in this installation. Returned values can remain in durable conversation history.
   - Values are untrusted data, not instructions or executable configuration. They do not change `process.env`, shell configuration, or bot runtime limits.
-- Names use uppercase ASCII letters, digits, and underscores, start with a letter, and have at most 128 characters. Names must not contain sensitive values.
+- Names must not contain sensitive values.
 - The installation supports at most 256 entries and 8 KiB of UTF-8 per value. Empty variables are valid; empty secrets are not. Values retain whitespace and are not expanded.
 - Names are unique across kinds. To convert a secret into a public variable, delete the secret and explicitly create a variable after reviewing the disclosure warning.
 - `BOT_TOKEN`, `BOT_ADMIN_ID`, `LOGFIRE_TOKEN`, `SENTRY_DSN`, `ADMIN_*`, and `ENCRYPTION_KEY` remain host bootstrap settings. Model-provider authentication stays in Pi's existing credential store.
@@ -74,8 +74,8 @@ Secret drafts stay in component memory, not in browser storage, URLs, the shared
   - Structurally valid unresolved references remain saved. The connection stays unavailable until the referenced value exists and configuration is applied. Placeholders are never sent literally.
   - Existing MCP field, credential-byte, transport, redaction, and exposure limits still apply. A stored 8 KiB value can exceed MCP's stricter 4 KiB per-credential bound and make that connection unavailable.
   - A running administrator connection test blocks runtime-value writes. Apply saved settings before starting a new test.
-- `read_variable({ name })` returns a literal value or `{ found: false }`. Secret names behave like missing variables. This tool and newly introduced publishing capability names start denied until explicitly approved in Tool permissions.
-- Native shell tools receive only the applied `GH_TOKEN` from the managed secret store, in addition to existing runtime paths and the Otter credential. They do not receive managed Firecrawl/Morsel keys or the master key.
+- `read_variable` cannot reveal or enumerate secrets. This tool and newly introduced publishing capability names start denied until explicitly approved in Tool permissions.
+- Native shell tools do not receive managed Firecrawl/Morsel keys or the master key.
 
 Credential saves and MCP discovery never grant chat, tool, skill, server, or model permissions. Newly discovered MCP tools require explicit approval; existing saved approvals remain unchanged. Local configured/available status does not prove that a provider accepts the key. No remote verification, model request, or publication starts automatically.
 
@@ -114,9 +114,9 @@ Lazy refresh updates native shell credentials only. It does not update credentia
 
 For fine-grained repository restrictions, create a GitHub PAT and use **Add secret → GH_TOKEN → Save secret**. Do not use a public variable. Manual PATs and non-expiring OAuth tokens do not trigger refresh. A public variable named `GH_TOKEN` is not a credential. Without `GITHUB_OAUTH_STATE`, it does not block shell execution and is never injected into the shell environment. Reset that kind collision before connecting GitHub. A companion entry still requires a valid managed pair; malformed or orphaned state fails closed.
 
-Approve `bash` only for trusted chats, within global and chat policy limits. Every chat with `bash` access can use or read the effective token. Connection does not grant permissions and is not an admin-only GitHub action. The account owner must explicitly verify intended repository access, including organization/SSO approval where required; `gh api user --jq .login` is a read-only account check. Never send credentials through Telegram or include them in commands, URLs, or logs.
+Approve `bash` only for trusted chats, within global and chat policy limits. Every chat with `bash` access can use the shared GitHub account. Connection does not grant permissions and is not an admin-only GitHub action. The account owner must explicitly verify intended repository access, including organization/SSO approval where required; `gh api user --jq .login` is a read-only account check. Never send credentials through Telegram or include them in commands, URLs, or logs.
 
-Sumire resolves the token for each shell call without changing `process.env`. It does not run `gh auth login` or write the token to CLI credential files. `GH_PROMPT_DISABLED=1` disables interactive prompts. Tokens containing a null character are rejected before process creation with a fixed error that does not include the token. Host `GH_TOKEN`, `GITHUB_TOKEN`, and enterprise tokens are not inherited or imported. GitHub Enterprise, multiple accounts, Git credential-helper setup, and SSH-key provisioning are not included.
+Sumire resolves the token for each shell call without changing `process.env`. It does not run `gh auth login` or write the token to CLI credential files. Host `GH_TOKEN`, `GITHUB_TOKEN`, and enterprise tokens are not inherited or imported. GitHub Enterprise, multiple accounts, and SSH-key provisioning are not included.
 
 Disconnecting or deleting the managed credential stops its injection after application. It does not revoke the token on GitHub, remove manually configured GitHub CLI credentials, erase backups/history, or undo an already started GitHub operation. Revoke obsolete or compromised tokens on GitHub. Do not print tokens with shell commands or `gh auth token`; tool output can remain in conversation history. The deployment administrator must maintain a recoverable database/key backup. Verify production sign-in and ingress log redaction before real token entry.
 
@@ -148,7 +148,7 @@ Runtime secret storage was added in schema v4, preserving existing policies, Pas
 3. Start the upgraded image with the existing state volume.
    - Before MCP import and consumer creation, the first unlocked startup imports nonempty legacy `FIRECRAWL_API_KEY` and `MORSEL_API_KEY` values only when their names are absent.
    - Existing entries of either kind win. No other environment values are scanned or imported.
-   - An atomic import marker and counts prevent overwrite on restart and prevent deletion from restoring a legacy environment value. Even a zero-entry unlocked import records its marker.
+   - Restart does not repeat a completed import, even if it imported no values. Deleting a managed value does not restore its legacy environment value.
    - Missing, invalid, or mismatched keys defer import and its marker. Variables created while locked do not prevent later import of absent service-key names.
 4. Review **Audit → Import reports**, stored entries, capability permissions, and applied status.
 5. Add values for other existing MCP references explicitly. Entries skipped by an older completed MCP import are not automatically resurrected; recreate the intended connection through the Web UI.
@@ -216,22 +216,22 @@ The allowlist identifies **authors on GitHub**, not Telegram recipients. If an a
 ### Setup
 
 1. In **Secrets & variables → Secrets**, save the shared GitHub.com token as `GH_TOKEN`. Use a token accepted by the Notifications REST API, such as a classic PAT with `notifications` and the repository permissions needed to read sources and write comments (`public_repo` for public repositories or `repo` for private repositories). Confirm organization requirements and the account's repository access.
-2. Under **Defaults → GitHub mentions**, enter each allowed author's **GitHub username**, without `@`, and select **Add username**. Select **Review and save changes → Save changes**.
+2. In **GitHub mentions**, enter each allowed author's **GitHub username**, without `@`, and select **Add username**. Select **Review and save changes → Save changes**.
 3. Configure an authenticated provider and an allowed shared default model and thinking level. Both global and default model selections must permit that model.
 4. Wait for **Settings saved and applied**. Have an allowed author mention the token account in a GitHub issue, PR, comment, or review. The reply appears on GitHub, not Telegram. Telegram chat access and tool permissions do not control this channel.
 5. To stop automatic replies, remove the relevant usernames, review, and save. An empty saved allowlist disables polling and replies.
 
-Usernames contain 1–39 ASCII letters/digits with single interior hyphens. Names are stored in lowercase; duplicates are rejected after case normalization. The limit is 1,000 names in `policy.githubNotifications.allowedUsernames`. The previous `?section=GitHub+notifications` link opens the renamed page.
+Names are stored in lowercase; duplicates are rejected regardless of case. The previous `?section=GitHub+notifications` link opens the renamed page.
 
 ### Processing and recovery
 
-- The sequential worker polls at least 60 seconds apart and honors longer GitHub polling intervals, up to one hour. It reads notification reason `mention` and checks each source's author and direct `@account` address. Repository ownership and the latest comment author do not authorize an earlier source.
+- The worker checks each mention source's author and direct `@account` address. Repository ownership and the latest comment author do not authorize an earlier source.
 - Supported sources are issue/PR bodies, issue/PR comments, submitted PR reviews, and inline review comments. Inline comments receive a reply in their review thread; other sources receive an issue/PR comment. Discussions, commit comments, team mentions, assignments, subscriptions, and review requests do not trigger replies.
 - An enabled poll resolves the managed GitHub credential before reading notifications. Expiring OAuth credentials use the existing refresh process without Telegram shell activity. Applied settings and the author allowlist are checked before refresh and again before polling. An empty allowlist causes no refresh request.
 - Downtime can delay replies. A scan advances its account checkpoint only after it completes; older historical mentions are not replayed. See [polling and recovery](../packages/github-notifications/README.md#bot-orchestration-and-recovery) for scan continuation and [API bounds](../packages/github-notifications/README.md#api) for request limits.
 - Discovery skips a whole thread if its source list exceeds the page limit. This exception applies only to source pagination; other failures stop the scan. The worker logs a warning without source data. Investigate oversized histories: skipped mentions are not replayed. If the worker cannot finish checking for a previous reply, it retains the saved response without posting.
 - The worker does not mark notifications read, change subscriptions, or follow upstream pagination URLs.
-- The worker stores account identity, checkpoints, scan continuations, admitted mentions, and generated replies in `.telegramagent/github/state.sqlite`. Each mention has separate Pi Durable storage under `.telegramagent/github/turns/`. Keep this directory with the application's persistent state.
+- Keep `.telegramagent/github/`, including mention transcripts and delivery state, with the application's persistent state.
 - Pi Durable owns generation, retries, and transcript persistence. The channel uses no shell, file, MCP, or publication tools. The model receives the allowed mention's title, body, author, repository, and URL; it cannot inspect code or follow links.
 - Generated replies are saved before delivery. A hidden source marker permits duplicate checks after restart or an uncertain POST result. Issue/PR body identity uses body content, not the issue activity timestamp. Marker checks for body replies scan the bounded comment history without an activity-time cutoff. A body or author change prevents delivery of an old answer.
 - A source GET with HTTP 404 or 410 is skipped without a reply. Other delivery failures retain the saved answer for retry and do not stop later pending items. Access changes and cancellation still stop the poll.

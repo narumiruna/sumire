@@ -61,9 +61,7 @@
 - All root checks passed: `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build`.
 - Root tests after R4: 3,172 tests across 189 files. Lint still reported 5 existing CSS warnings and 1 informational finding.
 - `sh -n scripts/install-curl-impersonate.sh` and `git diff --check` passed.
-- Both Linux archives were downloaded and hashed. Their hashes match the GitHub release metadata:
-  - x86_64: `7716be1ec87f13ecc776c211003bd1122c345287829b1f18a494a5467c90ab1e`.
-  - aarch64: `1cb74a3b5103df020c252f9efef5a779c87380ee6244b365a90a0e4f7086864e`.
+- Both Linux archives were downloaded and hashed. The [pinned hashes](https://github.com/narumiruna/sumire/blob/2f22c5f47252e6c897c4f0fe9475e08893363892/scripts/install-curl-impersonate.sh#L4-L6) matched the GitHub release metadata.
 - Native checks used existing Docker images in disposable runs: Node.js 26.13.0 on ARM64 and Node.js 24.21.0 on emulated AMD64. Both images used Koffi 3.3.1 and read-only mounts of the installed `impers` 0.1.3 files. The installer used the verified local archives. The real Chrome check then ran with networking disabled.
 - Validation limit: the review did not build a fresh full production image. The native checks did not establish full image or deployment acceptance.
 

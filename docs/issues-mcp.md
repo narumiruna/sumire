@@ -1,9 +1,7 @@
 # Issues MCP
 
-Connect a coding agent to Sumire Issues with Streamable HTTP over HTTPS. The agent can read
-reports and screenshots. If you grant write access, it can also rename, close, reopen, and
-permanently delete issues. It cannot overwrite reported text or screenshots, start issue
-analysis, or run implementation jobs.
+Connect a coding agent to Sumire Issues with Streamable HTTP over HTTPS. The agent cannot
+overwrite reported text or screenshots, start issue analysis, or run implementation jobs.
 
 ## Connect a coding agent
 

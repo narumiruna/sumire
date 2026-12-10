@@ -15,20 +15,14 @@ Sumire's production `read`, `write`, `edit`, and `bash` tools now use Gondolin m
 
 - The host directory `.telegramagent/sessions/<chat-id>/workspace` is the only writable host mount. It appears as `/workspace` and survives VM disposal and restart. The SQLite database and other chats' workspaces are not mounted. Only that chat's approved skill directories are mounted, read-only, under `/skills/<name>`. Prompts use those guest paths.
 - The root disk, `/root`, `/tmp`, ad-hoc packages, background processes, and shell state do not survive a tool call. Keep scripts, repositories, and outputs under `/workspace`. Include any related background work in the same shell command.
-- Shell output streams to Durable's bounded output channel. Full output is written to `/workspace/.sumire-output` and kept only if the result is truncated. A later tool call can read it. The output channel's size limit is not a disk quota: operators must budget space and clean up retained workspace files and output.
+- Shell output streams to Durable's bounded output channel. Full output is written to `/workspace/.sumire-output`. A later tool call can read retained output. The output channel's size limit is not a disk quota: operators must budget space and clean up retained workspace files and output.
 - The bot does not copy old shared `/workdir` content automatically. While the bot is stopped, an operator can copy reviewed, non-secret project data to an individual workspace. Do not mount the entire old workspace, bot home, application directory, Docker socket, credential files, or state directory. Old transcript paths do not authorize host access.
 
 ## Network and credentials
 
 Only `bash` VMs receive a network interface. Outbound connections must use HTTPS to an allowlisted public host. Gondolin uses synthetic DNS and blocks internal ranges. It rejects plain HTTP and allows no SSH, raw TCP, ingress, or WebSocket exceptions. Gondolin policy also applies to redirects and resolved destination IPs.
 
-The bot uses this fixed HTTPS host allowlist:
-
-```json
-["github.com","api.github.com","codeload.github.com","raw.githubusercontent.com","objects.githubusercontent.com","release-assets.githubusercontent.com","registry.npmjs.org","pypi.org","files.pythonhosted.org","dl-cdn.alpinelinux.org","otter.narumi.dev"]
-```
-
-The allowlist is not set through environment variables. General public URL reading remains a separate trusted host tool with its existing SSRF checks; it does not grant the guest general network access. Use `read_url_content` with the `load-public-url` skill.
+See the [fixed HTTPS host allowlist](../apps/bot/src/agent/gondolin.ts). It is not set through environment variables. General public URL reading remains a separate trusted host tool with its existing SSRF checks; it does not grant the guest general network access. Use `read_url_content` with the `load-public-url` skill.
 
 The guest does not inherit the bot's environment, PATH, home or provider credentials. On each shell call:
 

@@ -2,20 +2,9 @@
 
 ## Ownership and contracts
 
-Pi Durable 1.7.0 owns model turns, direct and nested tool tasks, script journals, retries, compaction, and transcript storage. Sumire owns Telegram routing, delivery intents, live authorization, MCP transport, and capability limits.
+See the [Gondolin sandbox](gondolin-sandbox.md#boundary-and-lifecycle) and the [CodeMode tool interface](../apps/bot/README.md#codemode).
 
-- Production coding tools use the [Gondolin sandbox](gondolin-sandbox.md#boundary-and-lifecycle), not a host execution environment. See the [CodeMode tool interface](../apps/bot/README.md#codemode) for tool availability and structured results.
-- Tool discovery does not grant access. Live chat and tool permissions apply at execution, including recovery. MCP also checks server access and connection identity. Model requests and capabilities remain blocked during startup until changed-trust conversations have all been cancelled.
-- A task memo saves an absolute host deadline before discovery or VM admission. Script options can shorten the deadline but cannot extend it.
-  - Each nested execution checks the deadline again. Native success transactions check it before and after their callback, so slow output formatting cannot commit late store writes.
-  - A success committed before a crash remains successful after the deadline passes.
-- Another memo saves the admitted capability generations and namespace aliases.
-  - Direct model requests save generations from the tool declarations committed during preparation, not from the later live registry. A host-owned schema annotation carries this identity in stored declarations and is removed before provider requests.
-  - Neither a retained script handle nor a pending direct call can call a replacement MCP tool with the same name. After restart, a new MCP connection also invalidates unfinished old selections. Inspect effects before starting new work.
-- Each script owns its sandbox. Shutdown requests worker termination and waits for actual worker exit before Harness and SQLite shutdown finish.
-- Only model-facing output and UI details enter the transcript. Program-only structured results remain on native nested task channels. A caller does not count a child's reported usage again.
-
-The host adapters do not schedule nested calls or implement a second model loop. One Harness owns each chat's SQLite storage, including main, branch, and article conversations. Conversation isolation does not isolate filesystem, credentials, or process resources.
+If an unfinished MCP selection becomes invalid, inspect its effects before starting new work. Conversation isolation does not isolate filesystem, credentials, or process resources.
 
 ### Session-routing contracts
 
@@ -35,17 +24,11 @@ Compare delivery with the native submission's `settled.answer`. Do not infer own
 
 ### Session document version 2
 
-Native migration upgrades `sumire.session` from version 1 to version 2 before scheduling/resume. It adopts legacy `activeConversation` as initial `mainConversation` and preserves `sessionId`, trust identity, existing conversations/forks, pending outbox, and valid version-1 reply-index mappings. It does not infer an earlier historical main or repair acknowledged deliveries. Invalid documents or missing main/active conversations fail closed rather than starting new model work.
-
-New group reply/article handles do not replace stable main. Private ordinary navigation retains its selected active conversation. The public inspector continues to expose `sumire.session.activeConversation`: stable main for groups and the selected private conversation. This is a compatibility projection, not a contracts or Admin UI schema change.
+See [session document migration](../apps/bot/src/agent/durable/README.md#session-document-migration). Migration cannot infer an earlier historical main or repair acknowledged deliveries.
 
 ### Native codemode stores
 
-Before any scheduling starts, `migrateCodemodeStores` visits every existing conversation, including inactive branches. It copies missing native store values and writes a versioned marker atomically. An existing native store, including an empty store, wins. A partial migration can be retried without overwriting native changes.
-
-The old `sumire.codemode-store` history remains read-only. Pi 1.3.0 has no public API to rename historical document commits. When Telegram restores a branch at a pre-upgrade entry, the bot reads the old value at that entry and initializes the native store in the fork's creation commit. It does not copy the latest value into every historical branch. Native-era forks use native history normally.
-
-Keep the cleanup-only `sumire.codemode-call` version 1 definition installed. It settles old pending phases without executing capabilities. Pi also checks the replay policy saved in each tool intent: an old unsafe codemode call does not become replayable merely because its new definition is safe. Do not remove the cleanup definition while old persisted tasks can exist.
+Keep legacy `sumire.codemode-store` history read-only. Pi 1.3.0 has no public API to rename historical document commits. Keep the cleanup-only `sumire.codemode-call` version 1 definition installed while old persisted tasks can exist.
 
 Failed or cancelled scripts do not commit store writes. Completed tool side effects are not rolled back. An interrupted unsafe tool is not automatically repeated, even when its calling script can resume.
 
