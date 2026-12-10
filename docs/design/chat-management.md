@@ -1,9 +1,6 @@
 # Chat management mobile redesign
 
-The chat directory follows the supplied mobile reference: a compact Sumire header,
-a Traditional Chinese heading and count, search and filter controls, three
-saved-state segments, and individual chat cards. Desktop layouts show the same
-cards in two columns.
+The chat directory follows the supplied mobile reference.
 
 ## Visual validation
 
@@ -13,18 +10,7 @@ in this pull request.
 
 ## Interaction and safety
 
-- Cards show the name, saved approval/enablement status, model display name, source
-  and a settings action. IDs and technical diagnostics remain in details/menus.
-- An enabled badge means saved policy permits the chat, not that a remote model
-  response has been verified. Configuration problems have a separate repair action.
-- Approvals and revocations remain staged until the existing review-and-save
-  transaction. Cards keep showing saved state and explicitly label pending changes.
-- Status and type filters use saved policy. Search runs on the server, and
-  pagination remains limited to 100 records. Filters retain manual-ID configuration
-  and advanced access filtering, including approved-but-disabled chats.
-- In the clean state, save and revision details are collapsed below the management
-  controls. Completed operations briefly show save feedback. Pending, failed, and
-  uncertain application states remain visible and actionable.
+- An enabled badge reports saved access, not a verified model response.
 - Compact action surfaces retain 44px button hit boxes; keyboard menus, native
   modified-link navigation, directory focus/scroll restoration and hidden-section
   cleanup remain covered by browser tests.

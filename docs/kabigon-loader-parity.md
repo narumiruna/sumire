@@ -4,7 +4,7 @@ Audit date: 2026-09-22
 
 The audit compared `@narumitw/sumire-url-reader` with Kabigon at commit [`b68986bd4bf76f89aeacde31ad278e1d067ddb65`](https://github.com/narumiruna/kabigon/tree/b68986bd4bf76f89aeacde31ad278e1d067ddb65) (`0.19.6` baseline). The comparison used the authoritative registries: [Sumire's `loader-registry.ts`](../packages/url-reader/src/loader-registry.ts) and [Kabigon's pinned `loader_registry.py`](https://github.com/narumiruna/kabigon/blob/b68986bd4bf76f89aeacde31ad278e1d067ddb65/src/kabigon/loader_registry.py).
 
-Sumire registered all 20 Kabigon loader IDs and five outside that baseline: `anydoc`, `threads`, `google-docs`, `nytimes`, and `wallhop`. Kabigon's `loaders/audio.py` supported transcription but was not registered as a loader.
+Sumire registered all 20 Kabigon loader IDs. Kabigon's `loaders/audio.py` supported transcription but was not registered as a loader.
 
 ## Reading the matrix
 
@@ -41,7 +41,7 @@ Sumire registered all 20 Kabigon loader IDs and five outside that baseline: `any
 
 ## Compatibility limits and audit outcome
 
-Matching loader IDs does not guarantee byte-for-byte output parity. The audit found and fixed one lifecycle gap in Sumire's bounded media path. If the direct command child exited after `SIGTERM`, cancellation cleared the pending `SIGKILL` escalation even when another process-group member survived. The regression test starts a descendant that confirms readiness and ignores `SIGTERM`. The fix made `runCommand` keep the escalation pending until the process group was terminated.
+Matching loader IDs does not guarantee byte-for-byte output parity. The audit found and fixed one lifecycle gap in Sumire's bounded media path. If the direct command child exited after `SIGTERM`, cancellation cleared the pending `SIGKILL` escalation even when another process-group member survived. The fix made `runCommand` keep the escalation pending until the process group was terminated.
 
 The audit intentionally retained these differences:
 

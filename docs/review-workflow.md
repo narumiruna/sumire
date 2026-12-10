@@ -2,7 +2,7 @@
 
 The Pi-based PR Review workflow was removed in [#285](https://github.com/narumiruna/sumire/pull/285). The repository no longer runs `.github/workflows/review.yml` or its OAuth credential persistence step.
 
-The workflow-specific tests and CI path filters have been removed. CI must validate the current repository without requiring the deleted workflow. Do not restore it or skip failing tests as a CI repair.
+CI must validate the current repository without requiring the deleted workflow. Do not restore it or skip failing tests as a CI repair.
 
 ## Credentials
 

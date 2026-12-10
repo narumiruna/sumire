@@ -8,8 +8,8 @@ document. It copies the IDs to the administration database only after they are c
 Initialization can be pending or fail. The UI does not label an uninitialized intent as a
 running agent.
 
-**Initialization does not call a model.** Existing issues get empty local sessions. This
-backfill does not grant consent to send feedback to a provider.
+**Initialization does not call a model.** Backfilling existing issues does not grant consent
+to send feedback to a provider.
 
 To consent, check the analysis consent option when collecting feedback or select
 **Request analysis** in the issue detail. Analysis sends the description, flattened
@@ -42,11 +42,10 @@ only a valid committed report while its job and issue remain authorized and acti
 
 ## Authorization and recovery
 
-Issue analysis requires HTTPS. Admission requires the existing administrator session, an
-exact Origin match, and CSRF validation. The worker checks that the recorded actor is still
-the configured administrator. The durable grant applies to the analysis, not the browser
-connection. Logging out or closing the tab does not cancel admitted work. To withdraw the
-grant, select **Cancel analysis**.
+Admission requires the existing administrator session, an exact Origin match, and CSRF
+validation. The worker checks that the recorded actor is still the configured administrator.
+The durable grant applies to the analysis, not the browser connection. Logging out or closing
+the tab does not cancel admitted work. To withdraw the grant, select **Cancel analysis**.
 
 Model execution requires:
 
@@ -69,11 +68,9 @@ cancels in-flight work when policy changes, the issue closes, or the persisted d
 expires. Error responses contain fixed reason codes, not upstream bodies, credentials, or
 private transcript paths.
 
-Only one admin process can own the issue directory. Admin startup fails if it cannot acquire
-the SQLite writer lock in `.owner.sqlite`. Shutdown releases the lock after admin shutdown
-work settles. A process exit also releases the lock; an existing lock file is not a sign of
-an active owner. Stop the old process before starting its replacement against the same
-directory. Do not remove the lock file as part of deployment.
+Stop the old admin process before starting its replacement against the same issue directory.
+An existing `.owner.sqlite` file is not a sign of an active owner. Do not remove the lock
+file during deployment.
 
 Shutdown closes Harness storage but preserves admitted native work. On restart, the worker
 reopens the same session file and root conversation and submits the same request ID. This

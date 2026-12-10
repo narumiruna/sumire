@@ -9,11 +9,8 @@ See [interface language selection](../admin-webui.md#interface-language).
 
 ## Shared presentation
 
-- Off-white `#fafaf9`, forest-green `#24553e`, neutral borders, white 12px cards.
-- 30px page headings (28px at viewport widths of 360px or less), 20px primary
-  card headings, and 16px fields and body text. Secondary metadata can remain
-  14px. Native permission checkbox semantics and role-specific conversation
-  colors are retained.
+- Use the shared off-white and forest-green palette. Retain native permission
+  checkbox semantics and role-specific conversation colors.
 - All pages share a compact mobile header with the menu, brand, and account
   controls. Desktop keeps the navigation sidebar. At narrow widths, the Sections
   menu contains the language selector. Form controls and primary actions retain
@@ -57,13 +54,8 @@ API and verify that browsing and filtering do not change data.
 npm run test:browser --workspace @narumitw/sumire-admin -- tests/admin-design.spec.ts --workers=3
 ```
 
-The spec produces 60 local captures: all ten pages at 320, 390, 768 and 1440px,
-plus a 640px viewport at 200% CSS zoom; eight expanded-editor/dialog captures;
-and two signed-out screens. The spec waits for asynchronous metadata before each
-capture. Checks cover the shared palette and typography, contrast, collapsed
-revision metadata in the clean state, horizontal reflow, and the horizontal bounds
-of visible controls. Visual inspection covered mobile and desktop captures,
-including expanded editors and the review flow.
+Visual inspection covered mobile and desktop captures, including expanded editors
+and the review flow.
 
 Images are written only to ignored `apps/web/test-results/` or local `/tmp/`
 review directories. No screenshots, image links or generated image files are

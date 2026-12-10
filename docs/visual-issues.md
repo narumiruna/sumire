@@ -22,11 +22,9 @@ Image responses use `no-store`, a raster MIME type, and the existing defensive C
 detail JSON never embed image bytes. Audit events record the operation and issue ID, not
 descriptions or screenshots.
 
-Automatic capture is disabled on Conversation logs and Secrets & variables. The capture
-filters omit form controls, contenteditable regions, private-marked nodes, the feedback UI,
-hidden sections, media, iframes, and external image elements. The filters do not detect all
-personally identifiable information. Visible names, text, chat information, and other private
-content can remain. Always inspect and redact the preview.
+Automatic capture is disabled on Conversation logs and Secrets & variables. Capture filters
+do not detect all personally identifiable information. Visible names, text, chat information,
+and other private content can remain. Always inspect and redact the preview.
 
 DOM capture is not a browser-native screen capture. It can omit content or differ from what
 the browser displays, especially fonts, remote media, complex CSS, and embedded content.
@@ -80,11 +78,10 @@ successful operation.
 ## Storage / rollout / rollback
 
 No new environment variables, credentials, or GitHub permissions are needed. Build bot,
-admin and the new package together; Docker stages include the workspace manifest and
-compiled core. The additive `feedback_issues` table is initialized in the existing admin
-SQLite migration transaction; the table does not change policy schema or revisions. Existing
-settings application and Telegram sessions are unaffected. Back up the protected admin DB
-before rollout and verify the host reverse proxy accepts the bounded screenshot payload.
+admin and the new package together. The additive `feedback_issues` table is initialized in
+the existing admin SQLite migration transaction; it does not change policy schema or revisions.
+Existing settings application and Telegram sessions are unaffected. Back up the protected
+admin DB before rollout and verify the host reverse proxy accepts the bounded screenshot payload.
 Do not enable request-body logging. Private screenshot data is part of the admin backup.
 
 Rollback bot/admin together to the previous build. Older code ignores the additive table;

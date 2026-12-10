@@ -47,16 +47,13 @@ changes to `owner_id` or `repo_id` and any unexpected transitive dependencies.
 
 Review the resulting changes and run `gh actions-lock --verify` before committing.
 
-The existing GitHub Actions Dependabot configuration remains enabled. GitHub
-documents automatic lockfile updates for already-onboarded workflows; review
-those changes and require verification to pass just like manual updates.
+GitHub documents automatic lockfile updates for already-onboarded workflows.
+Review those changes and require verification to pass just like manual updates.
 
 ## Verification and enforcement
 
-[Actions Lockfile](../.github/workflows/verify-lockfile.yml) runs on pull requests,
-pushes to `main`, and manual dispatch. It uses read-only `contents` permission,
-the job's built-in GitHub token, and a version-pinned verifier. No new repository
-secret is needed.
+[Actions Lockfile](../.github/workflows/verify-lockfile.yml) verifies coverage and
+provenance in CI. No new repository secret is needed.
 
 - `--verify` checks coverage and provenance online without rewriting files.
 - `--verify-local` checks coverage only, offline.
