@@ -4,8 +4,8 @@ Sumire's production `read`, `write`, `edit`, and `bash` tools now use Gondolin m
 
 ## Boundary and lifecycle
 
-- Pi Durable, model access, authorization, the administration database, and Telegram delivery stay in the trusted bot process. The production Harness is not supplied a `NodeExecutionEnv`.
-- Each coding-tool invocation acquires a factory-wide slot, creates a VM, explicitly starts it, executes the operation, and awaits VM close in `finally`. At most four VMs run per bot factory, each with one vCPU and 512 MiB guest memory. VM creation, boot, and policy failures return errors; there is no host fallback.
+- Pi Durable, model access, authorization, the administration database, and Telegram delivery stay in the trusted bot process.
+- Each coding-tool invocation runs in a disposable VM. At most four VMs run per bot factory, each with one vCPU and 512 MiB guest memory. VM creation, boot, and policy failures return errors; there is no host fallback.
 - Commands default to a 300-second deadline and may request up to 3,600 seconds. File operations have a 300-second deadline. Boot readiness has a separate 30-second bound. Cancellation and owner shutdown close the whole VM, not just the local wait for a command. Image resolution inside the SDK's `VM.create()` is not cancellable: a cancelled setup is drained and its eventual VM closed before the call finishes, without dispatching guest code.
 - The host directory `.telegramagent/sessions/<chat-id>/workspace` is the only writable host mount, exposed as `/workspace`. It survives VM disposal and restart. The SQLite database and other chat workspaces are not mounted. Only that chat's approved skill directories are mounted, read-only, under `/skills/<name>`; prompts reference those guest paths.
 - `read` uses the active model's image size and byte limits for direct and nested calls. CodeMode receives file text or an image block, which can be passed to `image()`.

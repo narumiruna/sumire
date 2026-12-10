@@ -39,20 +39,11 @@ Pi Durable 繼續負責模型回合、工具排程、持久化與取消；本計
 
 ### 交付內容
 
-- 15 種內建形狀及自訂三角網格，包含 cone、capsule、torus、多面體、plane、circle、ring。
-- 頂點、索引、vertex colors 與 viewer 計算法線。
-- Lambert、standard、physical、basic、toon 材質；PBR roughness／metalness、透明度、clearcoat、wireframe 等。
-- 額外 point／spot／hemisphere lights、fog、單一 directional shadow map。
-- 有界 spin、暫停／播放、reduced-motion，以及靜態場景按需渲染。
-- 既有 create／read／update／unpublish 工具共用擴展後的資料格式，保留既有操作權限與可見性生命週期。
+本階段擴充既有宣告式場景工具，不改變操作權限或可見性生命週期。形狀、材質、燈光、動畫與容量限制請見[場景工具指南](../../apps/bot/README.md#extended-3d-scene-authoring)及[共用場景契約](../../packages/contracts/src/three-scenes.ts)。
 
 ### 不改變的限制
 
-- 每場景最多 128 個物件、序列化 UTF-8 最多 32 KiB。
-- 每自訂 mesh 最多 2,048 個頂點、4,096 個三角形；合計最多 8,192 個頂點、16,384 個三角形。位元組限制可能先達到。
-- 最多八盞額外燈；陰影只配置一張 1024 × 1024 directional shadow map。
-- 內建幾何的細分固定；不接受任意 JS、shader、素材 URL 或外部模型。
-- 公開 viewer 保留 strict CSP，不為此階段開放外部素材網路存取。
+宣告式 viewer 不執行任意 JS 或 shader，不載入外部素材，並保留 strict CSP。需要任意程式碼的作品屬於獨立專案模式，不得放寬此 viewer 的限制。
 
 ### 驗收條件
 

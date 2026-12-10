@@ -8,7 +8,6 @@
 - Text is optional for images; text-only feedback is supported. Empty feedback is rejected.
 - Issues appear in the sidebar, with paginated/filterable metadata, details, screenshot,
   revision-checked close/reopen, and confirmed permanent deletion.
-- `packages/issues` owns browser-safe contracts and the host-owned SQLite storage adapter.
 - Real independent Durable sessions, explicit model-analysis consent, structured proposals
   and version-bound choices are described in [phase 2](issue-analysis.md). Implementation
   jobs and GitHub PR execution remain unimplemented; no fake agent/session status is shown.

@@ -4,11 +4,7 @@
 
 Pi Durable 1.7.0 owns model turns, direct and nested tool tasks, script journals, retries, compaction, and transcript storage. Sumire owns Telegram routing, delivery intents, live authorization, MCP transport, and capability limits.
 
-- Coding tools use `@earendil-works/pi-durable/tools` and a Harness execution environment.
-  - Bash receives an explicit shell environment with inheritance disabled. Administrator and provider credentials are excluded.
-  - Bash program results use `exitCode` and `fullOutputPath`, not `exit_code` and `full_output_path`. A nonzero exit retains structured output and reports an error to the model.
-  - Native `read` supplies text or a prepared image to codemode. The image processor retains model image limits and BMP conversion. `details.imageUnsupportedByModel` identifies a text-only model for consumers without adding a lasting diagnostic to the result.
-- Native codemode always uses `models: false`. Scripts cannot call `update_progress`, `read_image`, or hidden tools.
+- Production coding tools use the [Gondolin sandbox](gondolin-sandbox.md#boundary-and-lifecycle), not a host execution environment. See the [CodeMode tool interface](../apps/bot/README.md#codemode) for tool availability and structured results.
 - Tool discovery does not grant access. Live chat and tool permissions apply at execution, including recovery. MCP also checks server access and connection identity. Model requests and capabilities remain blocked during startup until changed-trust conversations have all been cancelled.
 - A task memo saves an absolute host deadline before discovery or VM admission. Script options can shorten, but cannot extend, that deadline. Each nested execution checks it again. Native success transactions check the deadline before and after their callback, so slow output formatting cannot commit late store writes. A success already committed before a crash remains successful after its deadline passes.
 - Another memo saves the admitted capability generations and namespace aliases. Direct model requests save generations from the tool declarations committed during preparation, not from the later live registry. A host-owned schema annotation carries this identity in stored declarations and is removed before provider requests. Neither a retained script handle nor a pending direct call can call a same-name MCP replacement. After restart, a new MCP connection also invalidates unfinished old selections; start new work after inspecting effects.
@@ -19,19 +15,9 @@ The host adapters do not schedule nested calls or implement a second model loop.
 
 ### Session-routing contracts
 
-- Each `/f`, including in a private chat, creates a fresh native conversation with only its explicit article source and attachments. It is not a shared-conversation `newTurn` or a fork of main. `/f` takes priority over reply routing.
-- Addressed non-reply group input uses stable main in arrival order, without implicit steering. Group replies always fork the mapped user-input or bot-answer checkpoint, including branch/article sources and the current leaf. Separate replies to one source create separate forks, not a shared branch.
-- Source user messages map to actual input entries, passive messages to actual write entries, and final output and any retained progress on generated media delivery to the submission's answer entry. Pending input/status replies wait only for that source request's necessary settlement; synthetic status text is excluded.
-  - Correlation with a visible status whose send acknowledgement is still pending has a fixed two-second transport bound. Unresolved ambiguous replies return unavailable, not progress text as article source. Unrelated non-reply input does not wait for this correlation.
-  - Passive writes retain a typed source message ID. After a lost reply-index write, lookup can inspect up to 1,000 recent main entries for that exact source; otherwise the no-history fallback applies.
-- Unknown, invalid, wrong-session, evicted, or disabled mappings use a fresh no-history reply conversation with bounded Telegram reply context. Failed/cancelled dependencies without a valid checkpoint use the same fallback, never the current main leaf.
-- Passive group context goes only to main. Forks do not receive passive context after their checkpoint; articles receive none. Existing addressing, multiple-bot mentions, authorization, and bot-to-bot limits remain unchanged. Private ordinary chat/reply behavior stays compatible.
-- Both foreground and recovery use only the native submission's `settled.answer`, with entry existence and conversation validation. Idle state or transcript order cannot determine ownership. Missing or empty answers use the unavailable/no-response path; partial media keeps its original request ownership.
-  - Recovery checks cached `answerEntryId` against native settlement. A saved answer without its native submission cannot authorize model replay or a reply checkpoint.
-- Request-owned progress, media, publication mode, status, and reply target remain attached to the same delivery intent. Acknowledgement removes delivery artifacts, not conversation history.
-- Four active conversation admissions are shared per chat across main, branches, and articles. Recovered live runs reserve slots before scheduling resumes. Already admitted legacy runs are not dropped even if their count exceeds four; new work waits for capacity.
-- Recovery scans readiness independently, with at most four active deliveries per chat. Unsettled work does not occupy delivery slots or block already settled peers. There is no global/provider concurrency or performance guarantee. Existing byte, time, URL-safety, tool, and policy limits are unchanged.
-- `/cancel` is chat-wide, including branches, articles, pending inputs/deliveries, and article source loads. `/reset` also removes that chat's state and reply index. Peer chats are unchanged. Shutdown closes all observations/handles before the sole owner and preserves all admitted work.
+See the [bot integration's routing and recovery contracts](../apps/bot/src/agent/durable/README.md#session-routing). For upgrade verification, distinguish fresh article conversations, stable group main, and forks of the mapped source checkpoint. If a reply has no valid checkpoint, use only its bounded Telegram reply context, never the current main leaf.
+
+Compare delivery with the native submission's `settled.answer`; conversation idle, transcript order, and a cached answer alone cannot establish ownership. An unsettled request must not block delivery of settled peers. Per-chat limits are not a global concurrency or performance guarantee. See the [operator handoff](#session-routing-operator-handoff) for the acceptance checks.
 
 ## Pi version compatibility
 
