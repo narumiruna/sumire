@@ -23,8 +23,7 @@ in this phase: proposals are based only on the supplied feedback, not repository
 
 Users can record or clear a choice on the latest immutable analysis version.
 **Choosing a proposal does not approve implementation.** Analysis does not edit code, run
-commands, request image generation, push branches, create PRs, merge, or deploy. Phase 3
-requires an isolated implementation worker and separate explicit approval.
+commands, request image generation, push branches, create PRs, merge, or deploy.
 
 ## Core and host boundaries
 

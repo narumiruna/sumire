@@ -8,8 +8,7 @@
 - Text is optional for images; text-only feedback is supported. Empty feedback is rejected.
 - Issues appear in the sidebar, with paginated/filterable metadata, details, screenshot,
   revision-checked close/reopen, and confirmed permanent deletion.
-- See [Analysis and remaining implementation work](#analysis-and-remaining-implementation-work)
-  for what happens after collection.
+- See [Analysis](#analysis) for what happens after collection.
 
 ## Privacy and limits
 
@@ -116,18 +115,10 @@ live deployment, Safari/iOS compatibility, or reverse-proxy payload configuratio
   real screenshots, real issue submissions, model calls, or GitHub workflow actions were
   exercised by the test fixtures.
 
-## Analysis and remaining implementation work
+## Analysis
 
-[Phase 2](issue-analysis.md) adds real, independent Pi Durable sessions without simulated
-agent or session status. It requires explicit consent for model analysis and provides
-clarification or proposal reports, bounded inert wireframes, and version-bound choices. It
-does not read repository source or implement a selected proposal. Follow the phase-two
-rollout and retention guidance for native session data and active work. The phase-one
-validation results above are historical. Implementation jobs and GitHub PR execution remain
-unimplemented.
-
-The remaining phase must explicitly approve an immutable proposal version for
-`narumiruna/sumire`, then use a secret-free isolated development worker and restricted
-publisher. A git worktree is not a security sandbox. Reconcile ambiguous GitHub results
-before retrying mutations. Never inherit Telegram tool permissions, push to main, auto-merge
-or deploy. A stored phase-two choice alone must never authorize any of these actions.
+[Issue analysis](issue-analysis.md) uses independent Pi Durable sessions and requires
+explicit consent. It can ask clarification questions or return proposals with inert
+wireframes. Selecting a proposal records the choice on that report version. It does not
+edit source, create a pull request, or deploy. Follow the analysis guide for session-data
+retention and rollout.

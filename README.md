@@ -50,7 +50,7 @@ Production coding tools, including CodeMode calls, use disposable Gondolin micro
 
 See [WebUI setup, passkey login, permissions, and recovery](docs/admin-webui.md). The backend defaults to loopback port `17465`, selected after checking `listenr`. Use `docker compose up -d --build`, then send `/admin` to get the local passkey setup URL. For remote access, set `ADMIN_ORIGIN` and use an existing HTTPS reverse proxy. By default, `compose.yaml` publishes only loopback port `17465`, not port 443.
 
-Send `/allow` in a private chat or group to request access. The administrator opens the returned link, signs in with a Passkey, and explicitly approves the displayed chat. Localhost links must open on the Sumire host. Before upgrading from environment-based access, complete the Stage 1 review and backup workflow. Existing database permissions remain unchanged; environment allowlist values no longer grant access. Historical reviews remain available on the Audit page.
+Send `/allow` in a private chat or group to request access. The administrator opens the returned link, signs in with a Passkey, and explicitly approves the displayed chat. Localhost links must open on the Sumire host. The database controls chat access; environment allowlists do not grant access.
 
 For opt-in hosting of interactive Three.js projects, see [Three.js project publishing](docs/admin-webui.md#threejs-project-publishing). It uses a separate display domain and does not change the JSON scene viewer.
 
@@ -179,10 +179,6 @@ Keep existing full-SHA action references and regenerate the lockfile when workfl
 or their action dependencies change. See the [update, verification, and platform
 support guide](docs/actions-lockfile.md). CI verifies coverage and provenance;
 repository-level enforcement settings still require an administrator.
-
-## Pull request reviews
-
-The Pi-based PR Review workflow was removed in [#285](https://github.com/narumiruna/sumire/pull/285). Its workflow-specific tests and CI path filters are retired. See the [retirement and credential note](docs/review-workflow.md).
 
 ## Package releases
 
