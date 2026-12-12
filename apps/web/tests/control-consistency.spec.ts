@@ -1,11 +1,6 @@
 import { initialPolicy } from "@narumitw/sumire-policy"
 import { expect, type Page, test } from "@playwright/test"
-import {
-  openConnectionEditor,
-  openDirectoryFilters,
-  openDisclosure,
-  sectionLabel,
-} from "./admin-fixture.js"
+import { openConnectionEditor, openDisclosure, sectionLabel } from "./admin-fixture.js"
 
 const longName = "Long group name with multilingual metadata 管理員 🌸 ".repeat(12).trim()
 const chats = [
@@ -71,34 +66,29 @@ async function fixture(page: Page, section = "Chats") {
 }
 
 async function choose(page: Page, name: string, option: string) {
-  if (name === "Chat type" || name === "Access status") await openDirectoryFilters(page)
   await page.getByRole("combobox", { name, exact: true }).click()
   await page.getByRole("option", { name: option, exact: true }).click()
 }
 
 for (const width of [1440, 390]) {
-  test(`chat controls retain filter semantics and the full two-line heading at ${width}px`, async ({
+  test(`chat controls retain search semantics and the full multilingual name at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 })
     const { writes } = await fixture(page)
-    const rows = page.locator(".chat-list .directory-chat")
-    await expect(rows).toHaveCount(3)
-    await choose(page, "Chat type", "Group / supergroup")
+    const rows = page.getByRole("table").locator("tbody tr")
+    await expect(rows).toHaveCount(2)
+    const input = page.getByRole("searchbox", { name: "Search chats" })
+    await expect(rows.first()).toContainText(longName)
+    await input.fill("管理員 🌸")
     await expect(rows).toHaveCount(1)
-    await choose(page, "Access status", "Not approved or disabled")
+    await expect(rows).toContainText("Supergroup")
+    await input.fill("-101")
     await expect(rows).toHaveCount(0)
-    await choose(page, "Access status", "Approved and enabled")
+    await input.fill("-100")
     await expect(rows).toHaveCount(1)
-    await rows.click()
-    const heading = page.getByRole("heading", { name: longName, exact: true })
-    await expect(heading).toHaveAttribute("title", longName)
-    expect(
-      await heading.evaluate((element) => {
-        const style = getComputedStyle(element)
-        return element.getBoundingClientRect().height <= Number.parseFloat(style.lineHeight) * 2 + 1
-      }),
-    ).toBe(true)
+    await expect(rows.getByRole("rowheader")).toContainText(longName)
+    await expect(rows.getByRole("rowheader")).toContainText("-100")
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true)
@@ -197,23 +187,21 @@ test("MCP field replacement selectors stay distinct from values and preserve pat
 })
 
 for (const name of [
-  "Chat type",
-  "Access status",
+  "Tool status",
   "Connection type",
   "MCP exposure replacement",
   "MCP type replacement",
 ]) {
   test(`${name} closes on Escape and when its section becomes inactive`, async ({ page }) => {
-    await fixture(page, "Defaults")
+    await fixture(page, "Model providers")
     const mcp = name.startsWith("MCP") || name === "Connection type"
-    const section = mcp ? "MCP connections" : "Chats"
+    const section = mcp ? "MCP connections" : "Tool permissions"
     await page
       .getByRole("link", {
         name: sectionLabel(section),
         exact: true,
       })
       .click()
-    if (!mcp) await openDirectoryFilters(page)
     if (mcp) {
       await openConnectionEditor(page, true)
       await openDisclosure(page, "Advanced connection fields")
@@ -230,7 +218,9 @@ for (const name of [
     await expect(trigger).toBeFocused()
     await trigger.click()
     await page.goBack()
-    await expect(page.getByRole("heading", { name: "Shared defaults", exact: true })).toBeVisible()
+    await expect(
+      page.getByRole("heading", { name: "Providers & models", exact: true }),
+    ).toBeVisible()
     await expect(page.getByRole("listbox")).toHaveCount(0)
     await page.goForward()
     await expect(trigger).toBeVisible()

@@ -182,7 +182,7 @@ test("GH_TOKEN uses existing secret controls without exposing tokens or starting
   page.on("popup", () => popups++)
   const guidance = page.getByText(/^For GitHub CLI,/)
   await expect(guidance).toHaveText(
-    "For GitHub CLI, create a secret named GH_TOKEN with a GitHub.com Personal Access Token. Once saved and applied, the token is available to the next bash execution without restart. All chats with bash access can use and read the token; give bash only to trusted chats. Configured state does not prove that GitHub accepts the token.",
+    "For GitHub CLI, create a secret named GH_TOKEN with a GitHub.com Personal Access Token. Once saved and applied, the token is available to the next bash execution without restart. All chats with bash access can use and read the token; allow bash only if you trust every active chat. Configured state does not prove that GitHub accepts the token.",
   )
   await expect(page.getByRole("region", { name: "GitHub connection", exact: true })).toHaveCount(0)
   await page.getByRole("button", { name: "Manage GitHub connection", exact: true }).click()

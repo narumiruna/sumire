@@ -33,7 +33,7 @@ for (const width of [1440, 390]) {
     await navigate(page, "Tool permissions")
     await page
       .getByRole("checkbox", {
-        name: "Default chat permission for tool read_url_content",
+        name: "Allow tool read_url_content",
         exact: true,
       })
       .uncheck()
@@ -76,7 +76,7 @@ for (const width of [1440, 390]) {
   })
 }
 
-test("mobile chat actions support keyboard focus return and record navigation", async ({
+test("mobile access actions support keyboard focus return and record navigation", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 })
@@ -94,52 +94,36 @@ test("mobile chat actions support keyboard focus return and record navigation", 
       },
     }),
   )
-  await page
-    .getByRole("list", { name: "Chats on this page", exact: true })
-    .getByRole("link")
-    .first()
-    .click()
-  const trigger = page.getByRole("button", { name: "Chat actions", exact: true })
-  await trigger.focus()
+  const trigger = page.getByRole("button", { name: "Pause ID 42" })
   await trigger.press("Enter")
-  await expect(page.getByRole("menuitem", { name: "Copy chat ID", exact: true })).toBeFocused()
+  await page.getByRole("button", { name: "Review and save changes" }).press("Enter")
+  await expect(page.getByRole("alertdialog")).toBeVisible()
   await page.keyboard.press("Escape")
-  await expect(trigger).toBeFocused()
-  await page.evaluate(() =>
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText: async () => {} },
-    }),
-  )
-  await trigger.click()
-  await page.getByRole("menuitem", { name: "Copy chat ID", exact: true }).click()
-  await expect(page.getByRole("status").filter({ hasText: "Chat ID copied." })).toBeVisible()
-  await expect(trigger).toBeFocused()
-  await trigger.click()
-  await page.getByRole("menuitem", { name: "View conversation records", exact: true }).click()
+  await expect(page.getByRole("button", { name: "Review and save changes" })).toBeFocused()
+  await navigate(page, "Durable")
   await expect(page.locator("#current-section-heading")).toHaveText("Conversation logs")
+  await page.getByRole("button", { name: "Fixture chat · 42", exact: true }).click()
+  await expect(page.getByRole("heading", { name: "Fixture chat", exact: true })).toBeVisible()
+  await expect(page.locator(".changes-bar")).toBeVisible()
 })
 
-test("browser Back closes the mobile chat menu instead of leaving hidden-section actions open", async ({
+test("browser Back keeps mobile row controls off hidden sections and restores the draft", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await adminFixture(page)
-  await page
-    .getByRole("list", { name: "Chats on this page", exact: true })
-    .getByRole("link")
-    .first()
-    .click()
-  await navigate(page, "Defaults")
+  await navigate(page, "Model providers")
   await navigate(page, "Chats")
-  await page.getByRole("button", { name: "Chat actions", exact: true }).click()
-  await expect(page.getByRole("menuitem", { name: "Copy chat ID", exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "Pause ID 42" }).click()
+  const undo = page.getByRole("button", { name: "Undo changes for ID 42" })
+  await expect(undo).toBeVisible()
   await page.goBack()
-  await expect(page.locator("#current-section-heading")).toHaveText("Shared defaults")
-  await expect(page.getByRole("menuitem", { name: "Copy chat ID", exact: true })).toHaveCount(0)
+  await expect(page.locator("#current-section-heading")).toHaveText("Providers & models")
+  await expect(undo).toBeHidden()
   await page.goForward()
-  await expect(page.getByRole("button", { name: "Chat actions", exact: true })).toBeVisible()
-  await expect(page.getByRole("menuitem", { name: "Copy chat ID", exact: true })).toHaveCount(0)
+  await expect(undo).toBeVisible()
+  await undo.click()
+  await expect(page.locator(".changes-bar")).toHaveCount(0)
 })
 
 test("record refresh reads only records, retains drafts, retries failures, and clears expired content", async ({

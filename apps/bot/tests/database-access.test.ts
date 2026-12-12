@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { effectivePolicy, inherited, initialPolicy } from "@narumitw/sumire-policy"
+import { effectivePolicy, initialPolicy } from "@narumitw/sumire-policy"
 import { afterEach, expect, it, vi } from "vitest"
 import { ChatAccess } from "../src/admin/access.js"
 import { AdminStore } from "../src/admin/store.js"
@@ -9,6 +9,7 @@ import { createPiSessionFactory } from "../src/agent/pi-session-factory.js"
 import { ChatSessionRegistry } from "../src/agent/session-registry.js"
 import { loadSettings } from "../src/config/settings.js"
 import { createTelegramAgentBot } from "../src/telegram/bot.js"
+import { seedLegacyPolicy } from "./helpers/legacy-policy.js"
 
 const cleanup: (() => void)[] = []
 afterEach(() => {
@@ -48,7 +49,7 @@ it.each([2, 3])(
     const policy = store.snapshot().policy
     policy.privateUsers = [7]
     policy.groups = [-100]
-    policy.chats["-100"] = { ...inherited, enabled: false }
+    policy.pausedChatIds = [-100]
     store.save(policy, 1, "7")
     store.applied(2, true)
     const session = store.createSession("7")
@@ -59,13 +60,22 @@ it.each([2, 3])(
       .prepare("INSERT INTO access_reviews VALUES (?,?,?,?,?)")
       .run("fixture-review", 2, "7", 1, JSON.stringify([{ id: -100, decision: "retain-denial" }]))
     store.db.prepare("INSERT INTO imports VALUES (?,?)").run("fixture-import", '{"accepted":1}')
-    store.db.exec(`PRAGMA user_version=${version}`)
     const before = store.snapshot()
     const audit = store.listAudit(0)
+    seedLegacyPolicy(store)
+    store.db.exec(`PRAGMA user_version=${version}`)
     const reopened = new AdminStore(file, 7)
     try {
-      expect(reopened.snapshot()).toEqual(before)
-      expect(reopened.listAudit(0)).toEqual(audit)
+      expect(reopened.snapshot()).toEqual({
+        ...before,
+        revision: before.revision + 1,
+        epoch: before.epoch + 1,
+        status: "pending",
+      })
+      expect(reopened.listAudit(0)).toEqual([
+        expect.objectContaining({ operation: "settings.shared-policy" }),
+        ...audit,
+      ])
       expect(reopened.session(session.value)).toBeDefined()
       expect(reopened.db.prepare("SELECT id FROM passkeys").get()).toMatchObject({
         id: "credential-fixture",
@@ -76,6 +86,8 @@ it.each([2, 3])(
       expect(
         reopened.db.prepare("SELECT report FROM imports WHERE name='fixture-import'").get(),
       ).toMatchObject({ report: '{"accepted":1}' })
+      expect(reopened.allows(7)).toBe(false)
+      reopened.applied(before.revision + 1, true)
       expect(reopened.allows(7)).toBe(true)
       expect(reopened.allows(-100)).toBe(false)
       expect(reopened.allows(-200)).toBe(false)
@@ -157,6 +169,6 @@ it("approves only the link's chat without expanding capability ceilings or sende
   store.applied(2, true)
   expect(store.allows(7)).toBe(true)
   expect(store.allows(-100)).toBe(false)
-  expect(effectivePolicy(store.snapshot().policy, 7).tools).toEqual([])
+  expect(effectivePolicy(store.snapshot().policy).tools).toEqual([])
   expect(() => access.approve(token, "http://localhost:17465", 2, "7")).toThrow("no longer valid")
 })

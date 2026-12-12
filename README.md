@@ -25,9 +25,11 @@ Bot-owned shared runtime resources stay at the repository root:
 - `instructions/SOUL.md`: bot persona and runtime context inserted into the template.
 - `skills/`: Bot-owned Agent Skills; package-specific Pi skills live in their owning package's `skills/` directory.
 - `.events` and `.telegramagent`: ignored runtime state.
-- `.env`: ignored credentials and Telegram authorization; copy it from `.env.example`. Bot credentials and the required administrator ID remain bootstrap settings. The required `BOT_ADMIN_ID` configures the [administration WebUI](docs/admin-webui.md) at `http://localhost:17465`. `ADMIN_ORIGIN` selects an HTTPS origin for remote access; `ADMIN_HOST` and `ADMIN_PORT` change the backend binding. Persisted policies are the only source of chat authorization; new databases deny all chats until approval. The coding sandbox uses [QEMU](docs/gondolin-sandbox.md#vm-backend). Other runtime limits remain fixed.
+- `.env`: ignored credentials and startup settings; copy it from `.env.example`. Bot credentials and the required administrator ID remain bootstrap settings. The required `BOT_ADMIN_ID` configures the [administration WebUI](docs/admin-webui.md) at `http://localhost:17465`. `ADMIN_ORIGIN` selects an HTTPS origin for remote access; `ADMIN_HOST` and `ADMIN_PORT` change the backend binding. The saved SQLite policy is the only source of chat authorization; new databases deny all chats until approval. The coding sandbox uses [QEMU](docs/gondolin-sandbox.md#vm-backend). Other runtime limits remain fixed.
 
 ## TypeScript bot
+
+**Upgrading an existing installation?** Follow the [admin schema v6 upgrade and recovery procedure](docs/admin-webui.md#upgrade-to-admin-schema-v6) before starting the new image. Drain work and replies first. The migration invalidates pending work under the old policy and can pause approved chats.
 
 Run the primary TypeScript bot with Docker Compose from the repository root:
 
@@ -50,7 +52,9 @@ Production coding tools, including CodeMode calls, use disposable Gondolin micro
 
 See [WebUI setup, passkey login, permissions, and recovery](docs/admin-webui.md). The backend defaults to loopback port `17465`, selected after checking `listenr`. Use `docker compose up -d --build`, then send `/admin` to get the local passkey setup URL. For remote access, set `ADMIN_ORIGIN` and use an existing HTTPS reverse proxy. By default, `compose.yaml` publishes only loopback port `17465`, not port 443.
 
-Send `/allow` in a private chat or group to request access. The administrator opens the returned link, signs in with a Passkey, and explicitly approves the displayed chat. Localhost links must open on the Sumire host. The database controls chat access; environment allowlists do not grant access.
+Set the bot model and thinking level once in **Providers & models**. Review **Tool permissions** (including MCP servers) and **Skills** before approving access. All approved, unpaused Telegram chats use these settings. Sessions, histories, workspaces, and MCP connections stay separate. The bot does not choose a model from credentials or old sessions.
+
+Use **Chats** to approve, pause, resume, or revoke access by Telegram ID. Alternatively, send `/allow` in a private chat or group to request access. The administrator opens the returned link, signs in with a Passkey, and explicitly approves the displayed chat. Confirming a paused chat resumes it. Localhost links must open on the Sumire host. The database controls chat access; environment allowlists do not grant access.
 
 For opt-in hosting of interactive Three.js projects, see [Three.js project publishing](docs/admin-webui.md#threejs-project-publishing). It uses a separate display domain and does not change the JSON scene viewer.
 

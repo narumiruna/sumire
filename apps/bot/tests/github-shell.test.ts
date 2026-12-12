@@ -237,9 +237,7 @@ for (const tool of ["bash", "codemode"] as const) {
         }
         if (outcome.startsWith("revoked")) {
           const state = store.snapshot()
-          state.policy.defaults.tools = (state.policy.defaults.tools ?? []).filter(
-            (name) => name !== "bash",
-          )
+          state.policy.tools = state.policy.tools.filter((name) => name !== "bash")
           store.save(state.policy, state.revision, "7")
           store.applied(store.snapshot().revision, true)
         }

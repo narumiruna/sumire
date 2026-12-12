@@ -48,8 +48,9 @@ the tab does not cancel admitted work. To withdraw the grant, select **Cancel an
 
 Model execution requires:
 
-- A successfully applied policy revision, an enabled provider, an allowed shared-default
-  physical model, and a compatible thinking level. There is no fallback provider or model.
+- A successfully applied policy revision, an enabled provider, and the allowed **Bot model**
+  and compatible **Thinking level** selected in **Providers & models**. These settings are
+  shared with Telegram and GitHub replies. There is no fallback provider or model.
 - An image-capable model for image feedback, including on resume.
 - An HTTPS endpoint. Requests to custom providers also validate public addresses and reject
   redirects. The worker blocks plain HTTP endpoints as unavailable. Use HTTPS and make a
@@ -171,6 +172,9 @@ queued until the phase-two worker runs again.
 
 For rollback, cancel active analyses and confirm their terminal status before stopping the
 service, then roll back bot/admin/core together. A mere shutdown preserves pending jobs.
+When crossing [admin schema v6](admin-webui.md#failed-upgrade-or-rollback), restore the
+matching pre-upgrade state with the older image; the additive issue tables do not make
+that image compatible with v6.
 Older builds do not run the issue worker or remove native files. Retained cleanup receipts
 are processed on a future upgrade; an administrator must handle private retention separately
 if permanently staying on an older build. Do not restore a stale settings database to roll

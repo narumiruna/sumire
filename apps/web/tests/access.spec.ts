@@ -1,20 +1,12 @@
 import { generateKeyPairSync } from "node:crypto"
+import { initialPolicy } from "@narumitw/sumire-policy"
 import { expect, type Page, test } from "@playwright/test"
 import { openChatAccess } from "./admin-fixture.js"
 
 const token = "a".repeat(64)
-const policy = {
-  tools: [],
-  servers: [],
-  models: [],
-  providers: [],
-  defaults: { tools: [], servers: [], models: [], model: null, thinking: "off" },
-  privateUsers: [42],
-  groups: [],
-  chats: {},
-}
-async function fixture(page: Page, signedIn = true) {
-  let revision = 1
+const policy = { ...initialPolicy(), privateUsers: [42] }
+async function fixture(page: Page, signedIn = true, paused = false) {
+  let revision = paused ? 2 : 1
   let status = "applied"
   let approved = false
   let valid = true
@@ -82,7 +74,11 @@ async function fixture(page: Page, signedIn = true) {
         revision,
         applied: status === "applied" ? revision : revision - 1,
         status,
-        policy: { ...policy, groups: approved ? [-100] : [] },
+        policy: {
+          ...policy,
+          groups: approved || paused ? [-100] : [],
+          pausedChatIds: paused && !approved ? [-100] : [],
+        },
       },
       "/api/inventory": { tools: [], providers: [], mcp: [] },
       "/api/chats": [],
@@ -183,6 +179,41 @@ test("retains a fragment request through reload and virtual Passkey sign-in, the
   expect(await page.evaluate(() => sessionStorage.length)).toBe(0)
 })
 
+test("a paused chat requires explicit confirmation of immediate reactivation", async ({ page }) => {
+  const f = await fixture(page, true, true)
+  await page.goto(`/#allow=${token}`)
+  const confirmation = page.getByRole("button", { name: "Approve chat", exact: true })
+  await expect(confirmation).toHaveAccessibleDescription(/resume this paused chat.*immediately/)
+  await expect(page.getByRole("row").filter({ hasText: "-100" })).toContainText("Saved: Paused")
+  expect(f.state().approvals).toBe(0)
+  await confirmation.click()
+  await expect(page.getByRole("row").filter({ hasText: "-100" })).toContainText("Saved: Enabled")
+  await expect(confirmation).toHaveCount(0)
+  expect(f.state().approvals).toBe(1)
+})
+
+test("a newer approval request cannot resume a chat using stale access information", async ({
+  page,
+}) => {
+  const f = await fixture(page, true, true)
+  await page.route(
+    "**/api/settings",
+    (route) =>
+      route.fulfill({
+        json: { revision: 1, applied: 1, status: "applied", policy },
+      }),
+    { times: 1 },
+  )
+  await page.goto(`/#allow=${token}`)
+  const confirmation = page.getByRole("button", { name: "Approve chat", exact: true })
+  await expect(confirmation).toBeDisabled()
+  await expect(confirmation).toHaveAccessibleDescription(/Settings changed/)
+  await page.getByRole("button", { name: "Reload request", exact: true }).click()
+  await expect(confirmation).toBeEnabled()
+  await expect(confirmation).toHaveAccessibleDescription(/resume this paused chat/)
+  expect(f.state().approvals).toBe(0)
+})
+
 test("removes environment import controls and shows retained read-only history on Audit", async ({
   page,
 }) => {
@@ -245,29 +276,29 @@ test("shows known chat names beside access IDs and keeps unnamed IDs usable", as
   })
   await page.goto("/")
   await openChatAccess(page)
-  const users = page.getByRole("group", { name: "Private-message access", exact: true })
-  await expect(users.getByRole("row").filter({ hasText: "Alice" })).toContainText("42")
-  await expect(users.getByRole("row").filter({ hasText: "43" })).toHaveText(
-    "Unnamed private user43ApprovedRevoke access",
+  const table = page.getByRole("table", { name: "Chat access", exact: true })
+  await expect(table.getByRole("rowheader")).toHaveCount(4)
+  await expect(table.getByRole("row").filter({ hasText: "Alice" })).toContainText("42")
+  await expect(table.getByRole("row").filter({ hasText: "43" })).toContainText(
+    "Unnamed chat43Private",
   )
-  const groups = page.getByRole("group", { name: "Group and channel access", exact: true })
-  await expect(groups.getByRole("row").filter({ hasText: "-100" })).toContainText(
+  await expect(table.getByRole("row").filter({ hasText: "-100" })).toContainText(
     "<img src=x onerror=alert(1)>",
   )
-  await expect(groups.getByRole("row").filter({ hasText: "-200" })).toHaveText(
-    "Unnamed group-200ApprovedRevoke access",
+  await expect(table.getByRole("row").filter({ hasText: "-200" })).toContainText(
+    "Unnamed chat-200Group",
   )
-  await expect(users.locator("img")).toHaveCount(0)
-  await expect(groups.locator("img")).toHaveCount(0)
-  await users.getByRole("button", { name: "Revoke access for ID 42", exact: true }).click()
-  const revoked = users.getByRole("row").filter({ hasText: "Alice" })
+  await expect(table.locator("img")).toHaveCount(0)
+  await table.getByRole("button", { name: "Revoke access for ID 42", exact: true }).click()
+  const revoked = table.getByRole("row").filter({ hasText: "Alice" })
   await expect(revoked).toContainText("42")
-  await expect(revoked.getByText("Pending revocation", { exact: true })).toBeVisible()
+  await expect(revoked.getByText("Saved: Enabled", { exact: true })).toBeVisible()
+  await expect(revoked.getByText("Draft: Revoked", { exact: true })).toBeVisible()
   await expect(
     revoked.getByRole("button", { name: "Revoke access for ID 42", exact: true }),
   ).toHaveCount(0)
   await expect(
-    revoked.getByRole("button", { name: "Undo revocation for 42", exact: true }),
+    revoked.getByRole("button", { name: "Undo changes for ID 42", exact: true }),
   ).toBeVisible()
 })
 

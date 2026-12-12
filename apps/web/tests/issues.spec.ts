@@ -91,7 +91,7 @@ async function fixture(page: Page, pageSize = Infinity) {
 }
 
 function sampleIssue(id: number, title: string, overrides: Partial<Issue> = {}): Issue {
-  const section = overrides.section ?? "Defaults"
+  const section = overrides.section ?? "Model Providers"
   const updatedAt = Date.UTC(2025, 1, 7, 14, 15)
   return {
     id,
@@ -595,7 +595,7 @@ for (const width of [1440, 390]) {
   }, testInfo) => {
     await page.setViewportSize({ width, height: 900 })
     const state = await fixture(page)
-    await navigate(page, "Defaults")
+    await navigate(page, "Model Providers")
     const dialog = await textFeedback(page, "讓模型選擇器更清楚 <script>alert(1)</script>")
     await dialog.getByRole("button", { name: "送出回饋", exact: true }).click()
     await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible()
@@ -607,7 +607,7 @@ for (const width of [1440, 390]) {
     await expect(page.locator(".issue-description")).toContainText("<script>alert(1)</script>")
     expect(state.submissions).toHaveLength(1)
     expect(state.submissions[0]?.source).toEqual({
-      section: "Defaults",
+      section: "Model Providers",
       viewport: { width, height: 900 },
     })
     expect(Object.keys(state.submissions[0] ?? {}).sort()).toEqual([

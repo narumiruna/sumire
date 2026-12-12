@@ -1,18 +1,18 @@
 import { generateKeyPairSync } from "node:crypto"
-import { effectivePolicy, inherited } from "@narumitw/sumire-policy"
+import type { Chat } from "@narumitw/sumire-contracts"
+import type { Policy } from "@narumitw/sumire-policy"
 import { expect, type Page, type Route, test } from "@playwright/test"
 import {
+  basePolicy,
   closeConnectionEditor,
-  openChatAccess,
-  openChatConfiguration,
+  navigate as navigateSection,
   openConnectionEditor,
-  openDirectoryFilters,
   openDisclosure,
-  openGlobalLimits,
+  openProviderDetail,
   sectionLabel,
 } from "./admin-fixture.js"
 
-function chatResponse(route: Route, chats: { id: number; name: string; type: string }[]) {
+function chatResponse(route: Route, chats: Chat[]) {
   const url = new URL(route.request().url())
   const id = url.searchParams.get("id")
   if (id !== null) return route.fulfill({ json: chats.filter((chat) => String(chat.id) === id) })
@@ -25,25 +25,7 @@ function chatResponse(route: Route, chats: { id: number; name: string; type: str
   })
 }
 
-const policy = {
-  githubNotifications: { allowedUsernames: [] },
-  skills: [],
-  tools: ["read_url_content"],
-  servers: [],
-  models: ["fixture/test"],
-  defaults: {
-    skills: [],
-    tools: ["read_url_content"],
-    servers: [],
-    models: ["fixture/test"],
-    model: "fixture/test",
-    thinking: "off",
-  },
-  privateUsers: [42],
-  groups: [],
-  chats: {},
-  providers: [],
-}
+const policy: Policy = { ...basePolicy, groups: [] }
 const inventory = {
   tools: ["read_url_content", "bash"],
   builtInTools: ["read_url_content", "bash"],
@@ -69,39 +51,18 @@ const inventory = {
   mcp: [],
 }
 async function navigate(page: Page, name: string, provider = "fixture") {
-  if (name === "Access") return openChatAccess(page)
-  await expect(
-    page.getByRole("complementary", { name: "Administration navigation", exact: true }),
-  ).toBeVisible()
-  const link = page.getByRole("link", {
-    name: sectionLabel(name),
-    exact: true,
-  })
-  const menu = page.getByRole("button", { name: /Sections ·/ })
-  if (!(await link.isVisible()) && (await menu.isVisible())) await menu.click()
-  await link.click()
-  if (name === "Tool permissions") await openGlobalLimits(page)
+  await navigateSection(page, name)
   if (name === "Model Providers") {
-    const manage = page.getByRole("button", { name: `Manage provider ${provider}`, exact: true })
-    if (await manage.isVisible()) await manage.click()
-    else if (await page.getByRole("button", { name: "Add provider", exact: true }).isVisible()) {
-      await page.getByRole("button", { name: "Add provider", exact: true }).click()
-      await page.getByRole("button", { name: `Set up provider ${provider}`, exact: true }).click()
-    }
+    await openProviderDetail(page, provider)
     await expect(page.getByRole("heading", { name: "Connection", exact: true })).toBeVisible()
     if (await page.locator(".provider-authentication").count())
       await openDisclosure(page, "Authentication")
   }
   if (name === "MCP connections") await openConnectionEditor(page)
-  if (name === "Defaults") {
-    if ((await page.locator("#default-models-options").locator("..").getAttribute("open")) === null)
-      await page.locator("#default-models-options").click()
-    await openDisclosure(page, "Advanced actions")
-  }
   if (name === "Audit") await openDisclosure(page, "Filters")
   if (name === "Tool permissions") {
     await openDisclosure(page, "Approve an exact tool name")
-    await openDisclosure(page, "Permission rules and inheritance")
+    await openDisclosure(page, "Permission rules")
     await page.getByRole("button", { name: "Expand all", exact: true }).click()
   }
 }
@@ -109,9 +70,51 @@ async function openMcpJson(page: Page) {
   if (!(await page.getByLabel("Server configuration JSON").isVisible()))
     await page.getByText("Advanced server configuration JSON", { exact: true }).click()
 }
-async function setup(page: Page, signedIn = true) {
+function accessTable(page: Page) {
+  return page.getByRole("table", { name: "Chat access", exact: true })
+}
+
+function accessRow(page: Page, id: number) {
+  return accessTable(page)
+    .getByRole("row")
+    .filter({ has: page.getByText(String(id), { exact: true }) })
+}
+
+function botModel(page: Page) {
+  return page.getByRole("combobox", { name: "Bot model", exact: true })
+}
+
+function thinkingLevel(page: Page) {
+  return page.getByRole("combobox", { name: "Thinking level", exact: true })
+}
+
+async function confirmSettings(page: Page) {
+  const saving = page.waitForRequest(
+    (r) => r.url().endsWith("/api/settings") && r.method() === "PUT",
+  )
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Save changes", exact: true })
+    .click()
+  return (await saving).postDataJSON()
+}
+
+async function setup(
+  page: Page,
+  {
+    path = "/",
+    signedIn = true,
+    initial = {},
+    chats = [{ id: 42, name: "Fixture chat", type: "private" }],
+  }: {
+    path?: string
+    signedIn?: boolean
+    initial?: Partial<Policy>
+    chats?: Chat[]
+  } = {},
+) {
   let revision = 1
-  let saved: unknown = structuredClone(policy)
+  let saved = { ...policy, ...initial }
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url())
     let data: unknown = {}
@@ -130,7 +133,7 @@ async function setup(page: Page, signedIn = true) {
       data = { revision, applied: revision, status: "applied", policy: saved }
     } else if (url.pathname === "/api/inventory") data = inventory
     else if (url.pathname === "/api/chats") {
-      await chatResponse(route, [{ id: 42, name: "Fixture chat", type: "private" }])
+      await chatResponse(route, chats)
       return
     } else if (url.pathname === "/api/audit") data = []
     else if (url.pathname === "/api/providers/fixture/credential") {
@@ -140,61 +143,44 @@ async function setup(page: Page, signedIn = true) {
     }
     await route.fulfill({ json: data })
   })
-  await page.goto("/")
+  await page.goto(path)
 }
 for (const width of [1440, 390]) {
-  test(`keeps setup and scoped policy actions clear at ${width}px`, async ({ page }, testInfo) => {
+  test(`shows one responsive access table with full IDs and pending actions at ${width}px`, async ({
+    page,
+  }, testInfo) => {
     await page.setViewportSize({ width, height: 900 })
-    await setup(page)
-    await page.route("**/api/inventory", (route) =>
-      route.fulfill({
-        json: {
-          ...inventory,
-          providers: [{ ...inventory.providers[0], configured: false }],
-        },
-      }),
-    )
-    await page.route("**/api/chats?*", (route) =>
-      chatResponse(route, [
+    await setup(page, {
+      initial: { groups: [-1001234567890] },
+      chats: [
         { id: 42, name: "Fixture chat", type: "private" },
         { id: -1001234567890, name: "", type: "supergroup" },
-      ]),
-    )
-    await page.reload()
+        { id: -200, name: "Unapproved channel", type: "channel" },
+      ],
+    })
     await expect(page.getByRole("region", { name: "Pending changes", exact: true })).toHaveCount(0)
     await expect(
       page.getByRole("button", { name: "Review and save changes", exact: true }),
     ).toHaveCount(0)
-    const row = page
-      .getByRole("list", { name: "Chats on this page" })
-      .locator(".directory-chat")
-      .last()
-    await expect(row).toHaveAttribute("aria-label", "Unnamed supergroup · -1001234567890")
-    await expect(row.locator(".directory-chat-meta")).toHaveCount(0)
-    if (width > 850)
-      expect((await page.locator(".chat-directory").boundingBox())?.width).toBeGreaterThanOrEqual(
-        290,
-      )
-    await page.locator(".directory-chat").filter({ hasText: "Fixture chat" }).first().click()
-    const status = page.getByRole("region", { name: "Chat setup status" })
-    await expect(status).toContainText("Setup required")
-    await page.locator(".setup-details > summary").click()
-    await expect(page.locator(".setup-details")).toContainText("This chat is approved by policy.")
-    await expect(page.locator(".setup-details")).toContainText("Runtime availability is unchecked")
-    await expect(status.getByRole("button", { name: "Configure authentication" })).toBeVisible()
+    const table = accessTable(page)
+    await expect(table).toBeVisible()
+    await expect(page.getByRole("table")).toHaveCount(1)
+    await expect(table.locator('th[scope="col"]')).toHaveCount(4)
+    await expect(table.getByRole("row")).toHaveCount(3)
+    await expect(accessRow(page, 42)).toContainText("Fixture chat")
+    await expect(accessRow(page, -1001234567890)).toContainText(/supergroup/i)
+    await expect(table).not.toContainText("Unapproved channel")
+    await expect(page.getByRole("tablist")).toHaveCount(0)
+    await expect(page.getByRole("combobox", { name: /model|thinking/i })).toHaveCount(0)
+    const input = await page.getByRole("textbox", { name: "Telegram ID to approve" }).boundingBox()
+    const tableBox = await table.boundingBox()
+    if (!input || !tableBox) throw new Error("Missing access form or table")
+    expect(input.y + input.height).toBeLessThanOrEqual(tableBox.y)
+    await page.screenshot({ path: testInfo.outputPath(`access-${width}.png`), fullPage: true })
+    await accessRow(page, 42).getByRole("button", { name: "Revoke access for ID 42" }).click()
     await expect(
-      status.getByText("Model authentication is not configured.", { exact: true }),
-    ).toHaveCount(1)
-    const statusBox = await status.boundingBox()
-    const tabsBox = await page.getByRole("tablist").boundingBox()
-    if (!statusBox || !tabsBox) throw new Error("Missing status or tabs geometry")
-    expect(statusBox.y + statusBox.height).toBeLessThanOrEqual(tabsBox.y)
-    await page.screenshot({ path: testInfo.outputPath(`setup-${width}.png`), fullPage: true })
-    await page.getByRole("button", { name: "Manage access", exact: true }).click()
-    await page
-      .getByRole("tabpanel", { name: "Access", exact: true })
-      .getByRole("button", { name: "Revoke access", exact: true })
-      .click()
+      accessRow(page, 42).getByRole("button", { name: "Undo changes for ID 42" }),
+    ).toBeVisible()
     const bar = page.getByRole("region", { name: "Pending changes", exact: true })
     await expect(bar).toContainText("1 unsaved change")
     await bar.scrollIntoViewIfNeeded()
@@ -206,37 +192,32 @@ for (const width of [1440, 390]) {
   })
 }
 
-test("keeps the selected tab coherent when switching chats and supports tab keys", async ({
-  page,
-}) => {
-  await setup(page)
-  await page.route("**/api/chats?*", (route) =>
-    chatResponse(route, [
-      { id: 42, name: "Fixture chat", type: "private" },
-      { id: -100, name: "Other chat", type: "supergroup" },
-    ]),
-  )
-  await page.reload()
+test("operates row controls by keyboard without submitting policy changes", async ({ page }) => {
+  await setup(page, { initial: { groups: [-100], pausedChatIds: [-100] } })
   const writes: string[] = []
   page.on("request", (request) => {
     if (request.method() !== "GET") writes.push(request.url())
   })
-  await page.locator(".directory-chat").filter({ hasText: "Fixture chat" }).first().click()
-  await page.getByRole("tab", { name: "Access", exact: true }).click()
-  await page.getByRole("button", { name: "Back to chat directory", exact: true }).click()
-  await page.locator(".directory-chat").filter({ hasText: "Other chat" }).first().click()
-  await expect(page.getByRole("tab", { name: "Access", exact: true })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  )
-  await expect(page.getByRole("tabpanel")).toHaveCount(1)
-  await expect(page.getByRole("tabpanel")).toContainText("Group and channel access")
-  await page.getByRole("tab", { name: "Access", exact: true }).focus()
-  await page.keyboard.press("End")
-  await expect(page.getByRole("tab", { name: "History", exact: true })).toBeFocused()
-  await expect(page.getByRole("tabpanel", { name: "History", exact: true })).toBeVisible()
-  await page.keyboard.press("Home")
-  await expect(page.getByRole("tabpanel", { name: "Overview", exact: true })).toBeVisible()
+  const pause = page.getByRole("button", { name: "Pause ID 42", exact: true })
+  const resume = page.getByRole("button", { name: "Resume ID -100", exact: true })
+  await pause.focus()
+  await page.keyboard.press("Enter")
+  await expect(
+    page.getByRole("button", { name: "Undo changes for ID 42", exact: true }),
+  ).toBeFocused()
+  await resume.focus()
+  await page.keyboard.press("Space")
+  await expect(
+    page.getByRole("button", { name: "Undo changes for ID -100", exact: true }),
+  ).toBeFocused()
+  await page.getByRole("button", { name: "Undo changes for ID 42" }).press("Enter")
+  await expect(pause).toBeVisible()
+  await expect(
+    accessRow(page, -100).getByRole("button", { name: "Undo changes for ID -100" }),
+  ).toBeVisible()
+  await page.getByRole("button", { name: "Undo changes for ID -100" }).press("Space")
+  await expect(resume).toBeVisible()
+  await expect(page.getByRole("region", { name: "Pending changes", exact: true })).toHaveCount(0)
   expect(writes).toEqual([])
 })
 
@@ -264,12 +245,10 @@ test("provider workflow separates local authentication from model saving", async
   await expect(page.getByText("Model availability is unverified.", { exact: false })).toBeVisible()
   await chooseModel(page)
   await expect(
-    page.getByRole("button", { name: "Save model availability", exact: true }),
+    page.getByRole("button", { name: "Add to allowed models", exact: true }),
   ).toBeEnabled()
-  await page.getByRole("button", { name: "Edit shared default", exact: true }).click()
-  await expect(
-    page.getByRole("combobox", { name: "Shared default model", exact: true }),
-  ).toBeVisible()
+  await page.getByRole("button", { name: "Edit bot model", exact: true }).click()
+  await expect(botModel(page)).toContainText("Test")
   await expect(page.locator("#save-status")).toContainText("Provider: Unsaved selection")
   await expect(page.getByRole("region", { name: "Pending changes", exact: true })).toContainText(
     "Unsubmitted editor draft",
@@ -277,102 +256,78 @@ test("provider workflow separates local authentication from model saving", async
   expect(writes).toEqual([])
 })
 
-test("chat tab clicks and contextual links select exactly one matching panel", async ({ page }) => {
-  await setup(page)
-  await page.locator(".directory-chat").filter({ hasText: "Fixture chat" }).first().click()
-  for (const name of ["Model & Tools", "Access", "History", "Overview"]) {
-    await page.getByRole("tab", { name, exact: true }).click()
-    await expect(page.getByRole("tab", { name, exact: true })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    )
-    await expect(page.getByRole("tabpanel")).toHaveCount(1)
-    await expect(page.getByRole("tabpanel", { name, exact: true })).toBeVisible()
-  }
-  await page.getByRole("button", { name: "Manage access", exact: true }).click()
-  await expect(page.getByRole("tab", { name: "Access", exact: true })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  )
-  await expect(page.getByRole("tabpanel", { name: "Access", exact: true })).toBeVisible()
-  await page.getByRole("tab", { name: "Overview", exact: true }).click()
-  await page.getByRole("button", { name: "Change model", exact: true }).click()
-  await expect(page.getByRole("tabpanel", { name: "Model & Tools", exact: true })).toBeVisible()
-})
-
-test("shows the model conflict beside its allowed list", async ({ page }) => {
-  await setup(page)
-  await navigate(page, "Defaults")
-  await page.getByRole("checkbox", { name: "fixture/test", exact: true }).uncheck()
-  await expect(page.getByRole("alert")).toContainText(
-    'Model "fixture/test" is not in Allowed models',
-  )
-  await page.getByRole("checkbox", { name: "fixture/test", exact: true }).check()
-  await expect(page.getByRole("alert")).toHaveCount(0)
-})
-
-test("stages inheritance for all chat overrides without changing access or enabled switches", async ({
+test("keeps provider setup on the shared model page and opens authentication without saving", async ({
   page,
 }) => {
   await setup(page)
-  const inherited = {
-    tools: null,
-    skills: null,
-    servers: null,
-    models: null,
-    model: null,
-    thinking: null,
-  }
-  const original = {
-    ...structuredClone(policy),
-    groups: [-100],
-    chats: {
-      "42": { ...inherited, tools: [], model: "fixture/test", enabled: true },
-      "-100": { ...inherited, models: [], thinking: "high", enabled: false },
-      "999": { ...inherited, servers: [], skills: [], enabled: true },
-    },
-  }
-  let saved = structuredClone(original)
-  let writes = 0
-  await page.route("**/api/settings", async (route) => {
-    if (route.request().method() === "PUT") {
-      saved = route.request().postDataJSON().policy
-      writes++
-    }
-    await route.fulfill({
-      json: { revision: 1 + writes, applied: 1 + writes, status: "applied", policy: saved },
-    })
-  })
-  await page.reload()
-  await navigate(page, "Defaults")
-  const bulk = page.getByRole("button", {
-    name: "Reset all chats to inherit defaults",
-    exact: true,
-  })
-  await bulk.click()
-  await expect(page.getByRole("alertdialog")).toContainText(
-    "3 chats have explicit overrides in the policy draft.",
+  await page.route("**/api/inventory", (route) =>
+    route.fulfill({
+      json: { ...inventory, providers: [{ ...inventory.providers[0], configured: false }] },
+    }),
   )
-  await page.getByRole("button", { name: "Cancel", exact: true }).click()
+  await page.reload()
+  await navigateSection(page, "Model Providers")
+  const setupRegion = page.getByRole("region", { name: "Bot model setup", exact: true })
+  await expect(setupRegion).toContainText("Authentication required")
+  await setupRegion.getByRole("button", { name: "Configure provider", exact: true }).click()
   await expect(
-    page.getByRole("button", { name: "Review and save changes", exact: true }),
-  ).toHaveCount(0)
-  await bulk.click()
-  await page.getByRole("button", { name: "Stage reset of all chat overrides", exact: true }).click()
-  expect(writes).toBe(0)
-  await expect(bulk).toBeDisabled()
-  await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
-  await page.getByRole("button", { name: "Save changes", exact: true }).click()
-  await expect(page.getByText("Settings saved and applied.", { exact: true })).toBeVisible()
-  expect(writes).toBe(1)
-  expect(saved).toEqual({
-    ...original,
-    chats: {
-      "42": { ...inherited, enabled: true },
-      "-100": { ...inherited, enabled: false },
-      "999": { ...inherited, enabled: true },
-    },
+    page.getByRole("button", { name: "Configure authentication", exact: true }),
+  ).toBeVisible()
+  await expect(page.getByRole("region", { name: "Pending changes", exact: true })).toHaveCount(0)
+})
+
+test("removing the current model clears thinking and does not select another allowed model", async ({
+  page,
+}) => {
+  await setup(page, {
+    initial: { models: ["fixture/test", "fixture/other"], thinking: "low" },
   })
+  await navigateSection(page, "Model Providers")
+  const models = page.locator("#model-availability")
+  await models.getByRole("checkbox", { name: "fixture/test", exact: true }).uncheck()
+  await expect(models.getByRole("checkbox", { name: "fixture/other", exact: true })).toBeChecked()
+  await expect(botModel(page)).not.toContainText(/Test|Other/)
+  await expect(thinkingLevel(page)).toContainText("off")
+  await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
+  await expect(page.getByRole("alertdialog")).toContainText("fixture/test")
+  expect(await confirmSettings(page)).toEqual({
+    revision: 1,
+    policy: { ...policy, model: null, models: ["fixture/other"], thinking: "off" },
+  })
+})
+
+test("one review saves bot and tool settings while preserving every access state", async ({
+  page,
+}) => {
+  const initial: Policy = { ...policy, groups: [-100], pausedChatIds: [-100] }
+  await setup(page, { initial })
+  let writes = 0
+  page.on("request", (request) => {
+    if (request.method() !== "GET") writes++
+  })
+  await navigate(page, "Tool permissions")
+  await page.getByRole("checkbox", { name: "Allow tool bash", exact: true }).check()
+  await navigateSection(page, "Model Providers")
+  await thinkingLevel(page).click()
+  await page.getByRole("option", { name: "low", exact: true }).click()
+  const review = page.getByRole("button", { name: "Review and save changes", exact: true })
+  await review.click()
+  const dialog = page.getByRole("alertdialog")
+  await expect(dialog).toContainText("Thinking level")
+  await expect(dialog).toContainText("Authorized tools: 1 added, 0 removed")
+  await expect(dialog).not.toContainText(/override|inheritance/i)
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  expect(writes).toBe(0)
+  await review.click()
+  expect(await confirmSettings(page)).toEqual({
+    revision: 1,
+    policy: { ...initial, tools: ["read_url_content", "bash"], thinking: "low" },
+  })
+  await expect(review).toHaveCount(0)
+  expect(writes).toBe(1)
+  await navigate(page, "Chats")
+  await expect(page.getByRole("button", { name: "Resume ID -100", exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Pause ID 42", exact: true })).toBeVisible()
 })
 
 async function chooseProvider(page: Page) {
@@ -576,7 +531,7 @@ for (const transport of ["stdio", "http"]) {
 }
 
 test("unauthorized visitor sees only passkey sign-in", async ({ page }) => {
-  await setup(page, false)
+  await setup(page, { signedIn: false })
   await expect(page.getByRole("button", { name: "Sign in with passkey" })).toBeVisible()
   await expect(
     page.getByRole("button", { name: "Review and save changes", exact: true }),
@@ -586,7 +541,7 @@ test("registers and signs in with a browser passkey without Telegram Web Login",
   page,
   context,
 }) => {
-  await setup(page, false)
+  await setup(page, { signedIn: false })
   const localUrl = new URL(page.url())
   localUrl.hostname = "localhost"
   const origin = localUrl.origin
@@ -696,7 +651,7 @@ test("confirms MCP deletion, sends the saved revision, and refreshes inventory",
   await page.getByRole("menuitem", { name: "Delete obsolete", exact: true }).click()
   await expect(page.getByRole("alertdialog")).toContainText("inline credentials")
   await expect(page.getByRole("alertdialog")).toContainText(
-    "Referenced runtime values remain in Secrets & variables",
+    "Referenced values remain in Secrets & variables",
   )
   await page.getByRole("button", { name: "Cancel", exact: true }).click()
   expect(attempts).toBe(0)
@@ -723,113 +678,79 @@ test("edits private access and saves with a confirmation", async ({ page }) => {
   await navigate(page, "Access")
   await page.getByLabel("Telegram ID to approve").fill("43")
   await page.getByRole("button", { name: "Review approval" }).click()
-  await expect(page.getByRole("alertdialog")).toBeVisible()
-  await page.getByRole("button", { name: "Save changes" }).click()
+  await expect(page.getByRole("alertdialog")).toContainText("Private-message access: approve 43")
+  expect(await confirmSettings(page)).toEqual({
+    revision: 1,
+    policy: { ...policy, privateUsers: [42, 43] },
+  })
+  await expect(accessRow(page, 43).getByRole("button", { name: "Pause ID 43" })).toBeVisible()
   await expect(page.getByText("Settings saved and applied.", { exact: true })).toBeVisible()
 })
-test("shows inherited chat settings and supported thinking levels", async ({ page }) => {
-  await setup(page)
-  await page
-    .getByRole("list", { name: "Chats on this page" })
-    .locator(".directory-chat")
-    .first()
-    .click()
-  await openChatConfiguration(page)
-  await expect(page.getByRole("checkbox", { name: "Inherit default" }).first()).toBeChecked()
-  await page.getByRole("combobox", { name: "Thinking level", exact: true }).click()
-  await expect(page.getByRole("option", { name: "low", exact: true })).toBeVisible()
-  await expect(page.getByRole("option", { name: "high", exact: true })).toHaveCount(0)
-  await page.getByRole("option", { name: "low", exact: true }).click()
-  await expect(page.getByText(/\d+ unsaved changes?/).first()).toBeVisible()
-})
-for (const state of ["inherited", "empty", "globally unavailable", "disabled provider"] as const) {
-  test(`keeps raw model selections and shared effective values when ${state}`, async ({ page }) => {
-    await setup(page)
-    const selectedPolicy = {
-      ...policy,
-      models: state === "globally unavailable" ? [] : policy.models,
-      defaults: { ...policy.defaults, thinking: "low" as const },
-      providers: [{ id: "fixture", enabled: state !== "disabled provider", models: [] }],
-      chats: {
-        "42": {
-          ...inherited,
-          enabled: true,
-          model: "fixture/test",
-          models: state === "inherited" ? null : state === "empty" ? [] : ["fixture/test"],
-        },
-      },
-    }
-    await page.route("**/api/settings", (route) =>
-      route.fulfill({
-        json: { revision: 1, applied: 1, status: "applied", policy: selectedPolicy },
-      }),
-    )
-    await page.reload()
-    await page
-      .getByRole("list", { name: "Chats on this page" })
-      .locator(".directory-chat")
-      .first()
-      .click()
-    await openChatConfiguration(page)
-    const effective = effectivePolicy(selectedPolicy, 42)
-    const models = page.getByRole("group", { name: "Allowed models", exact: true })
-    await expect(
-      models.getByText(state === "inherited" ? "From shared defaults" : "This chat override", {
-        exact: true,
-      }),
-    ).toBeVisible()
-    await expect(
-      models.getByText(`Effective: ${effective.models.join(", ") || "None"}`, { exact: true }),
-    ).toBeVisible()
-    await expect(page.locator("#model-selection-source")).toContainText("This chat override")
-    await expect(page.locator("#model-selection-source")).toContainText(
-      `Effective model: ${effective.model ?? "No allowed model"}.`,
-    )
-    await expect(page.locator("#thinking-selection-source")).toContainText("From shared defaults")
-    await expect(page.locator("#thinking-selection-source")).toContainText(
-      `Effective thinking: ${effective.thinking}.`,
-    )
-    await expect(
-      page.getByRole("combobox", { name: "Chat model override", exact: true }),
-    ).toContainText("fixture/test")
-    if (state !== "empty" && state !== "inherited")
-      await expect(models.getByRole("checkbox", { name: /fixture\/test/ })).toBeChecked()
-    await expect(
-      page.getByRole("button", { name: "Review and save changes", exact: true }),
-    ).toHaveCount(0)
-  })
-}
 
-test("loads the saved bot provider, model, thinking level, and default state", async ({ page }) => {
-  await setup(page)
-  await page.route("**/api/settings", (route) =>
-    route.fulfill({
-      json: {
-        revision: 1,
-        applied: 1,
-        status: "applied",
-        policy: { ...policy, defaults: { ...policy.defaults, thinking: "low" } },
-      },
-    }),
-  )
-  await page.reload()
+test("stages a catalog model, then selects it for the bot in a single policy transaction", async ({
+  page,
+}) => {
+  await setup(page, { initial: { thinking: "low" } })
+  const writes: string[] = []
+  page.on("request", (request) => {
+    if (request.method() !== "GET") writes.push(new URL(request.url()).pathname)
+  })
+  await navigateSection(page, "Model Providers")
+  await botModel(page).click()
+  await expect(page.getByRole("option", { name: "Test", exact: true })).toBeVisible()
+  await expect(page.getByRole("option", { name: "Other model", exact: true })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await openProviderDetail(page)
+  await chooseModel(page)
+  await page.getByRole("button", { name: "Add to allowed models", exact: true }).click()
+  await expect(page.getByRole("alertdialog")).toHaveCount(0)
+  await expect(page.getByRole("button", { name: /^Model: / })).toHaveText(/Other model/)
+  await page.getByRole("button", { name: "Edit bot model", exact: true }).click()
+  await expect(botModel(page)).toContainText("Test")
+  await expect(thinkingLevel(page)).toContainText("low")
+  await expect(page.getByRole("checkbox", { name: "fixture/other", exact: true })).toBeChecked()
+  await botModel(page).click()
+  await page.getByRole("option", { name: "Other model", exact: true }).click()
+  await expect(thinkingLevel(page)).toContainText("off")
+  await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
+  const review = page.getByRole("alertdialog")
+  await expect(review).toContainText("Model: fixture/test → fixture/other")
+  await expect(review).toContainText("Add allowed model: fixture/other")
+  expect(writes).toEqual([])
+  expect(await confirmSettings(page)).toEqual({
+    revision: 1,
+    policy: { ...policy, model: "fixture/other", models: ["fixture/test", "fixture/other"] },
+  })
+  await expect(page.getByRole("button", { name: "Review and save changes" })).toHaveCount(0)
+  expect(writes).toEqual(["/api/settings"])
+})
+
+test("loads the saved provider, bot model, thinking level, and allowed models", async ({
+  page,
+}) => {
+  await setup(page, { initial: { thinking: "low" } })
   let mutations = 0
   page.on("request", (r) => {
     if (r.method() === "PUT") mutations++
   })
-  await navigate(page, "Model Providers")
+  await navigateSection(page, "Model Providers")
+  await expect(botModel(page)).toContainText("Test")
+  await expect(thinkingLevel(page)).toContainText("low")
+  await expect(page.getByRole("checkbox", { name: "fixture/test", exact: true })).toBeChecked()
+  await openProviderDetail(page)
   await expect(page.getByRole("heading", { name: "Fixture", exact: true })).toBeVisible()
   await expect(page.getByRole("button", { name: /^Model: / })).toHaveText(/Test/)
   await expect(page.getByRole("combobox", { name: "Thinking level" })).toHaveCount(0)
   await expect(page.getByRole("heading", { name: "Models", exact: true })).toBeVisible()
   await expect(
-    page.getByRole("button", { name: "Save model availability", exact: true }),
+    page.getByRole("button", { name: "Add to allowed models", exact: true }),
   ).toBeDisabled()
-  await expect(page.getByText("Shared model: fixture/test.", { exact: false })).toBeVisible()
-  await page.getByRole("button", { name: "Edit shared default", exact: true }).click()
-  await expect(
-    page.getByRole("combobox", { name: "Shared default thinking", exact: true }),
-  ).toContainText("low")
+  await expect(page.getByRole("region", { name: "Usage policy references" })).toContainText(
+    "Bot model: fixture/test. Allowed models from this provider: 1.",
+  )
+  await expect(page.getByRole("list", { name: "Explicit chat policy references" })).toHaveCount(0)
+  await page.getByRole("button", { name: "Edit bot model", exact: true }).click()
+  await expect(thinkingLevel(page)).toContainText("low")
   expect(mutations).toBe(0)
 })
 
@@ -845,11 +766,7 @@ test("updates untouched provider fields when saved settings are reloaded", async
   current = {
     ...policy,
     models: ["fixture/test", "fixture/other"],
-    defaults: {
-      ...policy.defaults,
-      models: ["fixture/test", "fixture/other"],
-      model: "fixture/other",
-    },
+    model: "fixture/other",
   }
   await page.getByRole("button", { name: "Refresh settings", exact: true }).click()
   await expect(page.getByRole("button", { name: /^Model: / })).toHaveText(/Other model/)
@@ -866,7 +783,7 @@ test("keeps a local preview on refresh and restores saved values on request", as
         revision: 2,
         applied: 2,
         status: "applied",
-        policy: { ...policy, defaults: { ...policy.defaults, thinking: "low" } },
+        policy: { ...policy, thinking: "low" },
       },
     }),
   )
@@ -876,104 +793,65 @@ test("keeps a local preview on refresh and restores saved values on request", as
   await expect(page.getByRole("button", { name: /^Model: / })).toHaveText(/Test/)
   await expect(page.getByRole("combobox", { name: "Thinking level" })).toHaveCount(0)
   await expect(page.getByRole("heading", { name: "Models", exact: true })).toBeVisible()
-  await page.getByRole("button", { name: "Edit shared default", exact: true }).click()
-  await expect(
-    page.getByRole("combobox", { name: "Shared default thinking", exact: true }),
-  ).toContainText("low")
+  await page.getByRole("button", { name: "Edit bot model", exact: true }).click()
+  await expect(thinkingLevel(page)).toContainText("low")
 })
 
-test("loads an existing chat model without creating a shared bot default", async ({ page }) => {
-  await setup(page)
-  const legacy = {
-    ...policy,
-    models: ["fixture/other"],
-    defaults: { ...policy.defaults, models: [], model: null },
-    chats: {
-      "42": {
-        ...policy.defaults,
-        enabled: true,
-        models: ["fixture/other"],
-        model: "fixture/other",
-      },
-    },
-  }
-  await page.route("**/api/settings", (route) =>
-    route.fulfill({ json: { revision: 1, applied: 1, status: "applied", policy: legacy } }),
-  )
-  await page.reload()
-  let mutations = 0
-  page.on("request", (r) => {
-    if (r.method() === "PUT") mutations++
+for (const models of [[], ["fixture/test"], ["fixture/test", "fixture/other"]]) {
+  test(`does not infer a bot model from ${models.length} allowed models or local credentials`, async ({
+    page,
+  }) => {
+    await setup(page, { initial: { model: null, models } })
+    let mutations = 0
+    page.on("request", (r) => {
+      if (r.method() !== "GET") mutations++
+    })
+    await navigateSection(page, "Model Providers")
+    await expect(botModel(page)).toContainText("Not configured")
+    await expect(thinkingLevel(page)).toBeDisabled()
+    await expect(thinkingLevel(page)).toContainText("off")
+    await expect(page.locator("#model-availability").getByRole("checkbox")).toHaveCount(
+      models.length,
+    )
+    await openProviderDetail(page)
+    await expect(page.getByRole("button", { name: /^Model: / })).toHaveText(/Choose model/)
+    await expect(page.getByRole("button", { name: "Add to allowed models" })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: "Review and save changes" })).toHaveCount(0)
+    expect(mutations).toBe(0)
   })
-  await navigate(page, "Model Providers")
-  await expect(page.getByRole("heading", { name: "Fixture", exact: true })).toBeVisible()
-  await expect(page.getByRole("button", { name: /^Model: / })).toHaveText(/Other model/)
-  await expect(page.getByRole("heading", { name: "Models", exact: true })).toBeVisible()
-  await expect(
-    page.getByText("Shared model: No reference to this provider.", { exact: false }),
-  ).toBeVisible()
-  await expect(
-    page
-      .getByRole("list", { name: "Explicit chat policy references", exact: true })
-      .getByRole("listitem"),
-  ).toContainText("Chat 42: model fixture/other")
-  expect(mutations).toBe(0)
-})
+}
 
-test("shows different chat models without choosing one as the shared default", async ({ page }) => {
-  await setup(page)
-  const next = {
-    ...policy,
-    models: ["fixture/test", "fixture/other"],
-    defaults: { ...policy.defaults, model: null },
-    chats: {
-      "42": { ...policy.defaults, enabled: true },
-      "43": {
-        ...policy.defaults,
-        enabled: true,
-        models: ["fixture/other"],
-        model: "fixture/other",
-      },
-    },
-  }
-  await page.route("**/api/settings", (route) =>
-    route.fulfill({ json: { revision: 1, applied: 1, status: "applied", policy: next } }),
-  )
-  await page.reload()
-  await navigate(page, "Model Providers")
-  await expect(page.getByRole("heading", { name: "Fixture", exact: true })).toBeVisible()
-  await expect(page.getByRole("button", { name: /^Model: / })).toHaveText(/Choose model/)
-  await expect(
-    page.getByText("Shared model: No reference to this provider.", { exact: false }),
-  ).toBeVisible()
-  await expect(
-    page
-      .getByRole("list", { name: "Explicit chat policy references", exact: true })
-      .getByRole("listitem"),
-  ).toHaveCount(2)
-  await expect(
-    page.getByRole("button", { name: /Save default model|Save model availability/ }),
-  ).toHaveCount(0)
+test("manages allowed models from multiple providers together without clearing the active selection", async ({
+  page,
+}) => {
+  await setup(page, { initial: { models: ["fixture/test", "missing/other"], thinking: "low" } })
+  await navigateSection(page, "Model Providers")
+  const models = page.locator("#model-availability")
+  await expect(models.getByRole("checkbox", { name: "fixture/test" })).toBeChecked()
+  const missing = models.getByRole("checkbox", { name: "missing/other" })
+  await expect(missing).toBeChecked()
+  await missing.uncheck()
+  await expect(botModel(page)).toContainText("Test")
+  await expect(thinkingLevel(page)).toContainText("low")
+  await page.getByRole("button", { name: "Review and save changes" }).click()
+  expect(await confirmSettings(page)).toEqual({
+    revision: 1,
+    policy: { ...policy, thinking: "low" },
+  })
 })
 
 test("retains an unavailable saved provider instead of choosing a configured replacement", async ({
   page,
 }) => {
-  await setup(page)
-  const next = {
-    ...policy,
-    models: ["missing/test"],
-    defaults: { ...policy.defaults, models: ["missing/test"], model: "missing/test" },
-  }
-  await page.route("**/api/settings", (route) =>
-    route.fulfill({ json: { revision: 1, applied: 1, status: "applied", policy: next } }),
-  )
-  await page.reload()
-  await navigate(page, "Model Providers", "missing")
+  await setup(page, { initial: { models: ["missing/test"], model: "missing/test" } })
+  await navigateSection(page, "Model Providers")
+  await expect(botModel(page)).toContainText("missing/test")
+  await expect(thinkingLevel(page)).toBeDisabled()
+  await openProviderDetail(page, "missing")
   await expect(page.getByRole("heading", { name: "missing", exact: true })).toBeVisible()
   await expect(page.getByText("The selected provider missing", { exact: false })).toBeVisible()
   await expect(
-    page.getByRole("button", { name: /Save default model|Save model availability/ }),
+    page.getByRole("button", { name: "Add to allowed models", exact: true }),
   ).toHaveCount(0)
 })
 
@@ -985,12 +863,10 @@ test("searches built-in catalogs and adds only the selected model", async ({ pag
   await chooseModel(page)
   await expect(page.getByText("No reasoning", { exact: true })).toBeVisible()
   await expect(page.getByRole("combobox", { name: "Thinking level" })).toHaveCount(0)
-  await page.getByRole("button", { name: /Save default model|Save model availability/ }).click()
-  const saving = page.waitForRequest(
-    (r) => r.url().endsWith("/api/settings") && r.method() === "PUT",
-  )
-  await page.getByRole("button", { name: "Save changes", exact: true }).click()
-  expect((await saving).postDataJSON()).toEqual({
+  await page.getByRole("button", { name: "Add to allowed models", exact: true }).click()
+  await expect(page.getByRole("alertdialog")).toHaveCount(0)
+  await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
+  expect(await confirmSettings(page)).toEqual({
     revision: 1,
     policy: { ...policy, models: ["fixture/test", "fixture/other"] },
   })
@@ -998,21 +874,17 @@ test("searches built-in catalogs and adds only the selected model", async ({ pag
   await expect(page.getByText("Settings saved and applied.", { exact: true })).toBeVisible()
 })
 
-test("sets default thinking only after explicit selection and confirmation", async ({ page }) => {
+test("sets bot thinking only after explicit selection and confirmation", async ({ page }) => {
   await setup(page)
-  await navigate(page, "Defaults")
-  await page.getByRole("combobox", { name: "Shared default thinking", exact: true }).click()
+  await navigateSection(page, "Model Providers")
+  await thinkingLevel(page).click()
   await expect(page.getByRole("option", { name: "high", exact: true })).toHaveCount(0)
   await page.getByRole("option", { name: "low", exact: true }).click()
   await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
   await expect(page.getByRole("alertdialog")).toContainText("Thinking level")
-  const saving = page.waitForRequest(
-    (r) => r.url().endsWith("/api/settings") && r.method() === "PUT",
-  )
-  await page.getByRole("button", { name: "Save changes", exact: true }).click()
-  expect((await saving).postDataJSON().policy).toEqual({
-    ...policy,
-    defaults: { ...policy.defaults, thinking: "low" },
+  expect(await confirmSettings(page)).toEqual({
+    revision: 1,
+    policy: { ...policy, thinking: "low" },
   })
 })
 
@@ -1043,21 +915,24 @@ test("opens a single API-key method directly and preserves model selection after
   await expect(page.getByLabel("API key", { exact: true })).toHaveValue("")
 })
 
-test("blocks credential and model saves while other policy edits are unsaved", async ({ page }) => {
+test("blocks credentials but allows staging models alongside pending tool changes", async ({
+  page,
+}) => {
   await setup(page)
   await navigate(page, "Tool permissions")
-  await page.getByRole("checkbox", { name: "Globally allow tool bash", exact: true }).check()
+  await page.getByRole("checkbox", { name: "Allow tool bash", exact: true }).check()
   await navigate(page, "Model Providers")
   await chooseProvider(page)
   await chooseModel(page)
   await expect(page.getByRole("button", { name: "Configure authentication" })).toBeDisabled()
-  await expect(
-    page.getByRole("button", { name: /Save default model|Save model availability/ }),
-  ).toBeDisabled()
+  await page.getByRole("button", { name: "Add to allowed models", exact: true }).click()
+  await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
+  const review = page.getByRole("alertdialog")
+  await expect(review).toContainText("Authorized tools: 1 added, 0 removed")
+  await expect(review).toContainText("Add allowed model: fixture/other")
+  await review.getByRole("button", { name: "Cancel", exact: true }).click()
   await navigate(page, "Tool permissions")
-  await expect(
-    page.getByRole("checkbox", { name: "Globally allow tool bash", exact: true }),
-  ).toBeChecked()
+  await expect(page.getByRole("checkbox", { name: "Allow tool bash", exact: true })).toBeChecked()
 })
 
 test("retains the selected model after a revision conflict", async ({ page }) => {
@@ -1070,7 +945,8 @@ test("retains the selected model after a revision conflict", async ({ page }) =>
   await navigate(page, "Model Providers")
   await chooseProvider(page)
   await chooseModel(page)
-  await page.getByRole("button", { name: /Save default model|Save model availability/ }).click()
+  await page.getByRole("button", { name: "Add to allowed models", exact: true }).click()
+  await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
   await page.getByRole("button", { name: "Save changes", exact: true }).click()
   await expect(page.getByRole("alert")).toContainText("Settings changed")
   await expect(page.getByRole("button", { name: /^Model: / })).toHaveText(/Other model/)
@@ -1199,31 +1075,31 @@ test("keeps unavailable model selections visible instead of selecting a fallback
   ).toBeVisible()
   await expect(page.getByRole("button", { name: /^Model: / })).toHaveText(/other/)
   await expect(
-    page.getByRole("button", { name: /Save default model|Save model availability/ }),
+    page.getByRole("button", { name: "Add to allowed models", exact: true }),
   ).toHaveCount(0)
 })
 
 test("keeps removed approved models available to undo an unsaved edit", async ({ page }) => {
-  await setup(page)
-  await navigate(page, "Model Providers")
-  await expect(
-    page.getByRole("region", { name: "Manage model availability", exact: true }),
-  ).toBeVisible()
+  await setup(page, { initial: { thinking: "low" } })
+  await navigateSection(page, "Model Providers")
+  await expect(page.locator("#model-availability")).toBeVisible()
   const approved = page.getByRole("checkbox", { name: "fixture/test", exact: true })
   await approved.uncheck()
   await expect(approved).not.toBeChecked()
   await approved.check()
   await expect(approved).toBeChecked()
   await expect(page.getByRole("checkbox", { name: "fixture/other", exact: true })).toHaveCount(0)
+  await expect(botModel(page)).toContainText("Not configured")
+  await expect(thinkingLevel(page)).toContainText("off")
+  page.once("dialog", (dialog) => dialog.accept())
+  await page.getByRole("button", { name: "Discard settings changes", exact: true }).click()
+  await expect(botModel(page)).toContainText("Test")
+  await expect(thinkingLevel(page)).toContainText("low")
 })
 
 test("requires an explicit supported thinking choice after catalog changes", async ({ page }) => {
-  await setup(page)
+  await setup(page, { initial: { thinking: "low" } })
   let changed = false
-  const saved = { ...policy, defaults: { ...policy.defaults, thinking: "low" } }
-  await page.route("**/api/settings", (route) =>
-    route.fulfill({ json: { revision: 1, applied: 1, status: "applied", policy: saved } }),
-  )
   await page.route("**/api/inventory", (route) =>
     route.fulfill({
       json: {
@@ -1250,8 +1126,8 @@ test("requires an explicit supported thinking choice after catalog changes", asy
   await page.getByRole("button", { name: "Configure authentication", exact: true }).click()
   await page.getByLabel("API key", { exact: true }).fill("fixture-secret")
   await page.getByRole("button", { name: "Save API key", exact: true }).click()
-  await navigate(page, "Defaults")
-  const thinking = page.getByRole("combobox", { name: "Shared default thinking", exact: true })
+  await page.getByRole("button", { name: "Back to providers", exact: true }).click()
+  const thinking = thinkingLevel(page)
   await expect(thinking).toContainText("low")
   await expect(
     page.getByRole("alert").filter({ hasText: "Choose a supported thinking level" }),
@@ -1330,14 +1206,12 @@ test("retains edits and reports revision conflicts", async ({ page }) => {
     else await route.fallback()
   })
   await navigate(page, "Tool permissions")
-  await page.getByRole("checkbox", { name: "Globally allow tool bash", exact: true }).check()
+  await page.getByRole("checkbox", { name: "Allow tool bash", exact: true }).check()
   await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
   await page.getByRole("button", { name: "Save changes" }).click()
   await expect(page.getByRole("alert")).toContainText("Settings changed")
   await expect(page.getByText(/\d+ unsaved changes?/).first()).toBeVisible()
-  await expect(
-    page.getByRole("checkbox", { name: "Globally allow tool bash", exact: true }),
-  ).toBeChecked()
+  await expect(page.getByRole("checkbox", { name: "Allow tool bash", exact: true })).toBeChecked()
 })
 
 test("completes a browser-initiated provider interaction with a masked response", async ({
@@ -1433,7 +1307,7 @@ test("supports narrow layouts and keyboard dialog cancellation", async ({ page }
   await page.setViewportSize({ width: 390, height: 844 })
   await setup(page)
   await navigate(page, "Tool permissions")
-  await page.getByRole("checkbox", { name: "Globally allow tool bash", exact: true }).check()
+  await page.getByRole("checkbox", { name: "Allow tool bash", exact: true }).check()
   await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
   await page.keyboard.press("Escape")
   await expect(page.getByRole("alertdialog")).toHaveCount(0)
@@ -1461,7 +1335,7 @@ test("keeps policy, MCP, and authentication save scopes separate", async ({ page
   await expect(page.getByRole("button", { name: "Configure authentication" })).toBeDisabled()
   await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
   await expect(page.getByRole("alertdialog")).toContainText(
-    "Connection drafts, provider model additions, and authentication have separate save actions",
+    "MCP connections and provider authentication are saved separately",
   )
   const saving = page.waitForRequest(
     (r) => r.url().endsWith("/api/settings") && r.method() === "PUT",
@@ -1474,35 +1348,26 @@ test("keeps policy, MCP, and authentication save scopes separate", async ({ page
   expect(mutations).toEqual(["/api/settings"])
 })
 
-test("distinguishes inherited, empty, and customized chat authorization", async ({ page }) => {
+test("remembers an explicitly empty tool list and restores a single shared permission", async ({
+  page,
+}) => {
   await setup(page)
-  await page
-    .getByRole("list", { name: "Chats on this page" })
-    .locator(".directory-chat")
-    .first()
-    .click()
-  await openChatConfiguration(page)
-  const tools = page.getByRole("group", { name: "Authorized tools", exact: true }).first()
-  await expect(tools.getByText("From shared defaults", { exact: true })).toBeVisible()
-  await expect(tools.getByText("Effective: read_url_content", { exact: true })).toBeVisible()
-  await tools.getByRole("checkbox", { name: "Inherit default", exact: true }).uncheck()
-  await expect(tools).toContainText("No options allowed. This does not inherit shared defaults.")
-  await expect(tools.getByText("This chat override", { exact: true })).toBeVisible()
-  await expect(tools.getByText("Effective: None", { exact: true })).toBeVisible()
-  const save = async () => {
-    await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
-    const pending = page.waitForRequest(
-      (r) => r.url().endsWith("/api/settings") && r.method() === "PUT",
-    )
-    await page.getByRole("button", { name: "Save changes", exact: true }).click()
-    return (await pending).postDataJSON().policy.chats["42"].tools
-  }
-  expect(await save()).toEqual([])
-  await tools.getByRole("button", { name: "Reset authorized tools to default" }).click()
-  expect(await save()).toBeNull()
-  await tools.getByRole("checkbox", { name: "Inherit default", exact: true }).uncheck()
-  await tools.getByRole("checkbox", { name: "read_url_content", exact: true }).check()
-  expect(await save()).toEqual(["read_url_content"])
+  await navigate(page, "Tool permissions")
+  const tool = page.getByRole("checkbox", { name: "Allow tool read_url_content", exact: true })
+  const review = page.getByRole("button", { name: "Review and save changes", exact: true })
+  await expect(tool).toBeChecked()
+  await expect(page.getByRole("checkbox", { name: /Inherit|Default chat|Globally/ })).toHaveCount(0)
+  await tool.uncheck()
+  await review.click()
+  await expect(page.getByRole("alertdialog")).toContainText("Authorized tools: 0 added, 1 removed")
+  expect(await confirmSettings(page)).toEqual({ revision: 1, policy: { ...policy, tools: [] } })
+  await expect(review).toHaveCount(0)
+  await page.reload()
+  await navigate(page, "Tool permissions")
+  await expect(tool).not.toBeChecked()
+  await tool.check()
+  await review.click()
+  expect(await confirmSettings(page)).toEqual({ revision: 2, policy })
 })
 
 test("validates access rows without approving history or restoring removals", async ({ page }) => {
@@ -1522,7 +1387,10 @@ test("validates access rows without approving history or restoring removals", as
   await page.getByLabel("Telegram ID to approve").fill("0")
   await page.getByRole("button", { name: "Review approval" }).click()
   await expect(page.getByRole("alert")).toContainText("non-zero whole-number")
-  await page.getByLabel("Telegram ID to approve").fill("")
+  await page.getByRole("button", { name: "Clear ID input", exact: true }).click()
+  await expect(page.getByLabel("Telegram ID to approve")).toBeFocused()
+  await expect(page.getByRole("alert")).toHaveCount(0)
+  await expect(accessRow(page, 99)).toHaveCount(0)
   await page.getByRole("button", { name: "Revoke access for ID 42", exact: true }).click()
   await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
   const saving = page.waitForRequest(
@@ -1539,7 +1407,7 @@ test("retains unfinished editors across sections and guards reload and sign-out"
   await navigate(page, "Access")
   await page.getByLabel("Telegram ID to approve").fill("43")
   await expect(page.getByRole("button", { name: "Refresh settings", exact: true })).toBeDisabled()
-  await navigate(page, "Defaults")
+  await navigateSection(page, "Model Providers")
   await navigate(page, "Access")
   await expect(page.getByLabel("Telegram ID to approve")).toHaveValue("43")
   const unloadPrevented = await page.evaluate(() => {
@@ -1554,17 +1422,18 @@ test("retains unfinished editors across sections and guards reload and sign-out"
   await expect(page.getByRole("button", { name: "Account", exact: true })).toBeVisible()
 })
 
-test("uses Shared defaults as the only shared default model editor", async ({ page }) => {
-  await setup(page)
-  await navigate(page, "Defaults")
+test("opens a legacy Defaults link at the only bot model editor", async ({ page }) => {
+  await setup(page, { path: "/?section=Defaults#default-model-selection" })
+  await expect(page.getByRole("link", { name: "Providers & models", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  )
+  await expect(page.getByRole("link", { name: "Shared defaults" })).toHaveCount(0)
   await expect(page.getByRole("group", { name: "Allowed models", exact: true })).toBeVisible()
   await expect(page.getByRole("combobox", { name: "Chat model override" })).toHaveCount(0)
-  await expect(
-    page.getByRole("combobox", { name: "Shared default model", exact: true }),
-  ).toBeVisible()
-  await expect(
-    page.getByRole("button", { name: "Edit default model in Model providers" }),
-  ).toHaveCount(0)
+  await expect(botModel(page)).toBeVisible()
+  await expect(thinkingLevel(page)).toBeVisible()
+  await expect(page.getByRole("button", { name: /Reset all chats|Inherit/ })).toHaveCount(0)
 })
 
 test("shows readable audit and import summaries with raw details and server pagination", async ({
@@ -1675,26 +1544,26 @@ test("never saves plaintext secrets from the advanced JSON editor", async ({ pag
   await expect(page.getByText("MCP: Unsaved configuration", { exact: true })).toBeVisible()
 })
 
-test("clears the shared model only through an explicit scoped confirmation", async ({ page }) => {
-  await setup(page)
-  await navigate(page, "Defaults")
-  await page.getByRole("button", { name: "Clear shared default model", exact: true }).click()
+test("clears the bot model and resets thinking only through an explicit confirmation", async ({
+  page,
+}) => {
+  await setup(page, { initial: { thinking: "low" } })
+  await navigateSection(page, "Model Providers")
+  const clear = page.getByRole("button", { name: "Clear bot model", exact: true })
+  await clear.click()
   await expect(page.getByRole("alertdialog")).toContainText(
-    "Allowed models, authentication, and chat overrides stay unchanged",
+    "Allowed models and credentials will not change.",
   )
-  const saving = page.waitForRequest(
-    (r) => r.url().endsWith("/api/settings") && r.method() === "PUT",
-  )
-  await page.getByRole("button", { name: "Clear default in draft", exact: true }).click()
+  await page.keyboard.press("Escape")
+  await expect(botModel(page)).toContainText("Test")
+  await expect(thinkingLevel(page)).toContainText("low")
+  await clear.click()
+  await page.getByRole("button", { name: "Clear model in draft", exact: true }).click()
+  await expect(botModel(page)).toContainText("Not configured")
+  await expect(thinkingLevel(page)).toContainText("off")
+  await expect(page.getByRole("checkbox", { name: "fixture/test", exact: true })).toBeChecked()
   await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
-  await page.getByRole("button", { name: "Save changes", exact: true }).click()
-  const saved = (await saving).postDataJSON().policy
-  expect(saved.defaults.model).toBeNull()
-  expect(saved.defaults.thinking).toBeNull()
-  expect(saved.defaults.models).toEqual(policy.defaults.models)
-  expect(saved.models).toEqual(policy.models)
-  expect(saved.chats).toEqual(policy.chats)
-  expect(saved.privateUsers).toEqual(policy.privateUsers)
+  expect(await confirmSettings(page)).toEqual({ revision: 1, policy: { ...policy, model: null } })
 })
 
 test("locks configuration inputs while policy submission is in flight", async ({ page }) => {
@@ -1989,7 +1858,7 @@ for (const method of ["PUT", "DELETE"] as const) {
   })
 }
 
-for (const destination of ["Defaults", "Chats"]) {
+for (const destination of ["Tool permissions", "Chats"]) {
   test(`closes model search on navigation to ${destination} and focuses the visible heading`, async ({
     page,
   }) => {
@@ -2004,7 +1873,7 @@ for (const destination of ["Defaults", "Chats"]) {
     await navigation.click()
     await expect(page.getByRole("dialog", { name: "Choose model" })).toHaveCount(0)
     const heading = page.getByRole("heading", {
-      name: destination === "Chats" ? "Chats" : sectionLabel(destination),
+      name: sectionLabel(destination),
       exact: true,
     })
     await expect(heading).toBeFocused()
@@ -2038,143 +1907,124 @@ test("closes model search on navigation without clearing its model draft", async
   await expect(page.getByRole("button", { name: /^Model: / })).toContainText("Other")
 })
 
-test("shows truthful chat search scope, unknown names, and no-results states on a narrow viewport", async ({
+test("searches approved names or complete IDs, including unnamed rows on narrow screens", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await setup(page)
-  await page.route("**/api/chats?*", (route) =>
-    chatResponse(route, [
+  await setup(page, {
+    initial: { groups: [-100], privateUsers: [42, 142] },
+    chats: [
       { id: 42, name: "42", type: "private" },
       { id: -100, name: "", type: "supergroup" },
-    ]),
-  )
-  await page.reload()
-  await expect(page.getByRole("heading", { name: "Chats", exact: true })).toBeVisible()
-  await openDirectoryFilters(page)
-  await expect(
-    page.getByText(/Search covers saved chats/, {
-      exact: false,
-    }),
-  ).toBeVisible()
-  const search = page.getByLabel(/Search chats|Search stored chats/, { exact: true })
-  await search.fill("missing")
-  await expect(
-    page.getByText(/No chats match this search|No stored chats match this search./, {
-      exact: true,
-    }),
-  ).toBeVisible()
+      { id: 142, name: "Example Member", type: "private" },
+      { id: 90, name: "Unapproved", type: "private" },
+    ],
+  })
+  await expect(accessRow(page, 142)).toContainText("Example Member")
+  await expect(accessRow(page, 42)).toContainText("Unnamed chat")
+  const search = page.getByRole("searchbox", { name: "Search chats", exact: true })
+  for (const query of ["Unapproved", "-10"]) {
+    await search.fill(query)
+    await expect(page.getByText("No chats match this search", { exact: true })).toBeVisible()
+    await expect(accessTable(page).getByRole("rowheader")).toHaveCount(0)
+  }
+  await search.fill("42")
+  await expect(accessTable(page).getByRole("rowheader")).toHaveCount(1)
+  await expect(accessRow(page, 42)).toBeVisible()
+  await search.fill("meMBer")
+  await expect(accessRow(page, 142)).toBeVisible()
   await search.fill("-100")
-  const row = page.locator(".directory-chat").filter({ hasText: "Unnamed supergroup" })
-  await row.focus()
-  await page.keyboard.press("Enter")
-  const detail = page.getByRole("region", { name: "Chat details" })
-  await expect(detail.getByRole("heading", { name: "Unnamed supergroup" })).toBeVisible()
-  await expect(detail).toContainText("Access approval is missing.")
-  await detail.getByText("Readiness details", { exact: true }).click()
-  await expect(detail.locator(".readiness")).toContainText("Configured locally")
-  await expect(detail.locator(".readiness")).toContainText("Not checked — no remote model request")
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
-    true,
-  )
-  await detail.getByRole("button", { name: "Review access approval" }).click()
-  await expect(page.getByRole("tab", { name: "Access", exact: true })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  )
-  await expect(
-    detail.getByRole("heading", { name: "Access for this chat", exact: true }),
-  ).toBeFocused()
-  await detail.getByRole("button", { name: "Manage chat access", exact: true }).click()
-  await expect(page.getByRole("heading", { name: "Access for chat -100" })).toBeVisible()
-  await expect(page.getByLabel("Search group and channel access")).toHaveValue("-100")
+  await expect(accessRow(page, -100)).toContainText("Unnamed chat")
+  await expect(accessRow(page, -100)).toContainText("Supergroup")
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
-test("separates saved chat status from draft effects without remote checks or implicit writes", async ({
+test("keeps saved and draft access distinct, discarding edits without implicit writes", async ({
   page,
 }) => {
-  await setup(page)
+  await setup(page, { initial: { pausedChatIds: [42] } })
   const writes: string[] = []
-  page.on("request", (r) => {
-    if (r.method() !== "GET") writes.push(r.url())
+  page.on("request", (request) => {
+    if (request.method() !== "GET") writes.push(request.url())
   })
-  await page.route("**/api/settings", (route) =>
-    route.fulfill({
-      json: {
-        revision: 1,
-        applied: 1,
-        status: "applied",
-        policy: {
-          ...policy,
-          chats: {
-            "42": {
-              tools: [],
-              servers: null,
-              models: null,
-              model: null,
-              thinking: null,
-              enabled: false,
-            },
-          },
-        },
-      },
-    }),
-  )
-  await page.route("**/api/inventory", (route) =>
-    route.fulfill({
-      json: { ...inventory, providers: [{ ...inventory.providers[0], configured: false }] },
-    }),
-  )
-  await page.reload()
-  await page.locator(".directory-chat").filter({ hasText: "Fixture chat" }).first().click()
-  const detail = page.getByRole("region", { name: "Chat details" })
-  await expect(detail.getByRole("region", { name: "Chat setup status" })).toContainText("Disabled")
-  await detail.getByText("Readiness details", { exact: true }).click()
-  await expect(detail).toContainText("None · This chat override")
-  await expect(detail).toContainText("fixture/test · From shared defaults")
-  await expect(detail).toContainText("Model authentication is not configured.")
-  await expect(detail.getByRole("button", { name: "Configure authentication" })).toBeVisible()
-  await openChatConfiguration(page)
-  await detail.getByRole("checkbox", { name: "Chat enabled", exact: true }).check()
-  await expect(detail).toContainText("Draft preview — not saved")
-  await expect(
-    detail.getByRole("region", { name: "Chat setup status" }).getByRole("heading"),
-  ).toHaveText("Disabled")
-  await expect(detail).toContainText("Draft preview — not saved: Setup required.")
+  const row = accessRow(page, 42)
+  await expect(row).toContainText("Saved: Paused")
+  await row.getByRole("button", { name: "Resume ID 42" }).click()
+  await expect(row).toContainText("Saved: Paused")
+  await expect(row).toContainText("Draft: Enabled")
   await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible()
   page.once("dialog", (dialog) => dialog.accept())
   await page.getByRole("button", { name: "Discard settings changes", exact: true }).click()
-  await expect(
-    detail.getByRole("checkbox", { name: "Chat enabled", exact: true }),
-  ).not.toBeChecked()
+  await expect(row.getByRole("button", { name: "Resume ID 42" })).toBeVisible()
+  await expect(row).not.toContainText("Draft:")
   expect(writes).toEqual([])
 })
 
-test("paginates chats without reloading settings or dropping cross-section drafts", async ({
+test("pages 20 approved rows locally, retaining drafts while searching all metadata pages", async ({
   page,
 }) => {
-  await setup(page)
-  const first = Array.from({ length: 100 }, (_, i) => ({
-    id: i + 1,
-    name: `Chat ${i + 1}`,
+  const chats = Array.from({ length: 101 }, (_, index) => ({
+    id: index + 1,
+    name: index === 100 ? "Next page chat" : `Member ${index + 1}`,
     type: "private",
   }))
-  await page.route("**/api/chats?*", (route) =>
-    chatResponse(route, [...first, { id: 101, name: "Next page chat", type: "private" }]),
-  )
-  await page.reload()
-  await navigate(page, "Access")
-  await page.getByRole("button", { name: "Revoke access for ID 42", exact: true }).click()
-  await navigate(page, "Chats")
-  await page.getByRole("button", { name: /^Next(?: chats)?$/, exact: true }).click()
-  await expect(page.locator(".directory-chat").filter({ hasText: "Next page chat" })).toBeVisible()
-  await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible()
-  await navigate(page, "Access")
-  await expect(page.getByText("Pending revocation", { exact: true })).toBeVisible()
-  await page.getByRole("button", { name: "Undo revocation for 42", exact: true }).click()
+  const settings: string[] = []
+  const offsets: string[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (url.pathname === "/api/settings") settings.push(request.method())
+    if (url.pathname === "/api/chats") offsets.push(url.search)
+  })
+  await setup(page, {
+    initial: { privateUsers: [101, ...Array.from({ length: 20 }, (_, i) => i + 1)] },
+    chats,
+  })
+  const table = accessTable(page)
+  await expect(table.getByRole("rowheader")).toHaveCount(20)
+  await expect(table.getByRole("rowheader").first()).toContainText("Member 1")
+  await expect(table.getByRole("rowheader").last()).toContainText("Member 20")
+  await page.getByRole("button", { name: "Revoke access for ID 1", exact: true }).click()
+  const pages = page.getByRole("navigation", { name: "Chat pages" })
+  await pages.getByRole("button", { name: "Next" }).click()
+  await expect(table.getByRole("rowheader")).toHaveCount(1)
+  await expect(accessRow(page, 101)).toContainText("Next page chat")
+  await expect(pages.getByRole("button", { name: "Next" })).toBeDisabled()
+  await pages.getByRole("button", { name: "Previous" }).click()
+  const search = page.getByRole("searchbox", { name: "Search chats" })
+  await search.fill("next page")
+  await expect(accessRow(page, 101)).toBeVisible()
+  await expect(pages).toHaveCount(0)
+  await search.fill("")
+  await expect(accessRow(page, 1)).toContainText("Draft: Revoked")
+  await page.getByRole("button", { name: "Undo changes for ID 1", exact: true }).click()
   await expect(
     page.getByRole("button", { name: "Review and save changes", exact: true }),
   ).toHaveCount(0)
+  expect(offsets).toEqual(["?offset=0", "?offset=100"])
+  expect(settings).toEqual(["GET"])
+})
+
+test("limits metadata reads to 1,000 entries while keeping approved IDs beyond the limit actionable", async ({
+  page,
+}) => {
+  const offsets: number[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (url.pathname === "/api/chats") offsets.push(Number(url.searchParams.get("offset")))
+  })
+  await setup(page, {
+    initial: { privateUsers: [1000, 1001] },
+    chats: Array.from({ length: 1001 }, (_, index) => ({
+      id: index + 1,
+      name: `Member ${index + 1}`,
+      type: "private",
+    })),
+  })
+  await expect(accessRow(page, 1000)).toContainText("Member 1000")
+  await expect(accessRow(page, 1001)).toContainText("Unnamed chat")
+  await accessRow(page, 1001).getByRole("button", { name: "Pause ID 1001" }).click()
+  await expect(accessRow(page, 1001)).toContainText("Draft: Paused")
+  expect(offsets).toEqual([0, 100, 200, 300, 400, 500, 600, 700, 800, 900])
 })
 
 test("policy discard leaves provider and MCP drafts unchanged", async ({ page }) => {
@@ -2196,10 +2046,11 @@ test("policy discard leaves provider and MCP drafts unchanged", async ({ page })
   await expect(page.getByRole("button", { name: /^Model: / })).toContainText("Other")
 })
 
-test("handles chat loading, errors, retry, and empty results independently of settings", async ({
+test("access remains editable while metadata loads, fails, and recovers on retry", async ({
   page,
 }) => {
   await setup(page)
+  await expect(accessRow(page, 42)).toContainText("Fixture chat")
   let finish!: () => void
   const wait = new Promise<void>((resolve) => {
     finish = resolve
@@ -2209,264 +2060,172 @@ test("handles chat loading, errors, retry, and empty results independently of se
     await route.fulfill({ status: 500, json: { error: "Chat list unavailable" } })
   })
   await page.reload()
-  await expect(page.getByText(/Loading…|Loading chats…/, { exact: true })).toBeVisible()
-  await openChatAccess(page)
   await expect(page.getByLabel("Telegram ID to approve", { exact: true })).toBeEnabled()
+  await expect(accessRow(page, 42)).toContainText("Unnamed chat")
+  await page.getByRole("button", { name: "Pause ID 42" }).click()
   finish()
   await expect(page.getByRole("alert")).toContainText("Could not read chat metadata. Retry chats.")
-  await page.route("**/api/chats?*", (route) => route.fulfill({ json: [] }))
-  await page.getByRole("button", { name: /^(?:Reload|Retry chats)$/, exact: true }).click()
-  await expect(
-    page.getByText(/No chats match on this page|No chats observed on this page./, { exact: false }),
-  ).toBeVisible()
+  await expect(accessRow(page, 42)).toContainText("Draft: Paused")
+  await page.route("**/api/chats?*", (route) =>
+    chatResponse(route, [{ id: 42, name: "Recovered name", type: "private" }]),
+  )
+  await page.getByRole("button", { name: "Retry chat metadata", exact: true }).click()
+  await expect(accessRow(page, 42)).toContainText("Recovered name")
+  await expect(accessRow(page, 42)).toContainText("Draft: Paused")
+  await expect(page.getByRole("alert")).toHaveCount(0)
 })
 
 for (const missingProvider of [false, true]) {
-  test(`distinguishes ${missingProvider ? "unknown authentication" : "disabled model provider"} from verified failure`, async ({
+  test(`retains the bot model when its provider is ${missingProvider ? "missing" : "disabled"} without claiming authentication failed`, async ({
     page,
   }) => {
-    await setup(page)
+    await setup(page, {
+      initial: {
+        providers: missingProvider ? [] : [{ id: "fixture", enabled: false, models: [] }],
+      },
+    })
     await page.route("**/api/inventory", (route) =>
       route.fulfill({
         json: { ...inventory, providers: missingProvider ? [] : inventory.providers },
       }),
     )
-    await page.route("**/api/settings", (route) =>
-      route.fulfill({
-        json: {
-          revision: 1,
-          applied: 1,
-          status: "applied",
-          policy: {
-            ...policy,
-            providers: missingProvider ? [] : [{ id: "fixture", enabled: false, models: [] }],
-          },
-        },
-      }),
-    )
     await page.reload()
-    await page.locator(".directory-chat").filter({ hasText: "Fixture chat" }).first().click()
-    const detail = page.getByRole("region", { name: "Chat details" })
-    await expect(detail).toContainText(
-      missingProvider
-        ? "Provider configuration is not in the loaded inventory."
-        : "No allowed model",
-    )
-    await expect(
-      detail.getByRole("button", {
-        name: missingProvider ? "Review authentication configuration" : "Configure model",
-        exact: true,
-      }),
-    ).toBeVisible()
-    await expect(detail).not.toContainText("Authentication failed")
+    await navigateSection(page, "Model Providers")
+    await expect(botModel(page)).toContainText("fixture/test (unavailable)")
+    await expect(thinkingLevel(page)).toBeDisabled()
+    await expect(page.getByRole("checkbox", { name: "fixture/test", exact: true })).toBeChecked()
+    const status = page.getByRole("region", { name: "Bot model setup" })
+    await expect(status).toContainText("Model unavailable")
+    await expect(status).not.toContainText("Authentication failed")
+    await expect(status.getByRole("button", { name: "Configure provider" })).toBeVisible()
+    await expect(page.getByRole("button", { name: "Review and save changes" })).toHaveCount(0)
   })
 }
 
-test("filters the loaded directory by type and effective policy access without the obsolete selector", async ({
+test("merges private, group and channel access by numeric ID, not directory order", async ({
   page,
 }, testInfo) => {
-  await setup(page)
-  await page.route("**/api/chats?*", (route) =>
-    chatResponse(route, [
+  await setup(page, {
+    initial: { groups: [-100, -200], pausedChatIds: [-100], privateUsers: [42, 9] },
+    chats: [
       { id: 42, name: "Fixture chat", type: "private" },
       { id: -100, name: "Team", type: "supergroup" },
       { id: -200, name: "News", type: "channel" },
-      { id: -300, name: "", type: "" },
-    ]),
-  )
-  await page.route("**/api/settings", (route) =>
-    route.fulfill({
-      json: {
-        revision: 1,
-        applied: 1,
-        status: "applied",
-        policy: {
-          ...policy,
-          groups: [-100, -200],
-          chats: {
-            "-100": {
-              tools: null,
-              servers: null,
-              models: null,
-              model: null,
-              thinking: null,
-              enabled: false,
-            },
-          },
-        },
-      },
-    }),
-  )
-  await page.reload()
-  const directory = page.getByRole("list", { name: "Chats on this page" })
-  await expect(directory.locator(".directory-chat")).toHaveCount(4)
-  await expect(page.getByRole("button", { name: "Known chat", exact: true })).toHaveCount(0)
-  await openDirectoryFilters(page)
-  await page.getByRole("combobox", { name: "Chat type", exact: true }).click()
-  await page.getByRole("option", { name: "Group / supergroup", exact: true }).click()
-  await expect(directory.locator(".directory-chat")).toHaveCount(1)
-  await expect(directory).toContainText("Team")
-  await expect(directory).toContainText("Disabled")
-  await directory.locator(".directory-chat").click()
-  await page.locator(".setup-details > summary").click()
-  await expect(page.locator(".setup-details")).toContainText("Approved")
-  await page.getByRole("button", { name: "Back to chat directory", exact: true }).click()
-  await page.getByRole("combobox", { name: "Access status", exact: true }).click()
-  await page.getByRole("option", { name: "Approved and enabled", exact: true }).click()
-  await expect(
-    page.getByText(/No chats match on this page|No chats match the filters on this page./, {
-      exact: true,
-    }),
-  ).toBeVisible()
-  await page.getByRole("button", { name: /Clear search and filters/ }).click()
-  await page.getByRole("combobox", { name: "Chat type", exact: true }).click()
-  await page.getByRole("option", { name: "Channel", exact: true }).click()
-  await directory.locator(".directory-chat").click()
-  await expect(page.getByRole("region", { name: "Chat details" })).toContainText("News")
-  await page.getByRole("button", { name: "Back to chat directory", exact: true }).click()
-  await page.getByRole("combobox", { name: "Chat type", exact: true }).click()
-  await page.getByRole("option", { name: "All types", exact: true }).click()
-  await page.getByRole("button", { name: "Show selected chat", exact: true }).click()
+      { id: -300, name: "Not approved", type: "group" },
+    ],
+  })
+  const table = accessTable(page)
+  await expect(table.getByRole("rowheader").locator("code")).toHaveText(["-200", "-100", "9", "42"])
+  await expect(accessRow(page, -200)).toContainText("News")
+  await expect(accessRow(page, -200)).toContainText("Channel")
+  await expect(accessRow(page, -100)).toContainText("Team")
+  await expect(accessRow(page, -100)).toContainText("Saved: Paused")
+  await expect(accessRow(page, 9)).toContainText("Unnamed chat")
+  await expect(accessRow(page, 42)).toContainText("Private")
+  await expect(table).not.toContainText("Not approved")
   await page.screenshot({ path: testInfo.outputPath("desktop.png"), fullPage: true })
 })
 
-test("keeps directory context and policy drafts through sidebar navigation and browser back", async ({
+test("keeps chat search and access drafts through sidebar navigation and browser back", async ({
   page,
 }) => {
   await setup(page)
-  const search = page.getByLabel(/Search chats|Search stored chats/, { exact: true })
+  const search = page.getByRole("searchbox", { name: "Search chats" })
   await search.fill("Fixture")
-  await page.getByRole("list", { name: "Chats on this page" }).locator(".directory-chat").click()
-  await page.getByRole("tab", { name: "Access", exact: true }).click()
-  await page
-    .getByRole("tabpanel", { name: "Access", exact: true })
-    .getByRole("button", { name: "Revoke access", exact: true })
-    .click()
-  await navigate(page, "Defaults")
-  await expect(page.getByRole("link", { name: "Shared defaults", exact: true })).toHaveAttribute(
-    "aria-current",
-    "page",
-  )
-  await expect(page).toHaveURL(/section=Defaults.*chat=42|chat=42.*section=Defaults/)
+  await page.getByRole("button", { name: "Revoke access for ID 42" }).click()
+  await navigateSection(page, "Model Providers")
+  const providers = page.getByRole("link", { name: "Providers & models", exact: true })
+  await expect(providers).toHaveAttribute("aria-current", "page")
   await page.goBack()
   await expect(page.getByRole("link", { name: "Chats", exact: true })).toHaveAttribute(
     "aria-current",
     "page",
   )
-  await page.getByRole("button", { name: "Back to chat directory", exact: true }).click()
   await expect(search).toHaveValue("Fixture")
-  await expect(
-    page.getByRole("list", { name: "Chats on this page" }).locator(".directory-chat"),
-  ).toHaveAttribute("aria-current", "true")
-  await page.getByRole("button", { name: "Show selected chat", exact: true }).click()
-  await expect(
-    page
-      .getByRole("tabpanel", { name: "Access", exact: true })
-      .getByText("Pending access revocation", { exact: true }),
-  ).toBeVisible()
+  await expect(accessRow(page, 42)).toContainText("Draft: Revoked")
   await page.goForward()
-  await expect(page.getByRole("link", { name: "Shared defaults", exact: true })).toHaveAttribute(
-    "aria-current",
-    "page",
-  )
+  await expect(providers).toHaveAttribute("aria-current", "page")
   await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible()
 })
 
-test("opens compatible chat deep links without granting access or inventing metadata", async ({
+for (const link of [
+  { id: 42, anchor: "chat-tools-options" },
+  { id: -100, anchor: "model-selection" },
+]) {
+  test(`legacy #${link.anchor} opens access without changing approval`, async ({ page }) => {
+    const writes: string[] = []
+    page.on("request", (request) => {
+      if (request.method() !== "GET") writes.push(request.url())
+    })
+    await setup(page, { path: `/?section=Chats&chat=${link.id}#${link.anchor}` })
+    await expect(accessTable(page)).toBeVisible()
+    await expect(page.getByRole("tablist")).toHaveCount(0)
+    await expect(page.getByRole("checkbox", { name: /tool|inherit/i })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: "Review and save changes" })).toHaveCount(0)
+    if (link.id === 42) {
+      await expect(accessRow(page, 42)).toContainText("Fixture chat")
+    } else {
+      await expect(accessRow(page, -100)).toHaveCount(0)
+      await page.reload()
+      await expect(accessTable(page)).toBeVisible()
+      await expect(accessRow(page, -100)).toHaveCount(0)
+    }
+    expect(writes).toEqual([])
+  })
+}
+
+test("starts with an empty approval list and allows undoing a staged group approval", async ({
   page,
 }) => {
-  await setup(page)
-  const writes: string[] = []
-  page.on("request", (request) => {
-    if (request.method() !== "GET") writes.push(request.url())
-  })
-  await page.goto("/?section=Chats&chat=-100")
-  await expect(page.getByRole("heading", { name: "Chat name unknown", exact: true })).toBeVisible()
-  const detail = page.getByRole("region", { name: "Chat details" })
-  await expect(detail).toContainText("Type not known")
-  await expect(detail).toContainText("Access approval is missing.")
-  await expect(
-    page.getByRole("button", { name: "Review and save changes", exact: true }),
-  ).toHaveCount(0)
-  await page.reload()
-  await expect(page.getByRole("heading", { name: "Chat name unknown", exact: true })).toBeVisible()
-  expect(writes).toEqual([])
+  await setup(page, { initial: { privateUsers: [] } })
+  await expect(page.getByText("No approved chats. Add a Telegram ID to get started.")).toBeVisible()
+  await expect(accessTable(page).getByRole("rowheader")).toHaveCount(0)
+  const input = page.getByRole("textbox", { name: "Telegram ID to approve" })
+  await input.fill("-100")
+  await input.press("Enter")
+  await expect(page.getByRole("alertdialog")).toContainText("Group/channel access: approve -100")
+  await page.getByRole("button", { name: "Cancel", exact: true }).click()
+  const row = accessRow(page, -100)
+  await expect(row).toContainText("Saved: Not approved")
+  await expect(row).toContainText("Draft: Enabled")
+  await row.getByRole("button", { name: "Pause ID -100" }).click()
+  await expect(row).toContainText("Draft: Paused")
+  await row.getByRole("button", { name: "Undo changes for ID -100" }).click()
+  await expect(input).toBeFocused()
+  await expect(row).toHaveCount(0)
+  await expect(page.getByRole("region", { name: "Pending changes", exact: true })).toHaveCount(0)
 })
 
-test("stages contextual grant and revoke actions without enabling a disabled chat", async ({
+test("reviews pause, resume and revocation together, clearing only the revoked chat’s pause", async ({
   page,
 }) => {
-  await setup(page)
-  await page.route("**/api/settings", (route) =>
-    route.fulfill({
-      json: {
-        revision: 1,
-        applied: 1,
-        status: "applied",
-        policy: {
-          ...policy,
-          chats: {
-            "-100": {
-              tools: null,
-              servers: null,
-              models: null,
-              model: null,
-              thinking: null,
-              enabled: false,
-            },
-          },
-        },
-      },
-    }),
-  )
-  await page.goto("/?section=Chats&chat=-100")
-  await page.getByRole("tab", { name: "Access", exact: true }).click()
-  const panel = page.getByRole("tabpanel", { name: "Access", exact: true })
-  let writes = 0
-  page.on("request", (request) => {
-    if (request.method() === "PUT") writes++
+  await setup(page, {
+    initial: { privateUsers: [42, 43], groups: [-100, -101], pausedChatIds: [43, -100, -101] },
   })
-  await panel.getByRole("button", { name: "Grant access", exact: true }).click()
-  await expect(panel).toContainText("Pending access grant")
-  await expect(panel).toContainText("Blocked by policy · Chat disabled independently of approval")
-  await expect(panel).toContainText("Group and channel access")
-  expect(writes).toBe(0)
-  await panel.getByRole("button", { name: "Undo pending grant", exact: true }).click()
-  await expect(
-    page.getByRole("button", { name: "Review and save changes", exact: true }),
-  ).toHaveCount(0)
-  await panel.getByRole("button", { name: "Grant access", exact: true }).click()
-  await panel.getByRole("button", { name: "Revoke access", exact: true }).click()
-  await expect(
-    page.getByRole("button", { name: "Review and save changes", exact: true }),
-  ).toHaveCount(0)
-})
-
-test("undoes a contextual revocation without reporting an access-list reorder as pending", async ({
-  page,
-}) => {
-  await setup(page)
-  await page.route("**/api/settings", (route) =>
-    route.fulfill({
-      json: {
-        revision: 1,
-        applied: 1,
-        status: "applied",
-        policy: { ...policy, privateUsers: [42, 43] },
-      },
-    }),
-  )
-  await page.goto("/?section=Chats&chat=42")
-  await page.getByRole("tab", { name: "Access", exact: true }).click()
-  const panel = page.getByRole("tabpanel", { name: "Access", exact: true })
-  await panel.getByRole("button", { name: "Revoke access", exact: true }).click()
-  await expect(panel).toContainText("Saved approvalApproved")
-  await expect(panel).toContainText("Pending access revocation")
-  await panel.getByRole("button", { name: "Undo pending revocation", exact: true }).click()
-  await expect(panel).toContainText("No pending approval change for this chat.")
-  await expect(
-    page.getByRole("button", { name: "Review and save changes", exact: true }),
-  ).toHaveCount(0)
+  await page.getByRole("button", { name: "Pause ID 42", exact: true }).click()
+  await page.getByRole("button", { name: "Resume ID 43", exact: true }).click()
+  const row = accessRow(page, -100)
+  await row.getByRole("button", { name: "Revoke access for ID -100" }).click()
+  await expect(row).toContainText("Saved: Paused")
+  await expect(row).toContainText("Draft: Revoked")
+  await row.getByRole("button", { name: "Undo changes for ID -100" }).click()
+  await expect(row.getByRole("button", { name: "Resume ID -100" })).toBeVisible()
+  await row.getByRole("button", { name: "Revoke access for ID -100" }).click()
+  await page.getByRole("button", { name: "Review and save changes" }).click()
+  const review = page.getByRole("alertdialog")
+  await expect(review).toContainText("Private-message access: pause 42")
+  await expect(review).toContainText("Private-message access: resume 43")
+  await expect(review).toContainText("Group/channel access: revoke -100")
+  await expect(review).not.toContainText("resume -100")
+  expect(await confirmSettings(page)).toEqual({
+    revision: 1,
+    policy: { ...policy, privateUsers: [42, 43], groups: [-101], pausedChatIds: [-101, 42] },
+  })
+  await expect(row).toHaveCount(0)
+  await expect(accessRow(page, 42)).toContainText("Saved: Paused")
+  await expect(accessRow(page, 43)).toContainText("Saved: Enabled")
+  await expect(accessRow(page, -101)).toContainText("Saved: Paused")
+  await expect(accessTable(page)).not.toContainText("Draft:")
 })
 
 test("applies chat policy changes without saving model-provider or MCP drafts", async ({
@@ -2478,20 +2237,14 @@ test("applies chat policy changes without saving model-provider or MCP drafts", 
   await navigate(page, "MCP connections")
   await page.getByLabel("MCP server name", { exact: true }).fill("connection-draft")
   await navigate(page, "Chats")
-  await page.getByRole("list", { name: "Chats on this page" }).locator(".directory-chat").click()
-  await page.getByRole("tab", { name: "Access", exact: true }).click()
-  await page
-    .getByRole("tabpanel", { name: "Access", exact: true })
-    .getByRole("button", { name: "Revoke access", exact: true })
-    .click()
+  await page.getByRole("button", { name: "Revoke access for ID 42", exact: true }).click()
   await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
   const request = page.waitForRequest(
     (request) => request.url().endsWith("/api/settings") && request.method() === "PUT",
   )
   await page.getByRole("button", { name: "Save changes", exact: true }).click()
   const saved = (await request).postDataJSON().policy
-  expect(saved.privateUsers).toEqual([])
-  expect(saved.defaults.model).toBe("fixture/test")
+  expect(saved).toEqual({ ...policy, privateUsers: [] })
   await page.locator(".saved-settings-details > summary").click()
   await expect(page.getByText("Saved revision applied.", { exact: true })).toBeVisible()
   await expect(page.getByText("MCP: Unsaved configuration", { exact: true })).toBeVisible()
@@ -2504,39 +2257,44 @@ test("applies chat policy changes without saving model-provider or MCP drafts", 
   await expect(page.getByLabel("MCP server name", { exact: true })).toHaveValue("connection-draft")
 })
 
-test("explains selected tools that global policy excludes without granting their permission", async ({
+test("explains a selected MCP tool blocked by its server without granting permission", async ({
   page,
 }) => {
-  await setup(page)
-  await page.route("**/api/settings", (route) =>
+  await setup(page, { initial: { tools: ["mcp_example_read"] } })
+  await page.route("**/api/inventory", (route) =>
     route.fulfill({
       json: {
-        revision: 1,
-        applied: 1,
-        status: "applied",
-        policy: { ...policy, tools: [] },
+        ...inventory,
+        mcp: [
+          {
+            name: "example",
+            enabled: true,
+            exposure: "codemode",
+            connection: "not tested",
+            tools: ["mcp_example_read"],
+            env: {},
+            headers: {},
+          },
+        ],
       },
     }),
   )
-  await page.goto("/?section=Chats&chat=42")
-  await expect(
-    page.getByText("Selected tools excluded by global policy:", { exact: false }),
-  ).toContainText("read_url_content")
-  await page.getByRole("button", { name: "Review tool permissions", exact: true }).click()
-  await expect(page.getByRole("tab", { name: "Model & Tools", exact: true })).toBeFocused()
-  await page.getByText("Inspect individual tool permissions", { exact: true }).click()
-  await expect(
-    page
-      .getByRole("listitem")
-      .filter({ hasText: "read_url_content" })
-      .filter({ hasText: "Tool permission denied" }),
-  ).toContainText("Shared defaults · Configured: Allow · Tool permission denied")
-  await expect(
-    page.getByRole("button", { name: "Review and save changes", exact: true }),
-  ).toHaveCount(0)
+  await page.reload()
+  await navigate(page, "Tool permissions")
+  const row = page.locator(".permission-row:visible").filter({ hasText: "mcp_example_read" })
+  await expect(row.getByRole("checkbox", { name: "Allow tool mcp_example_read" })).toBeChecked()
+  await expect(row).toContainText("Server gate blocked")
+  const server = page.getByRole("checkbox", { name: "Allow server example" })
+  await expect(server).not.toBeChecked()
+  await expect(page.getByRole("button", { name: "Review and save changes" })).toHaveCount(0)
+  await server.check()
+  await expect(row).toContainText("Allowed")
+  await server.uncheck()
+  await expect(row).toContainText("Server gate blocked")
+  await expect(page.getByRole("button", { name: "Review and save changes" })).toHaveCount(0)
 })
 
-test("shows only structured chat-targeted audit records and discloses history scope", async ({
+test("keeps structured chat and settings history in Audit, not in access management", async ({
   page,
 }) => {
   await setup(page)
@@ -2571,64 +2329,50 @@ test("shows only structured chat-targeted audit records and discloses history sc
   ]
   await page.route("**/api/audit?*", (route) => route.fulfill({ json: entries }))
   await page.goto("/?section=Chats&chat=42")
-  await page.getByRole("tab", { name: "History", exact: true }).click()
-  const panel = page.getByRole("tabpanel", { name: "History", exact: true })
-  await expect(panel.getByRole("listitem")).toHaveCount(1)
-  await expect(panel).toContainText("chat:42")
-  await expect(panel).not.toContainText("chat:142")
-  await expect(panel).toContainText("This is not a complete chat history.")
-  await panel.getByRole("button", { name: "Open Audit", exact: true }).click()
-  await expect(
-    page.getByRole("region", { name: "Audit history", exact: true }).getByRole("listitem"),
-  ).toHaveCount(3)
+  await expect(accessRow(page, 42)).toBeVisible()
+  await expect(page.getByRole("tab", { name: "History" })).toHaveCount(0)
+  await expect(page.getByRole("list", { name: "Configuration activity" })).toHaveCount(0)
+  await navigate(page, "Audit")
+  const activity = page.getByRole("list", { name: "Configuration activity" })
+  await expect(activity.getByRole("listitem")).toHaveCount(3)
+  await expect(activity.getByText("chat:42", { exact: true })).toBeVisible()
+  await expect(activity.getByText("chat:142", { exact: true })).toBeVisible()
+  await openDisclosure(page, "History scope and limits")
+  await expect(page.getByText(/Filters cover all retained records/)).toBeVisible()
 })
 
-test("uses keyboard detail tabs and responsive navigation without losing the directory search", async ({
+test("keeps search and keyboard actions usable across responsive navigation", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await setup(page)
-  const search = page.getByLabel(/Search chats|Search stored chats/, { exact: true })
+  const search = page.getByRole("searchbox", { name: "Search chats" })
   await search.fill("Fixture")
-  const row = page.getByRole("list", { name: "Chats on this page" }).locator(".directory-chat")
-  await row.focus()
-  await page.keyboard.press("Enter")
-  await expect(page.getByRole("heading", { name: "Fixture chat", exact: true })).toBeFocused()
-  await page.getByRole("tab", { name: "Overview", exact: true }).focus()
-  await page.keyboard.press("ArrowRight")
-  await expect(page.getByRole("tab", { name: "Access", exact: true })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  )
-  await page
-    .getByRole("tabpanel", { name: "Access", exact: true })
-    .getByRole("button", { name: "Revoke access", exact: true })
-    .click()
+  const row = accessRow(page, 42)
+  await row.getByRole("button", { name: "Revoke access for ID 42" }).press("Enter")
+  await expect(row.getByRole("button", { name: "Undo changes for ID 42" })).toBeFocused()
   await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath("mobile.png"), fullPage: true })
-  await page.getByRole("button", { name: "Back to chat directory", exact: true }).click()
-  await expect(row).toBeFocused()
-  await expect(search).toHaveValue("Fixture")
-  await navigate(page, "Defaults")
+  await navigateSection(page, "Model Providers")
   await navigate(page, "Chats")
   await expect(search).toHaveValue("Fixture")
+  await expect(row).toContainText("Draft: Revoked")
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   )
 })
 
-test("closes a chat model dropdown when browser navigation hides its owning section", async ({
+test("closes the bot model dropdown when browser navigation hides its section", async ({
   page,
 }) => {
   await setup(page)
-  await page.getByRole("list", { name: "Chats on this page" }).locator(".directory-chat").click()
-  await openChatConfiguration(page)
-  await navigate(page, "Defaults")
+  await navigateSection(page, "Model Providers")
+  await navigate(page, "Chats")
   await page.goBack()
-  await page.getByRole("combobox", { name: "Chat model override", exact: true }).click()
+  await botModel(page).click()
   await expect(page.getByRole("listbox")).toBeVisible()
   await page.goForward()
-  await expect(page.getByRole("link", { name: "Shared defaults", exact: true })).toHaveAttribute(
+  await expect(page.getByRole("link", { name: "Chats", exact: true })).toHaveAttribute(
     "aria-current",
     "page",
   )
@@ -2638,34 +2382,18 @@ test("closes a chat model dropdown when browser navigation hides its owning sect
   )
   await page.goBack()
   await expect(page.getByRole("listbox")).toHaveCount(0)
-  await expect(
-    page.getByRole("combobox", { name: "Chat model override", exact: true }),
-  ).toBeVisible()
+  await expect(botModel(page)).toBeVisible()
 })
 
-test("global access undo leaves no pending changes when only ID order differs", async ({
-  page,
-}) => {
-  await setup(page)
-  await page.route("**/api/settings", (route) =>
-    route.fulfill({
-      json: {
-        revision: 1,
-        applied: 1,
-        status: "applied",
-        policy: { ...policy, privateUsers: [42, 43] },
-      },
-    }),
-  )
-  await page.reload()
-  await navigate(page, "Access")
+test("access undo leaves no pending changes when only ID order differs", async ({ page }) => {
+  await setup(page, { initial: { privateUsers: [42, 43] } })
   let writes = 0
   page.on("request", (request) => {
     if (request.method() !== "GET") writes++
   })
   await page.getByRole("button", { name: "Revoke access for ID 42", exact: true }).click()
   await expect(page.getByText("1 unsaved change", { exact: true })).toBeVisible()
-  await page.getByRole("button", { name: "Undo revocation for 42", exact: true }).click()
+  await page.getByRole("button", { name: "Undo changes for ID 42", exact: true }).click()
   await expect(
     page.getByRole("button", { name: "Review and save changes", exact: true }),
   ).toHaveCount(0)
@@ -2683,10 +2411,8 @@ test("global access undo leaves no pending changes when only ID order differs", 
 test("Reload refreshes current chat names and new chats while retaining provider and MCP drafts", async ({
   page,
 }) => {
-  await setup(page)
-  await expect(
-    page.getByRole("list", { name: "Chats on this page" }).locator(".directory-chat"),
-  ).toHaveCount(1)
+  await setup(page, { initial: { privateUsers: [42, 43] } })
+  await expect(accessRow(page, 42)).toContainText("Fixture chat")
   let reads = 0
   await page.route("**/api/chats?*", (route) => {
     if (!new URL(route.request().url()).searchParams.has("id")) reads++
@@ -2701,8 +2427,8 @@ test("Reload refreshes current chat names and new chats while retaining provider
     )
   })
   await page.reload()
-  await page.getByRole("list", { name: "Chats on this page" }).locator(".directory-chat").click()
-  await expect(page.getByRole("heading", { name: "Original name", exact: true })).toBeVisible()
+  await expect(accessRow(page, 42)).toContainText("Original name")
+  await expect(accessRow(page, 43)).toContainText("Unnamed chat")
   await navigate(page, "Model Providers")
   await chooseModel(page)
   await navigate(page, "MCP connections")
@@ -2711,16 +2437,10 @@ test("Reload refreshes current chat names and new chats while retaining provider
   await page.getByLabel("Server configuration JSON").fill('{"enabled":false}')
   await page.getByRole("button", { name: "Refresh settings", exact: true }).click()
   await navigate(page, "Chats")
-  await expect(page.getByRole("heading", { name: "Updated name", exact: true })).toBeVisible()
-  await page.getByRole("button", { name: "Back to chat directory", exact: true }).click()
-  await expect(page.getByRole("list", { name: "Chats on this page" })).toContainText("New chat")
-  await expect(page.getByRole("button", { name: /^Next(?: chats)?$/, exact: true })).toHaveCount(0)
-  await expect(
-    page.getByRole("button", { name: /^Previous(?: chats)?$/, exact: true }),
-  ).toHaveCount(0)
-  await expect(
-    page.getByRole("button", { name: /Refresh settings|Refresh chats/, exact: true }),
-  ).toBeVisible()
+  await expect(accessRow(page, 42)).toContainText("Updated name")
+  await expect(accessRow(page, 43)).toContainText("New chat")
+  await expect(page.getByRole("navigation", { name: "Chat pages" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Refresh settings", exact: true })).toBeVisible()
   expect(reads).toBe(2)
   await navigate(page, "Model Providers")
   await expect(page.getByRole("button", { name: /^Model: / })).toContainText("Other")
@@ -2731,9 +2451,7 @@ test("Reload refreshes current chat names and new chats while retaining provider
 
 test("Reload does not let an older chat response replace fresh metadata", async ({ page }) => {
   await setup(page)
-  await expect(
-    page.getByRole("list", { name: "Chats on this page" }).locator(".directory-chat"),
-  ).toHaveCount(1)
+  await expect(accessRow(page, 42)).toContainText("Fixture chat")
   let finish!: () => void
   const oldRequest = new Promise<void>((resolve) => {
     finish = resolve
@@ -2755,18 +2473,19 @@ test("Reload does not let an older chat response replace fresh metadata", async 
     }
   })
   await page.reload()
-  await expect(page.getByText(/Loading…|Loading chats…/, { exact: true })).toBeVisible()
+  await expect.poll(() => reads).toBe(1)
+  await expect(accessRow(page, 42)).toContainText("Unnamed chat")
   await expect(page.getByRole("button", { name: "Refresh settings", exact: true })).toBeEnabled()
   const aborted = page.waitForEvent("requestfailed", (request) =>
     request.url().includes("/api/chats?"),
   )
   await page.getByRole("button", { name: "Refresh settings", exact: true }).click()
-  await expect(page.getByRole("list", { name: "Chats on this page" })).toContainText("Fresh name")
+  await expect(accessRow(page, 42)).toContainText("Fresh name")
   await aborted
   finish()
   await oldHandlerDone
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
-  await expect(page.getByRole("list", { name: "Chats on this page" })).toContainText("Fresh name")
+  await expect(accessRow(page, 42)).toContainText("Fresh name")
 })
 
 for (const trigger of ["initial load", "pagination", "retry"]) {
@@ -2774,29 +2493,28 @@ for (const trigger of ["initial load", "pagination", "retry"]) {
     page,
   }) => {
     await setup(page)
+    await expect(accessRow(page, 42)).toContainText("Fixture chat")
     let expired = trigger === "initial load"
+    const retry = page.getByRole("button", { name: "Retry chat metadata", exact: true })
     await page.route("**/api/chats?*", (route) => {
+      const offset = new URL(route.request().url()).searchParams.get("offset")
+      if (trigger === "pagination" && offset === "0")
+        return route.fulfill({
+          json: Array.from({ length: 100 }, (_, index) => ({
+            id: index + 1,
+            name: `Chat ${index + 1}`,
+            type: "private",
+          })),
+        })
       if (expired) return route.fulfill({ status: 401, json: { error: "Sign in" } })
       if (trigger === "retry")
         return route.fulfill({ status: 500, json: { error: "Chat fetch failed" } })
-      return route.fulfill({
-        json: Array.from({ length: 100 }, (_, index) => ({
-          id: index + 1,
-          name: `Chat ${index + 1}`,
-          type: "private",
-        })),
-      })
+      return route.fulfill({ json: [] })
     })
     await page.reload()
     if (trigger !== "initial load") {
-      if (trigger === "retry")
-        await expect(
-          page.getByRole("button", { name: /^(?:Reload|Retry chats)$/, exact: true }),
-        ).toBeVisible()
-      else
-        await expect(
-          page.getByRole("button", { name: /^Next(?: chats)?$/, exact: true }),
-        ).toBeEnabled()
+      if (trigger === "retry") await expect(retry).toBeVisible()
+      else await expect(accessRow(page, 42)).toContainText("Chat 42")
       await navigate(page, "Model Providers")
       await chooseModel(page)
       await navigate(page, "MCP connections")
@@ -2808,14 +2526,13 @@ for (const trigger of ["initial load", "pagination", "retry"]) {
         .getByRole("button", { name: "Set pending secret replacement", exact: true })
         .click()
       await expect(page.getByText("MCP: Unsaved configuration", { exact: true })).toBeVisible()
+      expired = trigger === "pagination"
       await navigate(page, "Chats")
-      expired = true
-      await page
-        .getByRole("button", {
-          name: trigger === "retry" ? /^(?:Reload|Retry chats)$/ : /^Next(?: chats)?$/,
-          exact: true,
-        })
-        .click()
+      if (trigger === "retry") {
+        await expect(retry).toBeVisible()
+        expired = true
+        await retry.click()
+      }
     }
     await expect(
       page.getByRole("button", { name: "Sign in with passkey", exact: true }),
@@ -2838,23 +2555,17 @@ test("sign-out clears names from chat pages loaded in the previous session", asy
   page,
   context,
 }) => {
-  await setup(page)
-  await expect(
-    page.getByRole("list", { name: "Chats on this page" }).locator(".directory-chat"),
-  ).toHaveCount(1)
+  await setup(page, { initial: { privateUsers: [42, 201] } })
+  await expect(accessRow(page, 42)).toContainText("Fixture chat")
   let signIns = 0
-  await page.route("**/api/settings", (route) =>
-    route.fulfill({
-      json: {
-        revision: 1,
-        applied: 1,
-        status: "applied",
-        policy: { ...policy, privateUsers: [42, 201] },
-      },
-    }),
-  )
-  await page.route("**/api/chats?*", (route) =>
-    chatResponse(route, [
+  let finish!: () => void
+  const nextPage = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  await page.route("**/api/chats?*", async (route) => {
+    if (signIns && new URL(route.request().url()).searchParams.get("offset") === "100")
+      await nextPage
+    return chatResponse(route, [
       ...Array.from({ length: 100 }, (_, index) => ({
         id: index + 1,
         name: `Session ${signIns} user ${index + 1}`,
@@ -2865,8 +2576,8 @@ test("sign-out clears names from chat pages loaded in the previous session", asy
         name: signIns ? "Updated off-page name" : "Previous session name",
         type: "private",
       },
-    ]),
-  )
+    ])
+  })
   const client = await context.newCDPSession(page)
   await client.send("WebAuthn.enable")
   const { authenticatorId } = await client.send("WebAuthn.addVirtualAuthenticator", {
@@ -2912,34 +2623,16 @@ test("sign-out clears names from chat pages loaded in the previous session", asy
   const localUrl = new URL(page.url())
   localUrl.hostname = "localhost"
   await page.goto(localUrl.href)
-  await page.getByRole("button", { name: /^Next(?: chats)?$/, exact: true }).click()
-  await expect(page.getByRole("list", { name: "Chats on this page" })).toContainText(
-    "Previous session name",
-  )
-  await page.getByRole("button", { name: /^Previous(?: chats)?$/, exact: true }).click()
-  await navigate(page, "Access")
-  await expect(
-    page.getByRole("group", { name: "Private-message access", exact: true }),
-  ).toContainText("Previous session name")
-  await navigate(page, "Chats")
+  const offPage = accessRow(page, 201)
+  await expect(offPage).toContainText("Previous session name")
   await page.getByRole("button", { name: "Account", exact: true }).click()
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).click()
   await page.getByRole("button", { name: "Sign in with passkey", exact: true }).click()
-  await expect(page.getByRole("list", { name: "Chats on this page" })).toContainText(
-    "Session 1 user 42",
-  )
-  await navigate(page, "Access")
-  const users = page.getByRole("group", { name: "Private-message access", exact: true })
-  const offPage = users.getByRole("row").filter({ hasText: "201" })
-  await expect(offPage).toContainText("Unnamed private")
+  await expect(offPage).toContainText("Unnamed chat")
   await expect(offPage.locator("code")).toHaveText("201")
-  await expect(users).not.toContainText("Previous session name")
-  await navigate(page, "Chats")
-  await page.getByRole("button", { name: /^Next(?: chats)?$/, exact: true }).click()
-  await expect(page.getByRole("list", { name: "Chats on this page" })).toContainText(
-    "Updated off-page name",
-  )
-  await navigate(page, "Access")
+  await expect(accessTable(page)).not.toContainText("Previous session name")
+  finish()
+  await expect(accessRow(page, 42)).toContainText("Session 1 user 42")
   await expect(offPage).toContainText("Updated off-page name")
   expect(signIns).toBe(1)
 })
@@ -2959,7 +2652,7 @@ test("policy-only discard preserves unfinished access input", async ({ page }) =
   ).toBeVisible()
   await expect(page.getByLabel("Telegram ID to approve", { exact: true })).toHaveValue("43")
   await expect(page.locator("#save-status")).toContainText("Chat access — Telegram ID to approve")
-  await navigate(page, "Defaults")
+  await navigateSection(page, "Model Providers")
   await navigate(page, "Access")
   await expect(page.getByLabel("Telegram ID to approve", { exact: true })).toHaveValue("43")
 })

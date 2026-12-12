@@ -12,7 +12,6 @@ import {
   GitHubLogoIcon,
   HamburgerMenuIcon,
   LockClosedIcon,
-  MixerHorizontalIcon,
   PersonIcon,
   ReaderIcon,
   TokensIcon,
@@ -28,7 +27,6 @@ import { LanguageSelector } from "./language-selector.js"
 export const pages = [
   "Chats",
   "Durable",
-  "Defaults",
   "Tool permissions",
   "Skills",
   "MCP connections",
@@ -42,7 +40,7 @@ export const pages = [
 ] as const
 export type Page = (typeof pages)[number]
 
-export type EditorTarget = { page: Page; selector: string; chat?: string }
+export type EditorTarget = { page: Page; selector: string }
 
 export const pendingEditors = {
   schedule: {
@@ -99,13 +97,16 @@ export function focusEditor(selector: string) {
     if (parent instanceof HTMLDetailsElement) parent.open = true
   }
   if (!target.checkVisibility()) return
-  target.focus({ preventScroll: true })
-  target.scrollIntoView({ block: "center", behavior: "instant" })
+  // Removing a model can disable both pickers. Keep review navigation on the visible settings section.
+  const destination = target.matches(":disabled")
+    ? (target.parentElement?.closest<HTMLElement>('[tabindex="-1"]') ?? target)
+    : target
+  destination.focus({ preventScroll: true })
+  destination.scrollIntoView({ block: "center", behavior: "instant" })
 }
 const pageIcons = {
   Chats: ChatBubbleIcon,
   Durable: FileTextIcon,
-  Defaults: MixerHorizontalIcon,
   "Tool permissions": TokensIcon,
   Skills: ReaderIcon,
   "MCP connections": ComponentInstanceIcon,
@@ -120,7 +121,6 @@ const pageIcons = {
 export const pageTitles = {
   Chats: "nav.chats",
   Durable: "nav.durable",
-  Defaults: "nav.defaults",
   "Tool permissions": "nav.tools",
   Skills: "nav.skills",
   "MCP connections": "nav.mcp",
@@ -139,7 +139,6 @@ export const pageTitle = pageLabel
 const navigationOrder: readonly Page[] = [
   "Chats",
   "Durable",
-  "Defaults",
   "Model Providers",
   "Tool permissions",
   "Skills",
@@ -161,7 +160,7 @@ export function readNavigation(url: URL) {
   const section =
     raw === "Access"
       ? "Chats"
-      : raw === "Model providers"
+      : raw === "Model providers" || raw === "Defaults"
         ? "Model Providers"
         : raw === "GitHub notifications"
           ? "GitHub mentions"
@@ -178,9 +177,11 @@ export function readNavigation(url: URL) {
 
 const sectionAnchors: Record<string, Page> = {
   "#model-availability": "Model Providers",
+  "#bot-model-settings": "Model Providers",
   "#default-tool-permissions": "Tool permissions",
   "#default-skills": "Skills",
   "#chat-access-management": "Chats",
+  "#access-id-input": "Chats",
 }
 
 export function navigationHref(page: Page, chat: string, url = new URL(window.location.href)) {

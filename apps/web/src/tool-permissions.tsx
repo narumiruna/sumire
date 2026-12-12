@@ -1,4 +1,3 @@
-import { effectivePolicy } from "@narumitw/sumire-policy"
 import { ChevronDownIcon, ChevronRightIcon } from "@radix-ui/react-icons"
 import {
   Badge,
@@ -13,17 +12,16 @@ import {
   TextField,
 } from "@radix-ui/themes"
 import { type ReactNode, useEffect, useId, useRef, useState } from "react"
-import type { Inventory, Policy, Selection } from "./api.js"
+import type { Inventory, Policy } from "./api.js"
 import { t } from "./i18n.js"
 import { SectionSelect as Select } from "./sections.js"
 import { countText } from "./status-text.js"
 import { Panel, Prose, StatusLabel, TableToolbar } from "./surfaces.js"
 
-export function defaultPermissionSummary(policy: Policy) {
-  const effective = effectivePolicy(policy, 0)
-  return t("permissions.defaultSummary", {
-    tools: countText(effective.tools.length, "default tool name"),
-    servers: countText(effective.servers.length, "default MCP server gate"),
+export function permissionSummary(policy: Policy) {
+  return t("permissions.summary", {
+    tools: countText(policy.tools.length, "tool"),
+    servers: countText(policy.servers.length, "server"),
   })
 }
 
@@ -40,82 +38,27 @@ export function permissionNames(
         : inventory.mcp.map((m) => m.name)),
       ...policy[key],
       ...saved[key],
-      ...(policy.defaults[key] ?? []),
-      ...(saved.defaults[key] ?? []),
-      ...Object.values(policy.chats).flatMap((chat) => chat[key] ?? []),
     ]),
   ]
 }
 
-export function permissionConflicts(policy: Policy) {
-  return (["tools", "servers"] as const).flatMap((key) => {
-    const names = new Set([
-      ...(policy.defaults[key] ?? []),
-      ...Object.values(policy.chats).flatMap((chat) => chat[key] ?? []),
-    ])
-    return [...names]
-      .filter((name) => !policy[key].includes(name))
-      .map((name) => ({
-        key,
-        name,
-        defaults: policy.defaults[key]?.includes(name) ?? false,
-        chats: Object.entries(policy.chats)
-          .filter(([, chat]) => chat[key]?.includes(name))
-          .map(([id]) => id),
-      }))
-  })
-}
+type PermissionKind = "tools" | "servers"
+type PermissionRow = { key: PermissionKind; name: string; server?: string }
 
-export function permissionResult(
-  key: "tools" | "servers",
-  name: string,
-  policy: Policy,
-  inventory: Inventory,
-  chat?: { selection: Selection; effective: ReturnType<typeof effectivePolicy> },
-) {
-  const effective = chat?.effective ?? effectivePolicy(policy, 0)
-  const selection = chat?.selection[key] ?? policy.defaults[key] ?? []
-  const source = effective.sources[key] === "chat" ? "Chat override" : "Shared defaults"
-  const sourceLabel = t(
-    effective.sources[key] === "chat" ? "permissions.sourceChat" : "permissions.sourceDefaults",
-  )
-  const gates = key === "tools" ? inventory.mcp.filter((server) => server.tools.includes(name)) : []
-  const blockedServers = gates.filter((server) => !effective.servers.includes(server.name))
+// A tool name can appear under multiple servers. Each row needs its own server permission.
+export function permissionResult({ key, name, server }: PermissionRow, policy: Policy) {
+  const selected = policy[key].includes(name)
+  const blocked = selected && server !== undefined && !policy.servers.includes(server)
   return {
-    selected: selection.includes(name),
-    source,
-    sourceLabel,
-    statusLabel: !policy[key].includes(name)
-      ? t("permissions.unavailableGlobally")
-      : !effective[key].includes(name)
-        ? t("permissions.notSelected")
-        : blockedServers.length
-          ? t("permissions.serverBlocked")
-          : t("permissions.allowed"),
-    blockingLabel: !policy[key].includes(name)
-      ? t("permissions.globalPolicy")
-      : !selection.includes(name)
-        ? sourceLabel
-        : blockedServers.length
-          ? t("permissions.serverBlocking", {
-              servers: blockedServers.map((server) => server.name).join(", "),
-            })
-          : null,
-    status: !policy[key].includes(name)
-      ? "Unavailable globally"
-      : !effective[key].includes(name)
-        ? "Not selected"
-        : blockedServers.length
-          ? "Server gate blocked"
-          : "Allowed",
-    blocking: !policy[key].includes(name)
-      ? "Global policy"
-      : !selection.includes(name)
-        ? source
-        : blockedServers.length
-          ? `MCP server permission: ${blockedServers.map((server) => server.name).join(", ")}`
-          : null,
-    blockedServers,
+    selected,
+    blocked,
+    statusLabel: t(
+      !selected
+        ? "permissions.notSelected"
+        : blocked
+          ? "permissions.serverBlocked"
+          : "permissions.allowed",
+    ),
   }
 }
 
@@ -128,59 +71,35 @@ export type PermissionFilter =
   | "changed"
 
 export function permissionMatches(
-  key: "tools" | "servers",
-  name: string,
+  row: PermissionRow,
   inventory: Inventory,
   filter: PermissionFilter,
-  policy?: Policy,
-  saved?: Policy,
+  policy: Policy,
+  saved: Policy,
 ) {
+  const { key, name } = row
   if (filter === "all") return true
-  if (filter === "selected") return Boolean(policy?.defaults[key]?.includes(name))
-  if (filter === "changed")
-    return Boolean(
-      policy &&
-        saved &&
-        (policy[key].includes(name) !== saved[key].includes(name) ||
-          Boolean(policy.defaults[key]?.includes(name)) !==
-            Boolean(saved.defaults[key]?.includes(name))),
-    )
-  if (filter === "blocked") {
-    if (!policy?.defaults[key]?.includes(name)) return false
-    if (!policy[key].includes(name)) return true
-    const sources =
-      key === "tools" ? inventory.mcp.filter((server) => server.tools.includes(name)) : []
-    return sources.some(
-      (server) =>
-        !policy.servers.includes(server.name) || !policy.defaults.servers?.includes(server.name),
-    )
-  }
+  if (filter === "selected") return policy[key].includes(name)
+  if (filter === "changed") return policy[key].includes(name) !== saved[key].includes(name)
+  if (filter === "blocked") return permissionResult(row, policy).blocked
   if (filter === "unavailable")
     return key === "tools" && inventory.toolAvailability?.[name]?.available === false
   return key === "tools"
-    ? !inventory.tools.includes(name) &&
-        !inventory.mcp.some((server) => server.tools.includes(name))
+    ? !inventory.tools.includes(name) && row.server === undefined
     : !inventory.mcp.some((server) => server.name === name)
 }
 
-export function permissionChangeCounts(policy: Policy, saved: Policy, inventory: Inventory) {
-  let global = 0
-  let defaults = 0
+export function permissionChangeCount(policy: Policy, saved: Policy) {
+  let count = 0
   for (const key of ["tools", "servers"] as const) {
-    for (const name of permissionNames(key, policy, saved, inventory)) {
-      if (policy[key].includes(name) !== saved[key].includes(name)) global++
-      if (
-        Boolean(policy.defaults[key]?.includes(name)) !==
-        Boolean(saved.defaults[key]?.includes(name))
-      )
-        defaults++
-    }
+    const before = new Set(saved[key])
+    const after = new Set(policy[key])
+    for (const name of before) if (!after.has(name)) count++
+    for (const name of after) if (!before.has(name)) count++
   }
-  return { global, defaults }
+  return count
 }
 
-type PermissionKind = "tools" | "servers"
-type PermissionRow = { key: PermissionKind; name: string }
 type PermissionGroupData = {
   id: string
   label: string
@@ -230,42 +149,28 @@ export function mcpPermissionGroups(names: string[], inventory: Inventory): Perm
     return {
       id: `mcp:${name}`,
       label: `MCP: ${name}`,
-      rows: [{ key: "servers", name }, ...[...new Set(server?.tools)].map(toolRow)],
+      rows: [
+        { key: "servers", name },
+        ...[...new Set(server?.tools)].map((tool) => ({ ...toolRow(tool), server: name })),
+      ],
       connection: !server ? "missing" : server.enabled === false ? "disabled" : "enabled",
     }
   })
 }
 
-type GroupScope = "global" | "defaults"
-
-export function groupPermissionActions(policy: Policy, rows: PermissionRow[], scope: GroupScope) {
-  const current = scope === "global" ? policy : policy.defaults
-  const additions = rows.filter(
-    ({ key, name }) =>
-      !current[key]?.includes(name) && (scope === "global" || policy[key].includes(name)),
-  )
-  const removals = rows.filter(({ key, name }) => current[key]?.includes(name))
-
+export function groupPermissionActions(policy: Policy, rows: PermissionRow[]) {
   return {
-    canSelect: additions.length > 0,
-    canClear: removals.length > 0,
+    canSelect: rows.some(({ key, name }) => !policy[key].includes(name)),
+    canClear: rows.some(({ key, name }) => policy[key].includes(name)),
     change(checked: boolean): Policy {
-      function update(key: PermissionKind) {
-        const names = new Set(
-          (checked ? additions : removals).filter((row) => row.key === key).map((row) => row.name),
-        )
-        const before = current[key]
-        if (names.size === 0) return before
-        return checked ? [...(before ?? []), ...names] : before?.filter((name) => !names.has(name))
+      const tools = new Set(policy.tools)
+      const servers = new Set(policy.servers)
+      for (const { key, name } of rows) {
+        const names = key === "tools" ? tools : servers
+        if (checked) names.add(name)
+        else names.delete(name)
       }
-      const tools = update("tools")
-      const servers = update("servers")
-      return scope === "global"
-        ? { ...policy, tools: tools ?? [], servers: servers ?? [] }
-        : {
-            ...policy,
-            defaults: { ...policy.defaults, tools: tools ?? null, servers: servers ?? null },
-          }
+      return { ...policy, tools: [...tools], servers: [...servers] }
     },
   }
 }
@@ -287,65 +192,9 @@ function readExpansion(actor: string): string[] | undefined {
   }
 }
 
-function GroupActions({
-  group,
-  globalEditing,
-  policy,
-  onChange,
-}: {
-  group: PermissionGroupData
-  globalEditing: boolean
-  policy: Policy
-  onChange(policy: Policy): void
-}) {
-  const scopes: GroupScope[] = globalEditing ? ["global", "defaults"] : ["defaults"]
-  return (
-    <Flex
-      gap="2"
-      wrap="wrap"
-      py="2"
-      role="group"
-      aria-label={t("permissions.groupActions", { name: group.label })}
-    >
-      {scopes.map((scope) => {
-        const actions = groupPermissionActions(policy, group.rows, scope)
-        return (
-          <Flex key={scope} gap="2" wrap="wrap">
-            <Button
-              size="1"
-              variant="soft"
-              disabled={!actions.canSelect}
-              onClick={() => onChange(actions.change(true))}
-            >
-              {t(
-                scope === "global"
-                  ? "permissions.groupAllowGlobal"
-                  : "permissions.groupSelectDefaults",
-              )}
-            </Button>
-            <Button
-              size="1"
-              variant="outline"
-              disabled={!actions.canClear}
-              onClick={() => onChange(actions.change(false))}
-            >
-              {t(
-                scope === "global"
-                  ? "permissions.groupClearGlobal"
-                  : "permissions.groupClearDefaults",
-              )}
-            </Button>
-          </Flex>
-        )
-      })}
-    </Flex>
-  )
-}
-
 function PermissionGroup({
   group,
   expanded,
-  globalEditing,
   policy,
   onChange,
   onToggle,
@@ -353,13 +202,13 @@ function PermissionGroup({
 }: {
   group: PermissionGroupData
   expanded: boolean
-  globalEditing: boolean
   policy: Policy
   onChange(policy: Policy): void
   onToggle?(): void
   children: ReactNode
 }) {
   const id = useId()
+  const actions = groupPermissionActions(policy, group.rows)
   const count = countText(group.rows.filter(({ key }) => key === "tools").length, "tool")
   return (
     <section className="permission-group" aria-label={group.label}>
@@ -407,25 +256,52 @@ function PermissionGroup({
             <strong>
               {t(group.connection ? "permissions.toolOrServerName" : "permissions.toolName")}
             </strong>
-            <strong hidden={!globalEditing}>{t("permissions.globalAllowed")}</strong>
-            <strong>{t("permissions.defaultChat")}</strong>
+            <strong>{t("permissions.allow")}</strong>
             <strong>{t("permissions.effective")}</strong>
           </div>
         )}
       </div>
       <div id={id} hidden={!expanded}>
         {expanded && onToggle && (
-          <GroupActions
-            group={group}
-            globalEditing={globalEditing}
-            policy={policy}
-            onChange={onChange}
-          />
+          <Flex
+            gap="2"
+            wrap="wrap"
+            py="2"
+            role="group"
+            aria-label={t("permissions.groupActions", { name: group.label })}
+          >
+            <Button
+              size="1"
+              variant="soft"
+              disabled={!actions.canSelect}
+              onClick={() => onChange(actions.change(true))}
+            >
+              {t("permissions.groupAllow")}
+            </Button>
+            <Button
+              size="1"
+              variant="outline"
+              disabled={!actions.canClear}
+              onClick={() => onChange(actions.change(false))}
+            >
+              {t("permissions.groupClear")}
+            </Button>
+          </Flex>
         )}
         <ul className="permission-list">{children}</ul>
       </div>
     </section>
   )
+}
+
+// A control can be inside the viewport but underneath a sticky heading or save bar.
+function revealFocusedPermission() {
+  const control = document.activeElement
+  if (!(control instanceof HTMLElement) || !control.closest(".permission-row")) return
+  const { left, top, width, height } = control.getBoundingClientRect()
+  if (!control.contains(document.elementFromPoint(left + width / 2, top + height / 2))) {
+    control.scrollIntoView({ block: "center", behavior: "instant" })
+  }
 }
 
 export function ToolPermissions({
@@ -434,55 +310,43 @@ export function ToolPermissions({
   saved,
   inventory,
   onChange,
-  onChat,
-  defaultContext,
   dirty,
-  selectedChat = "",
 }: {
   actor: string
   policy: Policy
   saved: Policy
   inventory: Inventory
   onChange(policy: Policy): void
-  onChat(id: string): void
-  defaultContext: boolean
   dirty: boolean
-  selectedChat?: string
 }) {
   const prefix = useId()
-  const heading = useRef<HTMLHeadingElement>(null)
   const [query, setQuery] = useState("")
-  const [globalEditing, setGlobalEditing] = useState(false)
   const [filter, setFilter] = useState<PermissionFilter>("all")
   const scope = useRef<HTMLElement>(null)
   const filtering = Boolean(query.trim()) || filter !== "all"
-  const changes = permissionChangeCounts(policy, saved, inventory)
-  const conflicts = permissionConflicts(policy)
+  const changes = permissionChangeCount(policy, saved)
   const matrix = useRef<HTMLDivElement>(null)
-  function repairPermission(key: "tools" | "servers", name: string, global = true) {
-    setGlobalEditing(global)
+  function reviewServer(name: string) {
     setQuery("")
     setFilter("all")
-    changeExpansion(allGroups.map((group) => group.id))
+    changeExpansion([...new Set([...expanded, `mcp:${name}`])])
     requestAnimationFrame(() => {
       const row = [
-        ...(matrix.current?.querySelectorAll<HTMLElement>("[data-permission-name]") ?? []),
-      ].find((row) => row.dataset.permissionName === name && row.dataset.permissionKey === key)
-      row
-        ?.querySelector<HTMLElement>(
-          `[data-permission-control="${global ? "global" : "default"}"] [role="checkbox"]`,
-        )
-        ?.focus()
+        ...(matrix.current?.querySelectorAll<HTMLElement>('[data-permission-key="servers"]') ?? []),
+      ].find((row) => row.dataset.permissionName === name)
+      row?.querySelector<HTMLElement>('[role="checkbox"]')?.focus()
     })
   }
   useEffect(() => {
     const element = scope.current
     if (!element) return
-    const measure = () =>
+    const measure = () => {
       element.parentElement?.style.setProperty(
         "--permission-scope-height",
         `${element.offsetHeight}px`,
       )
+      revealFocusedPermission()
+    }
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     measure()
@@ -500,9 +364,9 @@ export function ToolPermissions({
           .map((group) => ({
             ...group,
             rows: group.rows.filter(
-              ({ key, name }) =>
-                `${name} ${group.label}`.toLowerCase().includes(term) &&
-                permissionMatches(key, name, inventory, filter, policy, saved),
+              (row) =>
+                `${row.name} ${group.label}`.toLowerCase().includes(term) &&
+                permissionMatches(row, inventory, filter, policy, saved),
             ),
           }))
           .filter((group) => group.rows.length > 0)
@@ -520,112 +384,34 @@ export function ToolPermissions({
       // Expansion still works when local storage is unavailable.
     }
   }
-  useEffect(() => {
-    if (defaultContext) {
-      setGlobalEditing(false)
-      heading.current?.focus()
-    }
-  }, [defaultContext])
   return (
     <Flex
       direction="column"
       gap="4"
       className="settings-stack tool-permissions"
       ref={matrix}
-      data-global-editing={globalEditing}
+      onFocus={revealFocusedPermission}
     >
       <section ref={scope} className="permission-scope" aria-label={t("permissions.editScope")}>
-        <Heading as="h2" ref={heading} tabIndex={-1} id="default-tool-permissions" size="3">
-          {globalEditing ? t("permissions.editGlobalDefaults") : t("permissions.editDefaults")}
+        <Heading as="h2" tabIndex={-1} id="default-tool-permissions" size="3">
+          {t("permissions.shared")}
         </Heading>
-        <Flex gap="2" wrap="wrap" aria-label={t("permissions.scope")}>
-          <Button
-            variant="soft"
-            aria-pressed={globalEditing}
-            onClick={() => setGlobalEditing(true)}
-          >
-            {t("permissions.globalPolicy")}
-          </Button>
-          <Button
-            variant="soft"
-            aria-pressed={!globalEditing}
-            onClick={() => setGlobalEditing(false)}
-          >
-            {t("permissions.sourceDefaults")}
-          </Button>
-          <Button
-            variant="soft"
-            aria-label={
-              selectedChat
-                ? t("permissions.selectedChat", { id: selectedChat })
-                : t("permissions.noSelectedChat")
-            }
-            disabled={!selectedChat}
-            onClick={() => onChat(selectedChat)}
-          >
-            {selectedChat ? t("permissions.chatName", { id: selectedChat }) : t("permissions.chat")}
-          </Button>
-        </Flex>
-        <Text as="p" size="1">
-          {globalEditing ? t("permissions.globalHelp") : t("permissions.defaultsHelp")}
+        <Text as="p" size="2">
+          {t("permissions.sharedHelp")}
         </Text>
-        {(changes.global > 0 || changes.defaults > 0) && (
-          <Text as="p" size="2">
-            {t("permissions.changedCounts", {
-              global: countText(changes.global, "changed global tool/server name"),
-              defaults: countText(changes.defaults, "changed shared-default tool/server name"),
-            })}
-          </Text>
-        )}
+        <div role="status">
+          {changes > 0 && (
+            <Text as="p" size="2">
+              {t("permissions.changedCounts", {
+                count: countText(changes, "pending policy change"),
+              })}
+            </Text>
+          )}
+        </div>
       </section>
       <Callout.Root color="amber" aria-label={t("permissions.credentialAccess")}>
         <Callout.Text>{t("permissions.hostWarning")}</Callout.Text>
       </Callout.Root>
-      {conflicts.length > 0 && (
-        <section className="permission-conflicts" aria-label={t("permissions.retainedConflicts")}>
-          <Heading as="h3" size="3">
-            {t("permissions.cannotSaveCount", {
-              count: countText(conflicts.length, "tool/server name"),
-            })}
-          </Heading>
-          <Text as="p" size="2">
-            {t("permissions.conflictsHelp")}
-          </Text>
-          <ul>
-            {conflicts.map((conflict) => (
-              <li key={`${conflict.key}:${conflict.name}`}>
-                <Code>{conflict.name}</Code> ·{" "}
-                {conflict.defaults ? t("permissions.conflictDefaults") : ""}
-                {conflict.chats.length > 0
-                  ? t("permissions.chatOverrides", {
-                      count: countText(conflict.chats.length, "explicit chat override"),
-                      chats: conflict.chats.join(", "),
-                    })
-                  : ""}
-                <Button
-                  variant="ghost"
-                  onClick={() => repairPermission(conflict.key, conflict.name)}
-                >
-                  {t("permissions.reviewGlobalName", { name: conflict.name })}
-                </Button>
-                {conflict.defaults && (
-                  <Button
-                    variant="ghost"
-                    onClick={() => repairPermission(conflict.key, conflict.name, false)}
-                  >
-                    {t("permissions.reviewSharedName", { name: conflict.name })}
-                  </Button>
-                )}
-                {conflict.chats.map((id) => (
-                  <Button key={id} variant="ghost" onClick={() => onChat(id)}>
-                    {t("permissions.reviewChat", { id })}
-                  </Button>
-                ))}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
       <TableToolbar className="tool-search">
         <label className="form-field" htmlFor={`${prefix}-search`}>
           {t("permissions.search")}
@@ -644,7 +430,7 @@ export function ToolPermissions({
             <Select.Trigger id={`${prefix}-filter`} aria-label={t("permissions.toolStatus")} />
             <Select.Content>
               <Select.Item value="all">{t("permissions.all")}</Select.Item>
-              <Select.Item value="selected">{t("permissions.selectedDefault")}</Select.Item>
+              <Select.Item value="selected">{t("permissions.selected")}</Select.Item>
               <Select.Item value="blocked">{t("permissions.blockedPolicy")}</Select.Item>
               <Select.Item value="changed">{t("permissions.pendingChanges")}</Select.Item>
               <Select.Item value="missing">{t("permissions.notInventory")}</Select.Item>
@@ -654,13 +440,6 @@ export function ToolPermissions({
             </Select.Content>
           </Select.Root>
         </label>
-        <Button
-          variant="soft"
-          aria-pressed={globalEditing}
-          onClick={() => setGlobalEditing(!globalEditing)}
-        >
-          {t("permissions.editGlobal")}
-        </Button>
       </TableToolbar>
       {filtering && (
         <Flex gap="2" wrap="wrap" align="center">
@@ -743,7 +522,6 @@ export function ToolPermissions({
               key={group.id}
               group={group}
               expanded={filtering || expanded.includes(group.id)}
-              globalEditing={globalEditing}
               policy={policy}
               onChange={onChange}
               onToggle={
@@ -757,21 +535,12 @@ export function ToolPermissions({
                       )
               }
             >
-              {group.rows.map(({ key, name }, index) => {
+              {group.rows.map((row, index) => {
+                const { key, name, server } = row
                 const id = `${prefix}-${section}-${groupIndex}-${index}`
                 const availability =
                   key === "tools" ? inventory.toolAvailability?.[name] : undefined
-                const result = permissionResult(key, name, policy, inventory)
-                const global = policy[key].includes(name)
-                const selected = policy.defaults[key]?.includes(name) ?? false
-                const refs = Object.entries(policy.chats).filter(([, chat]) =>
-                  chat[key]?.includes(name),
-                )
-                const removed = saved[key].includes(name) && !global
-                const restored =
-                  !saved[key].includes(name) && global && (selected || refs.length > 0)
-                const servers =
-                  key === "tools" ? inventory.mcp.filter((m) => m.tools.includes(name)) : []
+                const { selected, blocked, statusLabel } = permissionResult(row, policy)
                 return (
                   <li
                     key={`${key}:${name}`}
@@ -795,14 +564,7 @@ export function ToolPermissions({
                           </Text>
                         </Flex>
                       )}
-                      {servers.length > 1 && (
-                        <Text as="p" size="2">
-                          {t("permissions.serverRequirement", {
-                            servers: servers.map((m) => m.name).join(", "),
-                          })}
-                        </Text>
-                      )}
-                      {key === "tools" && !inventory.tools.includes(name) && !servers.length && (
+                      {key === "tools" && !inventory.tools.includes(name) && !server && (
                         <Text as="p" size="2">
                           <Badge color="gray">{t("permissions.notInventory")}</Badge>
                         </Text>
@@ -813,19 +575,15 @@ export function ToolPermissions({
                         </Text>
                       )}
                     </div>
-                    <label
-                      className="check"
-                      htmlFor={`${id}-global`}
-                      hidden={!globalEditing}
-                      data-permission-control="global"
-                    >
+                    <label className="check" htmlFor={id}>
                       <Checkbox
-                        id={`${id}-global`}
+                        id={id}
+                        aria-describedby={`${id}-status`}
                         aria-label={t(
-                          key === "tools" ? "permissions.globalTool" : "permissions.globalServer",
+                          key === "tools" ? "permissions.allowTool" : "permissions.allowServer",
                           { name },
                         )}
-                        checked={global}
+                        checked={selected}
                         onCheckedChange={(checked) =>
                           onChange({
                             ...policy,
@@ -836,135 +594,26 @@ export function ToolPermissions({
                           })
                         }
                       />
-                      <span className="permission-mobile-label">
-                        {t("permissions.globalAllowed")}
-                      </span>
+                      <span className="permission-mobile-label">{t("permissions.allow")}</span>
                     </label>
                     <div>
-                      <label
-                        className="check"
-                        htmlFor={`${id}-default`}
-                        data-permission-control="default"
-                      >
-                        <Checkbox
-                          id={`${id}-default`}
-                          aria-describedby={`${id}-status`}
-                          aria-label={t(
-                            key === "tools"
-                              ? "permissions.defaultTool"
-                              : "permissions.defaultServer",
-                            { name },
-                          )}
-                          checked={selected}
-                          disabled={!global && !selected}
-                          onCheckedChange={(checked) =>
-                            onChange({
-                              ...policy,
-                              defaults: {
-                                ...policy.defaults,
-                                [key]:
-                                  checked === true
-                                    ? [...(policy.defaults[key] ?? []), name]
-                                    : (policy.defaults[key] ?? []).filter((v) => v !== name),
-                              },
-                            })
-                          }
-                        />
-                        <span className="permission-mobile-label">
-                          {t("permissions.useDefault")}
-                        </span>
-                      </label>
-                    </div>
-                    <div>
                       <div id={`${id}-status`}>
-                        <StatusLabel tone={!global && selected ? "warning" : "neutral"}>
-                          {result.statusLabel}
+                        <StatusLabel tone={blocked ? "warning" : "neutral"}>
+                          {statusLabel}
                         </StatusLabel>
-                        {!global && selected && (
+                        {blocked && server && (
                           <Text as="p" size="2">
-                            {t("permissions.selectionRetained")}
+                            {t("permissions.serverBlocking", { name: server })}
                           </Text>
                         )}
                       </div>
-                      <Text as="p" size="2">
-                        {t("permissions.configuredSummary", {
-                          selection: t(selected ? "permissions.allow" : "permissions.deny"),
-                          source: result.sourceLabel,
-                        })}
-                      </Text>
-                      {result.blocking && (
-                        <div>
-                          <Text as="p" size="2">
-                            {t("permissions.blockingSource", {
-                              source: result.blockingLabel ?? "",
-                            })}
-                          </Text>
-                          {!global ? (
-                            <Button variant="ghost" onClick={() => repairPermission(key, name)}>
-                              {t("permissions.reviewGlobal")}
-                            </Button>
-                          ) : !selected ? (
-                            <Button
-                              variant="ghost"
-                              onClick={() => repairPermission(key, name, false)}
-                            >
-                              {t("permissions.reviewShared")}
-                            </Button>
-                          ) : (
-                            result.blockedServers.map((server) => (
-                              <Button
-                                key={server.name}
-                                variant="ghost"
-                                onClick={() =>
-                                  repairPermission(
-                                    "servers",
-                                    server.name,
-                                    !policy.servers.includes(server.name),
-                                  )
-                                }
-                              >
-                                {t("permissions.reviewServer", { name: server.name })}
-                              </Button>
-                            ))
-                          )}
-                        </div>
+                      {blocked && server && (
+                        <Button variant="ghost" onClick={() => reviewServer(server)}>
+                          {t("permissions.reviewServer", { name: server })}
+                        </Button>
                       )}
-                      {servers.map((server) => (
-                        <Text key={server.name} as="p" size="2">
-                          {t("permissions.serverGateState", {
-                            name: server.name,
-                            state: t(
-                              policy.servers.includes(server.name) &&
-                                policy.defaults.servers?.includes(server.name)
-                                ? "permissions.gateAllowed"
-                                : "permissions.serverPermissionBlocked",
-                            ),
-                          })}
-                        </Text>
-                      ))}
                     </div>
-                    {removed && (
-                      <Text as="p" size="2" color="orange" className="permission-impact">
-                        {t("permissions.removalImpact")}
-                      </Text>
-                    )}
-                    {restored && (
-                      <Text as="p" size="2" color="orange" className="permission-impact">
-                        {t("permissions.restoreImpact")}
-                      </Text>
-                    )}
-                    {!global && (selected || refs.length > 0) && (
-                      <Callout.Root color="orange" className="permission-impact">
-                        <Callout.Text>
-                          {t("permissions.cannotSaveRetained", {
-                            defaults: selected ? t("permissions.retainedDefaults") : "",
-                            chats: refs.length > 0 ? t("permissions.retainedChats") : "",
-                          })}
-                        </Callout.Text>
-                      </Callout.Root>
-                    )}
-                    {(global !== saved[key].includes(name) ||
-                      selected !== (saved.defaults[key]?.includes(name) ?? false)) && (
+                    {selected !== saved[key].includes(name) && (
                       <Badge color="orange" className="permission-pending">
                         {t("permissions.pendingPolicy")}
                       </Badge>
@@ -990,13 +639,13 @@ export function ToolPermissions({
         <Panel className="permission-summary">
           <DataList.Root size="2" className="data-list">
             <DataList.Item className="data-row">
-              <DataList.Label>{t("permissions.savedDefaults")}</DataList.Label>
-              <DataList.Value>{defaultPermissionSummary(saved)}.</DataList.Value>
+              <DataList.Label>{t("permissions.saved")}</DataList.Label>
+              <DataList.Value>{permissionSummary(saved)}</DataList.Value>
             </DataList.Item>
             {dirty && (
               <DataList.Item className="data-row">
-                <DataList.Label>{t("permissions.draftDefaults")}</DataList.Label>
-                <DataList.Value>{defaultPermissionSummary(policy)}.</DataList.Value>
+                <DataList.Label>{t("permissions.draft")}</DataList.Label>
+                <DataList.Value>{permissionSummary(policy)}</DataList.Value>
               </DataList.Item>
             )}
           </DataList.Root>

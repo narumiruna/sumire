@@ -1,12 +1,10 @@
-import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { importLegacyModels, readLegacySelection } from "../src/admin/import.js"
+import { importProviders } from "../src/admin/import.js"
 import { McpAdmin } from "../src/admin/mcp.js"
-import { ProviderAdmin } from "../src/admin/providers.js"
 import { McpProcessHomes } from "../src/agent/mcp-process-homes.js"
 import { asSessionCreator, ChatSessionRegistry } from "../src/agent/session-registry.js"
 import { loadSettings } from "../src/config/settings.js"
@@ -58,81 +56,56 @@ describe("admin durable runtime integration", () => {
     }
   })
 
-  it("imports model selections through a consistent copy without changing session data", async () => {
+  it("initializes provider metadata only once and never selects a model from chat history", async () => {
     const { root, settings } = await setup()
     const factory = await createPiSessionFactory(settings, logger)
     const session = await factory.create(42)
-    await session.setThinkingLevel("low")
     await session.dispose()
     const file = path.join(settings.botSessionLogDir, "42/durable/session.sqlite")
-    const hash = async () =>
-      createHash("sha256")
-        .update(await readFile(file))
-        .digest("hex")
-    const before = await hash()
-    expect(await readLegacySelection(file)).toEqual({
-      model: "openai/gpt-6.1-sol",
-      thinking: "low",
-    })
+    const before = await readFile(file)
     const store = new AdminStore(path.join(root, ".telegramagent/admin.sqlite"), new Set([42]), 42)
     try {
-      await importLegacyModels(
-        store,
-        settings.botSessionLogDir,
-        factory.modelRuntime as NonNullable<typeof factory.modelRuntime>,
-      )
-      expect(store.snapshot().policy.chats["42"]).toMatchObject({
-        model: "openai/gpt-6.1-sol",
-        thinking: "low",
-        tools: null,
+      const runtime = factory.modelRuntime as NonNullable<typeof factory.modelRuntime>
+      vi.spyOn(runtime, "hasConfiguredAuth").mockImplementation((id) => id === "openai")
+      importProviders(store, runtime)
+      const first = store.snapshot()
+      expect(first.policy).toMatchObject({
+        providers: [{ id: "openai", enabled: true, models: [] }],
+        model: null,
+        thinking: "off",
+        models: [],
+        privateUsers: [42],
       })
-      const first = store.snapshot().policy
-      await importLegacyModels(
-        store,
-        settings.botSessionLogDir,
-        factory.modelRuntime as NonNullable<typeof factory.modelRuntime>,
-      )
-      expect(store.snapshot().policy).toEqual(first)
-      expect(await hash()).toBe(before)
+      expect(first.policy).not.toHaveProperty("chats")
+      expect(store.listAudit(0)[0]?.operation).toBe("providers.import")
+      importProviders(store, runtime)
+      expect(store.snapshot()).toEqual(first)
+      expect(await readFile(file)).toEqual(before)
     } finally {
       store.close()
     }
   })
-  it("reports unsupported legacy thinking without poisoning the shared policy", async () => {
+
+  it.each(["providers", "models report"])("preserves previously configured %s", async (kind) => {
     const { root, settings } = await setup()
     const factory = await createPiSessionFactory(settings, logger)
-    for (const id of [42, 43]) {
-      const session = await factory.create(id)
-      await session.appendPassiveContext("No model turn")
-      await session.setThinkingLevel(id === 42 ? "low" : "high")
-      await session.dispose()
-    }
     const runtime = factory.modelRuntime as NonNullable<typeof factory.modelRuntime>
-    const physical = runtime.getPhysicalModel.bind(runtime)
-    vi.spyOn(runtime, "getPhysicalModel").mockImplementation((provider, id) => {
-      const model = physical(provider, id)
-      return model
-        ? { ...model, thinkingLevelMap: { ...model.thinkingLevelMap, low: null } }
-        : undefined
-    })
     const store = new AdminStore(path.join(root, "admin.sqlite"), new Set([42]), 42)
     try {
-      await importLegacyModels(store, settings.botSessionLogDir, runtime)
-      const state = store.snapshot()
-      expect(state.policy.models).toEqual(["openai/gpt-6.1-sol"])
-      expect(Object.keys(state.policy.chats)).toEqual(["43"])
-      expect(state.policy.chats["43"]).toMatchObject({ thinking: "high" })
-      await expect(
-        new ProviderAdmin(runtime, store).validate(state.policy),
-      ).resolves.toBeUndefined()
-      const row = store.db.prepare("SELECT report FROM imports WHERE name='models'").get() as {
-        report: string
-      }
-      expect(JSON.parse(row.report)).toMatchObject({ imported: 1, failedChatIds: [42] })
-      store.applied(state.revision, true)
-      expect(store.allows(42)).toBe(true)
-      await importLegacyModels(store, settings.botSessionLogDir, runtime)
-      expect(store.snapshot().policy).toEqual(state.policy)
+      if (kind === "providers") {
+        const { policy, revision } = store.snapshot()
+        policy.providers = [{ id: "custom", enabled: false, models: [] }]
+        store.save(policy, revision, "42")
+      } else store.db.prepare("INSERT INTO imports VALUES ('models',?)").run('{"imported":1}')
+      const before = store.snapshot()
+      const list = vi.spyOn(runtime, "getProviders")
+      importProviders(store, runtime)
+      expect(list).not.toHaveBeenCalled()
+      expect(store.snapshot()).toEqual(before)
+      if (kind === "models report")
+        expect(store.db.prepare("SELECT * FROM imports").all()).toEqual([
+          { name: "models", report: '{"imported":1}' },
+        ])
     } finally {
       store.close()
     }
@@ -156,10 +129,9 @@ describe("admin durable runtime integration", () => {
       )
       const policy = store.snapshot().policy
       policy.models = ["openai/gpt-6.1-sol"]
-      policy.defaults.models = [...policy.models]
-      policy.defaults.model = policy.models[0] as string
+      policy.model = policy.models[0] as string
+      policy.thinking = "low"
       policy.servers = ["fixture"]
-      policy.defaults.servers = ["fixture"]
       store.save(policy, 2, "42")
       store.applied(3, true)
       const factory = await createPiSessionFactory(settings, logger, undefined, undefined, {
@@ -184,7 +156,6 @@ describe("admin durable runtime integration", () => {
         if (revoked === "chat") changed.privateUsers = []
         else if (revoked === "server") {
           changed.servers = []
-          changed.defaults.servers = []
         }
         const revision = store.snapshot().revision
         if (revoked === "configuration") mcp.save("fixture", { enabled: false }, revision, "42")
@@ -200,16 +171,15 @@ describe("admin durable runtime integration", () => {
     },
   )
 
-  it("guards saved tool references after revocation and preserves chat settings on reset", async () => {
+  it("guards saved tool references after revocation and preserves shared settings on reset", async () => {
     const { root, settings } = await setup()
     const store = new AdminStore(path.join(root, ".telegramagent/admin.sqlite"), new Set([42]), 42)
     const mcp = new McpAdmin(store, settings.botWorkdir)
     const policy = store.snapshot().policy
     policy.models = ["openai/gpt-6.1-sol"]
-    policy.defaults.models = [...policy.models]
-    policy.defaults.model = policy.models[0] as string
+    policy.model = policy.models[0] as string
+    policy.thinking = "low"
     policy.tools = ["read"]
-    policy.defaults.tools = ["read"]
     store.save(policy, 1, "42")
     store.applied(2, true)
     const factory = await createPiSessionFactory(settings, logger, undefined, undefined, {
@@ -226,7 +196,6 @@ describe("admin durable runtime integration", () => {
     })
     const changed = store.snapshot().policy
     changed.tools = []
-    changed.defaults.tools = []
     const revoked = store.save(changed, store.snapshot().revision, "42")
     store.applied(revoked.revision, true)
     expect(await callDurableTool(session, "read", { path: file })).toMatchObject({ isError: true })
@@ -239,24 +208,16 @@ describe("admin durable runtime integration", () => {
     )
     try {
       const state = store.snapshot()
-      state.policy.chats["42"] = {
-        enabled: true,
-        skills: null,
-        tools: null,
-        servers: null,
-        models: null,
-        model: null,
-        thinking: "low",
-      }
+      state.policy.thinking = "high"
       const changed = store.save(state.policy, state.revision, "42")
       await registry.invalidatePolicies()
       store.applied(changed.revision, true)
-      const saved = store.snapshot().policy.chats["42"]
-      expect(saved?.thinking).toBe("low")
+      const saved = store.snapshot().policy
+      expect(saved.thinking).toBe("high")
       await registry.reset(42)
-      expect(store.snapshot().policy.chats["42"]).toEqual(saved)
+      expect(store.snapshot().policy).toEqual(saved)
       const restored = await factory.create(42)
-      expect(restored.thinkingLevel).toBe("low")
+      expect(restored.thinkingLevel).toBe("high")
       await restored.dispose()
       const before = await readFile(
         path.join(settings.botSessionLogDir, "42/durable/session.sqlite"),

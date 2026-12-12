@@ -83,7 +83,7 @@ flowchart TD
 - Each chat keeps `.telegramagent/sessions/<chat-id>/durable/session.sqlite`. It holds all of that chat's conversations, forks, tasks, documents, and pending responses. A conversation is not a separate database.
 - Preserve the [document scopes and checkpoint fork policies](state.ts) when changing storage.
 - Conversation and entry IDs belong to their chat's storage. Resolve checkpoints through the owning chat and session identity, not a numeric ID alone.
-- The factory creates chat-specific registries, permission guards, and MCP connections. Recovery must apply current authorization and capability identity before executing stored work.
+- The factory creates separate tool registries, permission guards, and MCP connections for each chat. New sessions, recovery, forks, and scheduled work use the current applied bot model, thinking level, and permissions, not old session selections. Check approval and pause status separately for each chat. Recovery must verify the authorization epoch and capability identity before executing stored work.
 - One active Harness owns each logical storage. Creation, inspection, recovery eviction, reset, and shutdown must coordinate through the existing session registry. Close the old owner before acquiring its replacement. SQLite transaction locks are not Pi scheduler coordination.
 - Ordinary shutdown preserves admitted work in every conversation. `/cancel` withdraws all target-chat work, including main, branches, articles, pending inputs, and article source loads; `/reset` also removes that chat's stored state and reply index. Neither command affects a peer chat. Published 3D scenes are outside chat storage and survive both commands. Global administration invalidation still cancels cached work across chats.
 - Separate databases do not themselves isolate process memory, credentials, or host failures. Coding tools now use the separate [Gondolin boundary](../../../../../docs/gondolin-sandbox.md); host capabilities and MCP remain trusted. Do not run multiple bot replicas against the same state directory.
@@ -96,7 +96,7 @@ Scene data and visibility live in the separate `three-scenes.sqlite` state file.
 
 ### Reasons and Alternatives
 
-Independent files match the current session-scoped state, chat-specific capabilities, and per-chat reset and close operations. They also avoid sharing a database's writer lock between chats. This is not a measured speed improvement: all chats still share the process and host resources. The costs are more files, connections, and Harness instances, plus separate reads for cross-chat history queries. Startup recovery already releases idle historical owners; this decision adds no new eviction policy.
+Independent files match the current session-scoped state, chat-specific tool instances, and per-chat reset and close operations. They also avoid sharing a database's writer lock between chats. This is not a measured speed improvement: all chats still share the process and host resources. The costs are more files, connections, and Harness instances, plus separate reads for cross-chat history queries. Startup recovery already releases idle historical owners; this decision adds no new eviction policy.
 
 The alternatives remain out of scope:
 
@@ -157,7 +157,7 @@ Non-failing diagnostics came from unchanged code: a Biome informational template
 
 ## Operations and Verification Limits
 
-The per-chat storage layout is unchanged, but session routing upgrades `sumire.session` to version 2. Follow the [native Pi Durable upgrade and recovery procedure](../../../../../docs/pi-durable-native-upgrade.md), including its session-routing operator handoff and metadata-only comparisons. Keep one storage owner, retain the state volume, and never use `docker compose down -v`.
+The [admin schema v6 migration](../../../../../docs/admin-webui.md#upgrade-to-admin-schema-v6) changes the authorization epoch. Drain work and pending deliveries before upgrading; old work must not resume under new permissions. The per-chat storage layout is unchanged, but session routing upgrades `sumire.session` to version 2. Follow the [native Pi Durable upgrade and recovery procedure](../../../../../docs/pi-durable-native-upgrade.md), including its session-routing operator handoff and metadata-only comparisons. Keep one storage owner, retain the state volume, and never use `docker compose down -v`.
 
 Current routing root gates passed as recorded above; historical results are separate. Deployment, live article/main/reply checks, and a controlled restart require separate authorization and remain unverified. Offline fixtures do not establish live provider acceptance, Telegram/Morsel delivery, production-image recovery, or performance.
 

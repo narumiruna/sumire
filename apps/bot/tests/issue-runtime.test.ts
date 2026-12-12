@@ -17,7 +17,7 @@ async function fixture(overrides: Pick<IssueAnalysisOptions, "openSession"> = {}
   const f = await createPiFixture()
   const store = f.factory.control
   const snapshot = store.snapshot()
-  snapshot.policy.defaults.thinking = "off"
+  snapshot.policy.thinking = "off"
   snapshot.policy.providers = [{ id: "openai", enabled: true, models: [] }]
   store.save(snapshot.policy, snapshot.revision, "7")
   store.applied(store.snapshot().revision, true)

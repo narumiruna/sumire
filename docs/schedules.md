@@ -16,7 +16,7 @@ return to it. The draft does not persist through expiry, sign-out, or reload.
 Creating a task requires:
 
 - **Task (user message)**: nonblank text, at most 8,000 UTF-16 code units.
-- **Target chat**: an existing chat allowed by the applied policy. The selector uses saved
+- **Target chat**: an existing, approved, unpaused chat in the applied policy. The selector uses saved
   access, not an unsaved policy draft. If the selected chat loses access while the editor is
   open, the selector and preview switch to the first remaining allowed chat. Creating a task
   does not grant chat or tool access.
@@ -31,6 +31,8 @@ Creating a task requires:
 ## Execution and lifecycle
 
 No new environment variables or service are required. Keep one storage owner.
+
+Execution requires an applied policy and a destination that is still approved and not paused. The task uses the current bot model, thinking level, and permissions, subject to scheduled-run restrictions. Saving a task does not pin an older model or grant access. Pausing a schedule and pausing chat access are separate actions.
 
 A planned time does not guarantee when a task runs or when a reply arrives. The bot submits scheduled text as a user message, even if it looks like a command. It does not assign the message a Telegram sender identity.
 

@@ -117,10 +117,8 @@ try {
   const state = control.store.snapshot()
   state.policy.privateUsers = [123]
   state.policy.tools = factory.toolNames
-  state.policy.defaults.tools = [...state.policy.tools]
   state.policy.models = ["openai/gpt-6.1-sol"]
-  state.policy.defaults.models = [...state.policy.models]
-  state.policy.defaults.model = state.policy.models[0]
+  state.policy.model = state.policy.models[0]
   control.store.save(state.policy, state.revision, "123")
   control.store.applied(state.revision + 1, true)
   session = await factory.create(123)

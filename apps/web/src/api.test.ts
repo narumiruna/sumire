@@ -1,6 +1,6 @@
 import { initialPolicy } from "@narumitw/sumire-policy"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { ApiError, parseIds, parseSnapshot, request } from "./api.js"
+import { ApiError, parseSnapshot, request } from "./api.js"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -77,19 +77,33 @@ describe("settings snapshot validation", () => {
       "Could not verify saved settings",
     )
   })
+  it.each(["defaults", "chats"])("rejects snapshots with obsolete %s fields", (key) => {
+    expect(() =>
+      parseSnapshot({ ...snapshot(), policy: { ...initialPolicy(), [key]: {} } }),
+    ).toThrow()
+  })
   it("rejects an invalid policy", () => {
     expect(() => parseSnapshot({ ...snapshot(), policy: {} })).toThrow()
   })
-})
-
-describe("Telegram access IDs", () => {
-  it("normalizes explicit private-user and group lists independently", () => {
-    expect(parseIds("42, 43 42", true)).toEqual([42, 43])
-    expect(parseIds("-100,-200", false)).toEqual([-100, -200])
-    expect(parseIds("", true)).toEqual([])
+  it("keeps private users and groups distinct even when both include paused chats", () => {
+    const value = snapshot()
+    value.policy.privateUsers = [42, 43]
+    value.policy.groups = [-100, -200]
+    value.policy.pausedChatIds = [-100, 42]
+    expect(parseSnapshot(value)).toEqual(value)
   })
-  it.each(["0", "-100", "1.5", "9007199254740992", "x"])("rejects invalid private ID %s", (value) =>
-    expect(() => parseIds(value, true)).toThrow(),
-  )
-  it("rejects positive group IDs", () => expect(() => parseIds("42", false)).toThrow())
+  it.each([
+    { privateUsers: [0] },
+    { privateUsers: [-100] },
+    { privateUsers: [1.5] },
+    { privateUsers: [Number.MAX_SAFE_INTEGER + 1] },
+    { privateUsers: ["x"] },
+    { groups: [42] },
+    { pausedChatIds: [42] },
+    { privateUsers: [42], pausedChatIds: [42, 42] },
+  ])("rejects invalid access lists %j", (access) => {
+    expect(() =>
+      parseSnapshot({ ...snapshot(), policy: { ...initialPolicy(), ...access } }),
+    ).toThrow()
+  })
 })

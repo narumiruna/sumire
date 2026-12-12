@@ -127,8 +127,7 @@ describe("GitHub mention administration", () => {
     const saved = initialPolicy()
     saved.githubNotifications.allowedUsernames = ["octocat"]
     saved.models = ["fixture/model"]
-    saved.defaults.models = ["fixture/model"]
-    saved.defaults.model = "fixture/model"
+    saved.model = "fixture/model"
     const connection = mentionConnection({
       revision: 1,
       applied: 1,
@@ -137,7 +136,12 @@ describe("GitHub mention administration", () => {
       mode: "manual",
       reconnectRequired: false,
     })
+    expect(mentionBlockers(saved, connection, connection)).toEqual(["github.blockerModel"])
+    saved.providers = [{ id: "fixture", enabled: true, models: [] }]
     expect(mentionBlockers(saved, connection, connection)).toEqual([])
+    saved.models = []
+    expect(mentionBlockers(saved, connection, connection)).toContain("github.blockerModel")
+    saved.models = [saved.model]
     saved.providers = [{ id: "fixture", enabled: false, models: [] }]
     expect(mentionBlockers(saved, connection, connection)).toContain("github.blockerModel")
     expect(mentionBlockers(saved)).toContain("github.blockerCredentialUnknown")

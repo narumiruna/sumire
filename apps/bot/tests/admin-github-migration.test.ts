@@ -2,10 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { inherited, initialPolicy } from "@narumitw/sumire-policy"
+import { initialPolicy } from "@narumitw/sumire-policy"
 import { afterEach, describe, expect, it } from "vitest"
 import { RuntimeConfigAdmin } from "../src/admin/runtime-config.js"
 import { AdminStore } from "../src/admin/store.js"
+import { inherited, legacyPolicy } from "./helpers/legacy-policy.js"
 
 const encryptionKey = Buffer.alloc(32, 7).toString("base64")
 const directories: string[] = []
@@ -38,12 +39,13 @@ function legacy(githubNotifications: unknown) {
     ...initialPolicy(),
     tools: ["bash"],
     privateUsers: [42],
-    defaults: { ...initialPolicy().defaults, tools: ["bash"] },
-    chats: { "42": { ...inherited, enabled: true } },
     providers: [{ id: "fixture", enabled: true, models: [] }],
-    githubNotifications,
   }
-  const persisted = JSON.stringify(policy)
+  const persisted = JSON.stringify({
+    ...legacyPolicy(policy),
+    chats: { "42": { ...inherited, enabled: true } },
+    githubNotifications,
+  })
   store.db
     .prepare(
       "UPDATE settings SET revision=7, applied=7, epoch=11, status='applied', policy=? WHERE id=1",
@@ -64,7 +66,7 @@ describe("admin schema v5 GitHub mention author migration", () => {
     ({ ids }) => {
       const { file, policy, session, audit, runtimeRows } = legacy({ allowedUserIds: ids })
       const store = open(file)
-      expect(store.db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 5 })
+      expect(store.db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 })
       expect(store.snapshot()).toEqual({
         revision: 8,
         applied: 7,
@@ -74,7 +76,10 @@ describe("admin schema v5 GitHub mention author migration", () => {
       })
       expect(store.allows(42)).toBe(false)
       expect(store.session(session.value)).toBeDefined()
-      expect(store.listAudit(0)).toEqual(audit)
+      expect(store.listAudit(0)).toEqual([
+        expect.objectContaining({ operation: "settings.shared-policy", target: "paused:0" }),
+        ...audit,
+      ])
       expect(store.db.prepare("SELECT * FROM runtime_config ORDER BY name").all()).toEqual(
         runtimeRows,
       )
@@ -103,28 +108,30 @@ describe("admin schema v5 GitHub mention author migration", () => {
     },
   )
 
-  it("defaults missing GitHub settings to empty without changing the applied revision", () => {
-    const { file, policy, persisted } = legacy(undefined)
+  it("defaults missing GitHub settings to empty in the shared revision", () => {
+    const { file, policy } = legacy(undefined)
     const store = open(file)
     expect(store.snapshot()).toEqual({
-      revision: 7,
+      revision: 8,
       applied: 7,
-      epoch: 11,
-      status: "applied",
+      epoch: 12,
+      status: "pending",
       policy: { ...policy, githubNotifications: { allowedUsernames: [] } },
     })
-    expect(store.db.prepare("SELECT policy FROM settings").get()?.policy).toBe(persisted)
-    expect(store.db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 5 })
+    expect(
+      JSON.parse(String(store.db.prepare("SELECT policy FROM settings").get()?.policy)),
+    ).toEqual(policy)
+    expect(store.db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 })
   })
 
   it("preserves current username settings and normalizes them on parsing", () => {
     const { file } = legacy({ allowedUsernames: ["OctoCat", "Hubot"] })
     const store = open(file)
     expect(store.snapshot()).toMatchObject({
-      revision: 7,
+      revision: 8,
       applied: 7,
-      epoch: 11,
-      status: "applied",
+      epoch: 12,
+      status: "pending",
       policy: { githubNotifications: { allowedUsernames: ["octocat", "hubot"] } },
     })
   })
@@ -178,12 +185,14 @@ describe("admin schema v5 GitHub mention author migration", () => {
       { allowedUserIds: [], allowedUsernames: [] },
       { allowedUsernames: ["octocat", "OCTOCAT"] },
     ]) {
-      expect(() => store.save({ ...before.policy, githubNotifications }, 7, "42")).toThrow()
+      expect(() =>
+        store.save({ ...before.policy, githubNotifications }, before.revision, "42"),
+      ).toThrow()
       expect(store.snapshot()).toEqual(before)
     }
     store.save(
       { ...before.policy, githubNotifications: { allowedUsernames: ["OctoCat"] } },
-      7,
+      before.revision,
       "42",
     )
     expect(store.snapshot().policy.githubNotifications.allowedUsernames).toEqual(["octocat"])

@@ -5,8 +5,8 @@ import { DatabaseSync } from "node:sqlite"
 import type { AuditEntry, Chat, Snapshot } from "@narumitw/sumire-contracts"
 import { initializeIssueStorage } from "@narumitw/sumire-issues/store"
 import {
-  effectivePolicy,
   initialPolicy,
+  isChatAllowed,
   POLICY_MAX_NAMES,
   policySchema,
   validateReferences,
@@ -16,6 +16,7 @@ import { z } from "zod"
 import { initializeScheduleStorage } from "../schedules/schema.js"
 import type { AuditFilters } from "./audit-query.js"
 import type { ChatFilters } from "./chat-query.js"
+import { migrateSharedPolicy } from "./shared-policy-migration.js"
 
 export class AdminError extends Error {
   constructor(
@@ -43,7 +44,7 @@ export class AdminStore {
     this.db = new DatabaseSync(file)
     chmodSync(file, 0o600)
     const version = this.db.prepare("PRAGMA user_version").get() as { user_version: number }
-    if (version.user_version > 5) {
+    if (version.user_version > 6) {
       this.db.close()
       throw new Error("Admin database schema is newer than this application")
     }
@@ -89,17 +90,19 @@ export class AdminStore {
       CREATE INDEX IF NOT EXISTS issues_oauth_grants_client_idx ON issues_oauth_grants(client);
       CREATE INDEX IF NOT EXISTS issues_oauth_refresh_grant_idx ON issues_oauth_refresh(grant_id);
       DROP TABLE IF EXISTS login;
-      PRAGMA user_version = 5;
+      PRAGMA user_version = 6;
     `)
       initializeRuntimeConfigStorage(this.db)
       initializeIssueStorage(this.db)
       initializeScheduleStorage(this.db)
       if (version.user_version < 2) this.db.exec("DELETE FROM sessions")
-      this.db
+      const created = this.db
         .prepare("INSERT OR IGNORE INTO settings VALUES (1,1,0,'pending',?,1)")
         .run(JSON.stringify(initialPolicy()))
-      this.retireStatusNotifications()
-      if (version.user_version < 5) this.migrateGithubMentionAuthors()
+      if (!created.changes && version.user_version < 6) {
+        this.retireStatusNotifications()
+        this.migratePolicy(version.user_version)
+      }
       this.snapshot()
       this.db.exec("COMMIT")
     } catch (error) {
@@ -142,39 +145,40 @@ export class AdminStore {
       "statusNotifications",
     )
   }
-  /** Schema v5 never treats the old Telegram recipient IDs as GitHub usernames. */
-  private migrateGithubMentionAuthors() {
-    const row = this.db.prepare("SELECT policy FROM settings WHERE id=1").get() as {
+  private migratePolicy(version: number) {
+    const row = this.db.prepare("SELECT revision, policy FROM settings WHERE id=1").get() as {
+      revision: number
       policy: string
     }
     const input = JSON.parse(row.policy)
     const notifications = input?.githubNotifications
-    if (
-      notifications &&
-      typeof notifications === "object" &&
-      Object.hasOwn(notifications, "allowedUserIds")
-    ) {
-      z.object({
+    if (version < 5 && notifications && Object.hasOwn(notifications, "allowedUserIds")) {
+      // Telegram recipient IDs never authorize GitHub authors.
+      z.strictObject({
         allowedUserIds: z
           .array(z.number().int().positive().safe())
           .max(1000)
           .refine((ids) => new Set(ids).size === ids.length),
-      })
-        .strict()
-        .parse(notifications)
-      const policy = policySchema.parse({
-        ...input,
-        githubNotifications: { allowedUsernames: [] },
-      })
-      this.db
-        .prepare(
-          "UPDATE settings SET revision=revision+1, epoch=epoch+1, status='pending', policy=? WHERE id=1",
-        )
-        .run(JSON.stringify(policy))
-    } else {
-      // Missing settings default to no automatic replies. Malformed settings stop startup.
-      policySchema.parse(input)
+      }).parse(notifications)
+      input.githubNotifications = { allowedUsernames: [] }
     }
+    const migrated = migrateSharedPolicy(input)
+    for (const key of ["tools", "skills"] as const) {
+      const remember = this.db.prepare(`INSERT OR IGNORE INTO known_${key} VALUES (?)`)
+      for (const name of migrated[key]) remember.run(name)
+    }
+    this.db
+      .prepare(
+        "UPDATE settings SET revision=revision+1, epoch=epoch+1, status='pending', policy=? WHERE id=1",
+      )
+      .run(JSON.stringify(migrated.policy))
+    this.audit(
+      "system",
+      "settings.shared-policy",
+      row.revision + 1,
+      "migrated",
+      `paused:${migrated.newlyPaused}`,
+    )
   }
   snapshot(): Snapshot {
     const row = this.db.prepare("SELECT * FROM settings WHERE id=1").get() as {
@@ -219,11 +223,6 @@ export class AdminStore {
         .run(JSON.stringify(policy), revision)
       if (!changed.changes) throw new AdminError(409, "Settings changed; reload before saving")
       this.audit(actor, operation, revision + 1, "saved", target)
-      for (const key of Object.keys(policy.chats)) {
-        const id = Number(key)
-        if (!this.db.prepare("SELECT id FROM chats WHERE id=?").get(id))
-          this.observe(id, id > 0 ? "private" : "group", key, "inferred")
-      }
       persist?.()
       this.db.exec("COMMIT")
     } catch (error) {
@@ -252,20 +251,8 @@ export class AdminStore {
           remember.run(name)
         }
       }
-      // Existing selections are already known, including selections denied globally.
-      for (const name of [
-        ...state.policy[key],
-        ...(state.policy.defaults[key] ?? []),
-        ...Object.values(state.policy.chats).flatMap((chat) => chat[key] ?? []),
-      ])
-        remember.run(name)
-      const capacity = Math.max(
-        0,
-        Math.min(
-          POLICY_MAX_NAMES - state.policy[key].length,
-          POLICY_MAX_NAMES - (state.policy.defaults[key]?.length ?? 0),
-        ),
-      )
+      for (const name of state.policy[key]) remember.run(name)
+      const capacity = POLICY_MAX_NAMES - state.policy[key].length
       const known = new Set(
         (this.db.prepare(`SELECT name FROM known_${key}`).all() as { name: string }[]).map(
           (row) => row.name,
@@ -276,9 +263,7 @@ export class AdminStore {
       for (const name of added) remember.run(name)
       if (added.length) {
         state.policy[key].push(...added)
-        state.policy.defaults[key] = [...(state.policy.defaults[key] ?? []), ...added]
         const policy = policySchema.parse(state.policy)
-        // No model, admission, server gate, or explicit chat selection changes.
         // Pending and failed revisions remain unavailable until normal application.
         this.db
           .prepare(
@@ -326,7 +311,7 @@ export class AdminStore {
     return (
       state.status === "applied" &&
       state.applied === state.revision &&
-      effectivePolicy(state.policy, chatId).enabled
+      isChatAllowed(state.policy, chatId)
     )
   }
   assertChat(chatId: number, revision?: number) {
@@ -335,7 +320,7 @@ export class AdminStore {
   }
   allowsTool(chatId: number, name: string, server?: string) {
     if (!this.allows(chatId)) return false
-    const policy = effectivePolicy(this.snapshot().policy, chatId)
+    const { policy } = this.snapshot()
     return policy.tools.includes(name) && (!server || policy.servers.includes(server))
   }
   /** Inferred inventory only creates rows. Missing observed fields preserve known metadata. */

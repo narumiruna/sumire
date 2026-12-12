@@ -5,7 +5,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context"
 import type { AgentMessage } from "@earendil-works/pi-agent-core"
-import { inherited } from "@narumitw/sumire-policy"
+import type { ConversationId } from "@earendil-works/pi-durable"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createPolicyApplier } from "../src/admin/application.js"
 import { ProviderAdmin } from "../src/admin/providers.js"
@@ -82,6 +82,14 @@ describe("administration model policy persistence", () => {
       const { settings, factory, registry, apply, open } = await setup()
       try {
         const original = await open()
+        const peer = await factory.create(8)
+        try {
+          expect(peer.model).toEqual(original.model)
+          expect(peer.thinkingLevel).toBe(original.thinkingLevel)
+          await peer.appendPassiveContext("Peer-only history")
+        } finally {
+          await peer.dispose()
+        }
         const initialModel = original.model
         const alternative = original.modelRuntime
           .getModels("openai")
@@ -91,7 +99,10 @@ describe("administration model policy persistence", () => {
               (thinkingLevel === "off" ? !model.reasoning : model.reasoning),
           )
         if (!alternative) throw new Error("Missing fixture model")
-        await original.setThinkingLevel(thinkingLevel === "off" && changeModel ? "high" : "low")
+        await (await currentConversation(original)).configure(
+          { thinkingLevel: thinkingLevel === "off" && changeModel ? "high" : "low" },
+          context,
+        )
         await appendMessage(original, { role: "user", content: "root", timestamp: Date.now() })
         const rootAnswer = await appendMessage(original, assistant(original))
         await original.restoreBranch(rootAnswer)
@@ -103,16 +114,22 @@ describe("administration model policy persistence", () => {
 
         const selectedModel = changeModel ? alternative : initialModel
         const state = factory.control.snapshot()
-        state.policy.chats["7"] = {
-          ...inherited,
-          enabled: true,
-          model: `${selectedModel.provider}/${selectedModel.id}`,
-          thinking: thinkingLevel,
-        }
+        state.policy.model = `${selectedModel.provider}/${selectedModel.id}`
+        state.policy.thinking = thinkingLevel
         factory.control.save(state.policy, state.revision, "7")
         await apply()
         const session = await open()
         expect(session).not.toBe(original)
+        const restoredPeer = await factory.create(8)
+        try {
+          expect(restoredPeer.model).toEqual(session.model)
+          expect(restoredPeer.thinkingLevel).toBe(thinkingLevel)
+          expect(JSON.stringify(restoredPeer.messages)).toContain("Peer-only history")
+          expect(JSON.stringify(session.messages)).not.toContain("Peer-only history")
+          expect(JSON.stringify(restoredPeer.messages)).not.toContain("fixture answer")
+        } finally {
+          await restoredPeer.dispose()
+        }
         await appendMessage(session, {
           role: "user",
           content: "abandoned later turn",
@@ -137,6 +154,20 @@ describe("administration model policy persistence", () => {
           model: { provider: selectedModel.provider, modelId: selectedModel.id },
           thinkingLevel,
         })
+        for (const child of [
+          await session.createConversation(rootAnswer),
+          await session.createConversation(),
+        ]) {
+          const conversation = await session.harness.conversation(
+            child.conversationId as ConversationId,
+            context,
+          )
+          expect(await conversation?.agent(context)).toMatchObject({
+            model: { provider: selectedModel.provider, modelId: selectedModel.id },
+            thinkingLevel,
+          })
+          await child.dispose()
+        }
         await registry.dispose()
 
         const resumed = await (await createPiSessionFactory(settings, logger)).create(7)
@@ -188,12 +219,8 @@ describe("administration model policy persistence", () => {
       await initial.dispose()
       if (!alternative) throw new Error("Missing fixture model")
       const state = factory.control.snapshot()
-      state.policy.chats["7"] = {
-        ...inherited,
-        enabled: true,
-        model: `${alternative.provider}/${alternative.id}`,
-        thinking: "high",
-      }
+      state.policy.model = `${alternative.provider}/${alternative.id}`
+      state.policy.thinking = "high"
       factory.control.save(state.policy, state.revision, "7")
       await apply()
       const session = await factory.create(7)
@@ -201,6 +228,10 @@ describe("administration model policy persistence", () => {
         expect(session.messages).toEqual([])
         expect(session.model).toMatchObject({ provider: alternative.provider, id: alternative.id })
         expect(session.thinkingLevel).toBe("high")
+        expect(await (await currentConversation(session)).agent(context)).toMatchObject({
+          model: { provider: alternative.provider, modelId: alternative.id },
+          thinkingLevel: "high",
+        })
         expect(existsSync(session.sessionFile)).toBe(true)
       } finally {
         await session.dispose()

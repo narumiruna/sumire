@@ -1,7 +1,7 @@
 # Shared administration design
 
-This design extends the approved chat-management design and three follow-up
-concepts to all ten administration destinations. Interface text supports English,
+The administration pages share the [chat access design](chat-management.md)
+and a single bot policy. Interface text supports English,
 Traditional Chinese, and Japanese. Labels and accessible names follow the selected
 language. URL identifiers and policy values stay stable. External data stays
 literal.
@@ -21,27 +21,31 @@ See [interface language selection](../admin-webui.md#interface-language).
 - The provider directory has its own search and local credential status filters.
   Catalog search in Add provider remains separate. The interface never displays
   credentials or treats local configuration as proof of a successful remote test.
-- Scope controls, security warnings, explicit policy review/save, credential
-  dialogs, MCP connection saves, retry/recovery and destructive confirmations
-  retain their original behavior. No changes to backend permissions or transport.
+- Explain that changes to the model, thinking level, tools, skills, and server
+  permissions affect every approved, unpaused Telegram chat. Show the saved
+  state separately from draft changes. Chat access is not model readiness.
+- Keep one policy review and confirmation across pages. Credentials, runtime
+  values, MCP connection saves, and authenticated `/allow` confirmations stay
+  separate. Keep security warnings, conflict recovery, and application retry.
+- Legacy Defaults links lead to Providers & models. Old chat settings links
+  lead to the access table, not a second editor.
 
 ## Coverage
 
 | Destination | Presentation |
 | --- | --- |
-| Chats | Existing readable directory cards and access disclosure |
+| Chats | One searchable access table with full IDs, type, saved/draft access, and row actions |
 | Conversation logs | Shared frame, readable content and higher-contrast metadata |
-| Shared defaults | Model, tool, skill and server summary cards |
-| Providers and models | Search, status segments and provider cards; existing editors |
-| Tool permissions | Scope segments and expandable source cards; policy limits retained |
-| Skills | Readable instruction cards and explicit global/default selections |
+| Providers & models | Provider search and details, one allowed-model list, bot model and thinking level |
+| Tool permissions | Shared tool and server permissions grouped by source, with blocked server gates identified |
+| Skills | One enable control per skill; installation instructions remain separate |
 | MCP servers | Connection cards and the existing guided/advanced editors |
 | Secrets and variables | Runtime-value cards; write-only secrets and public-value warnings |
 | GitHub mentions | Account/readiness and author-policy cards; security warnings retained |
 | Audit | Record cards, filters, pagination and import history |
 
-The signed-out screen, variables tab, provider detail, connection editor and policy
-review dialog were also captured during acceptance checks.
+Include the signed-out screen, variables tab, provider detail, connection editor,
+and policy review dialog in visual checks.
 
 ## Local screenshot acceptance
 
@@ -54,7 +58,7 @@ API and verify that browsing and filtering do not change data.
 npm run test:browser --workspace @narumitw/sumire-admin -- tests/admin-design.spec.ts --workers=3
 ```
 
-Visual inspection covered mobile and desktop captures, including expanded editors
+Inspect mobile and desktop captures, including expanded editors, the access table,
 and the review flow.
 
 Images are written only to ignored `apps/web/test-results/` or local `/tmp/`
@@ -71,6 +75,8 @@ npm run build
 npm test --workspaces --if-present -- --maxWorkers=2 --testTimeout=20000
 npm run test:browser --workspace @narumitw/sumire-admin -- --workers=3 --timeout=20000
 ```
+
+Historical results below predate the shared bot policy and do not verify the current UI.
 
 - The full browser suite passed: 700 tests in one execution. After the final
   desktop MCP card spacing refinement, the 30-test design/MCP/task/defaults

@@ -74,18 +74,17 @@ export async function createTestSessionFactory(
       .filter((m) => m.provider === "openai" || m.provider === "anthropic")
       .map((m) => `${m.provider}/${m.id}`)
       .slice(0, 512)
-    policy.defaults.models = [...policy.models]
-    policy.defaults.model = "openai/gpt-6.1-sol"
-    policy.defaults.thinking = "low"
+    policy.model = "openai/gpt-6.1-sol"
+    policy.thinking = factory.modelRuntime?.getModel("openai", "gpt-6.1-sol")?.reasoning
+      ? "low"
+      : "off"
     policy.servers = mcp.config().servers.map((server) => server.name)
-    policy.defaults.servers = [...policy.servers]
     // Approve the finite MCP fixture protocol, including tools used by replacement tests.
     const fixtureTools = ["echo", "error", "change_tools", "new_tool", "a_b", "ready", "hold"]
     policy.tools = [
       ...(factory.toolNames ?? []),
       ...policy.servers.flatMap((server) => fixtureTools.map((tool) => `mcp__${server}__${tool}`)),
     ]
-    policy.defaults.tools = [...policy.tools]
     store.db.prepare("UPDATE settings SET policy=? WHERE id=1").run(JSON.stringify(policy))
     store.applied(store.snapshot().revision, true)
   }

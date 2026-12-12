@@ -1,4 +1,4 @@
-import type { Api, AuthEvent, AuthPrompt, Model, ModelThinkingLevel } from "@earendil-works/pi-ai"
+import type { Api, AuthEvent, AuthPrompt, Model } from "@earendil-works/pi-ai"
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai"
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent"
 import type { Inventory } from "@narumitw/sumire-contracts"
@@ -100,17 +100,12 @@ export class ProviderAdmin {
     }
     for (const ref of policy.models)
       if (!resolve(ref)) throw new AdminError(400, "Unknown model reference")
-    for (const [chat, selection] of [
-      [0, policy.defaults],
-      ...Object.entries(policy.chats).map(([id, v]) => [Number(id), v] as const),
-    ] as const) {
-      const ref = selection.model ?? policy.defaults.model
-      const level = selection.thinking ?? policy.defaults.thinking ?? "off"
-      if (ref) {
-        const model = resolve(ref)
-        if (model && !getSupportedThinkingLevels(model).includes(level))
-          throw new AdminError(400, `Unsupported thinking level for chat ${chat}`)
-      }
+    if (policy.model) {
+      const model = resolve(policy.model)
+      if (!model || !policy.models.includes(policy.model))
+        throw new AdminError(400, "Unknown model reference")
+      if (!getSupportedThinkingLevels(model).includes(policy.thinking))
+        throw new AdminError(400, "Unsupported thinking level for the selected model")
     }
   }
   install(providers: ProviderSettings[]) {
@@ -295,6 +290,24 @@ export class ProviderAdmin {
   }
 }
 
+export class MissingChatModelError extends Error {
+  constructor() {
+    super("尚未設定可用的共用模型，請管理員在 Web UI 選擇模型。")
+  }
+}
+
+export function selectChatModel(policy: ReturnType<typeof effectivePolicy>, runtime: ModelRuntime) {
+  const ref = policy.model
+  if (!ref) throw new MissingChatModelError()
+  const slash = ref.indexOf("/")
+  const model = runtime.getPhysicalModel(ref.slice(0, slash), ref.slice(slash + 1))
+  if (!model || `${model.provider}/${model.id}` !== ref)
+    throw new AdminError(403, "Only physical chat models are supported")
+  if (!getSupportedThinkingLevels(model).includes(policy.thinking))
+    throw new AdminError(403, "Thinking level is not supported")
+  return model
+}
+
 /** Bind private methods to the real runtime; intercept every model request, including resumed work. */
 export function chatModelRuntime(
   runtime: ModelRuntime,
@@ -302,23 +315,6 @@ export function chatModelRuntime(
   chatId: number,
   assertAdmission?: () => void,
 ): ModelRuntime {
-  const assertModel = (model: { provider: string; id: string }, level?: ModelThinkingLevel) => {
-    store.assertChat(chatId)
-    if (!runtime.getPhysicalModel(model.provider, model.id))
-      throw new AdminError(403, "Only physical chat models are supported")
-    const policy = effectivePolicy(store.snapshot().policy, chatId)
-    if (!policy.models.includes(`${model.provider}/${model.id}`))
-      throw new AdminError(403, "Model is not allowed")
-    if (
-      level &&
-      !getSupportedThinkingLevels(
-        runtime.getModel(model.provider, model.id) as Parameters<
-          typeof getSupportedThinkingLevels
-        >[0],
-      ).includes(level)
-    )
-      throw new AdminError(403, "Thinking level is not supported")
-  }
   let proxy: ModelRuntime
   proxy = new Proxy(runtime, {
     get(target, property) {
@@ -346,23 +342,30 @@ export function chatModelRuntime(
           options?: Parameters<ModelRuntime["streamSimple"]>[2],
         ) => {
           assertAdmission?.()
-          assertModel(model, options?.reasoning)
-          const custom = store
-            .snapshot()
-            .policy.providers.find((p) => p.id === model.provider)?.baseUrl
+          store.assertChat(chatId)
+          const { policy } = store.snapshot()
+          const current = effectivePolicy(policy)
+          if (
+            current.model !== `${model.provider}/${model.id}` ||
+            current.thinking !== (options?.reasoning ?? "off")
+          )
+            throw new AdminError(403, "Model or thinking level is not allowed")
+          const selected = selectChatModel(current, target)
+          const custom = policy.providers.find((p) => p.id === selected.provider)?.baseUrl
           return target.streamSimple(
-            model,
+            selected,
             context,
             custom ? { ...options, fetch: providerFetch, transport: "sse" } : options,
           )
         }
       if (property === "getAvailable")
-        return async () =>
-          (await target.getAvailable()).filter((m) =>
-            effectivePolicy(store.snapshot().policy, chatId).models.includes(
-              `${m.provider}/${m.id}`,
-            ),
-          )
+        return async (...args: Parameters<ModelRuntime["getAvailable"]>) => {
+          store.assertChat(chatId)
+          const models = await target.getAvailable(...args)
+          store.assertChat(chatId)
+          const current = effectivePolicy(store.snapshot().policy)
+          return models.filter((m) => current.model === `${m.provider}/${m.id}`)
+        }
       const value = Reflect.get(target, property, target)
       return typeof value === "function" ? value.bind(target) : value
     },

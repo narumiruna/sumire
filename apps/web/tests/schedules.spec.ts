@@ -173,7 +173,7 @@ test("preserves the schedule draft across navigation and supports a deep link", 
   const state = await fixture(page)
   await page.getByRole("button", { name: "Add task", exact: true }).click()
   await page.getByLabel("Task (user message)", { exact: true }).fill("Unsent schedule draft")
-  await navigate(page, "Defaults")
+  await navigate(page, "Model Providers")
   await navigate(page, "Schedule")
   await expect(page.getByLabel("Task (user message)", { exact: true })).toHaveValue(
     "Unsent schedule draft",
@@ -185,13 +185,16 @@ test("preserves the schedule draft across navigation and supports a deep link", 
   expect(state.writes).toEqual([])
 })
 
-test("keeps an allowed destination and replaces it when access is revoked", async ({ page }) => {
+test("keeps an allowed destination and replaces it when access is paused or revoked", async ({
+  page,
+}) => {
   const state = await fixture(page)
   await page.getByRole("button", { name: "Add task", exact: true }).click()
   const destination = page.getByLabel("Target chat", { exact: true })
   await destination.selectOption("-100")
 
   let groups = [-101, -100]
+  let pausedChatIds: number[] = []
   let revision = 1
   await page.route("**/api/settings", (route) =>
     route.fulfill({
@@ -199,13 +202,13 @@ test("keeps an allowed destination and replaces it when access is revoked", asyn
         revision,
         applied: revision,
         status: "applied",
-        policy: { ...basePolicy, privateUsers: [], groups },
+        policy: { ...basePolicy, privateUsers: [], groups, pausedChatIds },
       },
     }),
   )
   const refreshPolicy = async () => {
     revision++
-    await navigate(page, "Defaults")
+    await navigate(page, "Model Providers")
     const refresh = page.getByRole("button", { name: "Refresh settings", exact: true })
     await refresh.click()
     await expect(refresh).toBeEnabled()
@@ -216,6 +219,13 @@ test("keeps an allowed destination and replaces it when access is revoked", asyn
   await expect(destination.locator("option")).toHaveCount(3)
   await expect(destination).toHaveValue("-100")
 
+  pausedChatIds = [-100]
+  await refreshPolicy()
+  await expect(destination).toHaveValue("-101")
+  await expect(destination.locator('option[value="-100"]')).toHaveCount(0)
+  pausedChatIds = []
+  await refreshPolicy()
+  await destination.selectOption("-100")
   groups = [-101]
   await refreshPolicy()
   await expect(destination).toHaveValue("-101")

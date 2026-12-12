@@ -1,4 +1,4 @@
-import type { Policy, Selection } from "./api.js"
+import type { Policy } from "./api.js"
 import { type MessageKey, t } from "./i18n.js"
 
 export type RecoveryChoice = "saved" | "draft"
@@ -24,26 +24,29 @@ function equal(a: unknown, b: unknown): boolean {
   )
 }
 
-const lists = {
-  tools: "policy.global.tools",
-  skills: "policy.global.skills",
-  servers: "policy.global.servers",
-  models: "policy.global.models",
-  privateUsers: "policy.scope.privateUsers",
-  groups: "policy.recovery.groups",
-  providers: "policy.recovery.providers",
-  githubNotifications: "policy.recovery.github",
-} as const
-const defaults = {
+const fields = {
   tools: "policy.field.tools",
   skills: "policy.field.skills",
   servers: "policy.field.servers",
   models: "policy.field.models",
   model: "policy.field.model",
   thinking: "policy.field.thinking",
-} as const satisfies Record<keyof Selection, MessageKey>
+  providers: "policy.recovery.providers",
+  githubNotifications: "policy.recovery.github",
+} as const satisfies Record<
+  Exclude<keyof Policy, "privateUsers" | "groups" | "pausedChatIds">,
+  MessageKey
+>
 
-/** Reapply only non-overlapping edits. Lists and chat records are atomic, never unioned. */
+/** Recover approvals and their pauses together so a concurrent revocation cannot leave an orphaned pause. */
+function access(policy: Policy, scope: "privateUsers" | "groups") {
+  return {
+    approved: policy[scope],
+    paused: policy.pausedChatIds.filter((id) => (scope === "privateUsers" ? id > 0 : id < 0)),
+  }
+}
+
+/** Reapply only non-overlapping edits. Lists are atomic, never unioned. */
 export function recoverPolicy(
   base: Policy,
   draft: Policy,
@@ -64,36 +67,22 @@ export function recoverPolicy(
     return structuredClone(choices[id] === "draft" ? local : saved)
   }
   const policy = structuredClone(latest)
-  const recoverList = <K extends keyof typeof lists>(key: K) => {
-    policy[key] = choose(key, t(lists[key]), base[key], draft[key], latest[key], submitted[key])
+  const recoverField = <K extends keyof typeof fields>(key: K) => {
+    policy[key] = choose(key, t(fields[key]), base[key], draft[key], latest[key], submitted[key])
   }
-  for (const key of Object.keys(lists) as (keyof typeof lists)[]) recoverList(key)
-  const recoverDefault = <K extends keyof Selection>(key: K) => {
-    policy.defaults[key] = choose(
-      `defaults.${key}`,
-      t("policy.recovery.default", { field: t(defaults[key]) }),
-      base.defaults[key],
-      draft.defaults[key],
-      latest.defaults[key],
-      submitted.defaults[key],
+  for (const key of Object.keys(fields) as (keyof typeof fields)[]) recoverField(key)
+  policy.pausedChatIds = []
+  for (const key of ["privateUsers", "groups"] as const) {
+    const { approved, paused } = choose(
+      key,
+      t(key === "privateUsers" ? "policy.scope.privateUsers" : "policy.scope.groups"),
+      access(base, key),
+      access(draft, key),
+      access(latest, key),
+      access(submitted, key),
     )
-  }
-  for (const key of Object.keys(defaults) as (keyof Selection)[]) recoverDefault(key)
-  for (const id of new Set([
-    ...Object.keys(base.chats),
-    ...Object.keys(draft.chats),
-    ...Object.keys(submitted.chats),
-  ])) {
-    const value = choose(
-      `chats.${id}`,
-      t("policy.recovery.chat", { id }),
-      base.chats[id],
-      draft.chats[id],
-      latest.chats[id],
-      submitted.chats[id],
-    )
-    if (value === undefined) delete policy.chats[id]
-    else policy.chats[id] = value
+    policy[key] = approved
+    policy.pausedChatIds.push(...paused)
   }
   return { policy, changes, unresolved }
 }

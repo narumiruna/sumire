@@ -7,7 +7,7 @@ import { IssueAnalysisRuntime } from "../issues/runtime.js"
 import type { SceneStore } from "../scenes/store.js"
 import type { AdminConfig } from "./auth.js"
 import type { GitHubAuth } from "./github-auth.js"
-import { importLegacyModels } from "./import.js"
+import { importProviders } from "./import.js"
 import type { McpAdmin } from "./mcp.js"
 import { ProviderAdmin } from "./providers.js"
 import type { RuntimeConfigAdmin } from "./runtime-config.js"
@@ -99,11 +99,7 @@ async function startOwnedAdmin(
 ) {
   if (!factory.modelRuntime) throw new Error("Admin requires a model runtime")
   const { store, mcp } = control
-  await importLegacyModels(
-    store,
-    path.join(path.dirname(store.file), "sessions"),
-    factory.modelRuntime,
-  )
+  importProviders(store, factory.modelRuntime)
   const providers = new ProviderAdmin(factory.modelRuntime, store, async (provider) => {
     const latest = store.snapshot()
     store.save(

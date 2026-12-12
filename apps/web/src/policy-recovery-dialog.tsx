@@ -6,7 +6,7 @@ import { type RecoveryChoice, recoverPolicy } from "./policy-recovery.js"
 import { Prose } from "./surfaces.js"
 
 function valueText(value: unknown) {
-  return value === undefined ? t("recovery.noEntry") : JSON.stringify(value, null, 2)
+  return value === null ? t("save.notConfigured") : JSON.stringify(value, null, 2)
 }
 
 export function PolicyRecoveryDialog({

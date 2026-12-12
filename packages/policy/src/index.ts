@@ -14,16 +14,7 @@ const names = z
   .max(POLICY_MAX_NAMES)
   .refine((v) => new Set(v).size === v.length)
 export const thinkingSchema = z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"])
-export const selectionSchema = z
-  .object({
-    tools: names.nullable(),
-    skills: names.nullable().default(null),
-    servers: names.nullable(),
-    models: names.nullable(),
-    model: z.string().min(1).max(256).nullable(),
-    thinking: thinkingSchema.nullable(),
-  })
-  .strict()
+export type ThinkingLevel = z.infer<typeof thinkingSchema>
 export const providerSchema = z
   .object({
     id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
@@ -65,7 +56,8 @@ export const policySchema = z
     skills: names.default([]),
     servers: names,
     models: names,
-    defaults: selectionSchema,
+    model: z.string().min(1).max(256).nullable(),
+    thinking: thinkingSchema,
     githubNotifications: z
       .object({
         allowedUsernames: z
@@ -77,35 +69,23 @@ export const policySchema = z
       .default(() => ({ allowedUsernames: [] })),
     privateUsers: z.array(z.number().int().positive().safe()).max(1000),
     groups: z.array(z.number().int().negative().safe()).max(1000),
-    chats: z
-      .record(
-        z.string().regex(/^-?[1-9]\d*$/),
-        selectionSchema.extend({ enabled: z.boolean() }).strict(),
-      )
-      .refine(
-        (v) =>
-          Object.keys(v).length <= 1000 &&
-          Object.keys(v).every(
-            (key) => Number.isSafeInteger(Number(key)) && String(Number(key)) === key,
-          ),
-      ),
+    pausedChatIds: z.array(z.number().int().safe()).max(2000),
     providers: z
       .array(providerSchema)
       .max(64)
       .refine((v) => new Set(v.map((p) => p.id)).size === v.length),
   })
   .strict()
+  .refine(({ pausedChatIds, privateUsers, groups }) => {
+    const approved = new Set([...privateUsers, ...groups])
+    return (
+      new Set(pausedChatIds).size === pausedChatIds.length &&
+      pausedChatIds.every((id) => approved.has(id))
+    )
+  }, "Paused chats must be distinct, approved chat IDs")
+
 export type Policy = z.infer<typeof policySchema>
-export type Selection = z.infer<typeof selectionSchema>
 export type ProviderSettings = z.infer<typeof providerSchema>
-export const inherited: Selection = {
-  tools: null,
-  skills: null,
-  servers: null,
-  models: null,
-  model: null,
-  thinking: null,
-}
 
 export function initialPolicy(): Policy {
   return {
@@ -113,60 +93,44 @@ export function initialPolicy(): Policy {
     skills: [],
     servers: [],
     models: [],
-    defaults: { ...inherited, tools: [], skills: [], servers: [], models: [], thinking: "off" },
+    model: null,
+    thinking: "off",
     githubNotifications: { allowedUsernames: [] },
     privateUsers: [],
     groups: [],
-    chats: {},
+    pausedChatIds: [],
     providers: [],
   }
 }
 
-export function effectivePolicy(policy: Policy, chatId: number) {
-  const override = policy.chats[String(chatId)]
-  const source = (key: keyof Selection) => (override?.[key] == null ? "default" : "chat")
-  const list = (key: "tools" | "skills" | "servers" | "models") => {
-    const chosen = override?.[key] ?? policy.defaults[key] ?? []
-    return chosen.filter((name) => policy[key].includes(name))
-  }
-  const model = override?.model ?? policy.defaults.model
-  const models = list("models").filter((ref) => {
+export function isChatApproved(policy: Policy, chatId: number): boolean {
+  return (chatId > 0 ? policy.privateUsers : policy.groups).includes(chatId)
+}
+
+export function isChatAllowed(policy: Policy, chatId: number): boolean {
+  return isChatApproved(policy, chatId) && !policy.pausedChatIds.includes(chatId)
+}
+
+export function effectivePolicy(policy: Policy) {
+  const models = policy.models.filter((ref) => {
     const provider = policy.providers.find((p) => p.id === ref.split("/")[0])
     return provider?.enabled !== false
   })
   return {
-    enabled:
-      override?.enabled !== false &&
-      (chatId > 0 ? policy.privateUsers : policy.groups).includes(chatId),
-    tools: list("tools"),
-    skills: list("skills"),
-    servers: list("servers"),
+    tools: policy.tools,
+    skills: policy.skills,
+    servers: policy.servers,
     models,
-    model: model && models.includes(model) ? model : null,
-    thinking: override?.thinking ?? policy.defaults.thinking ?? "off",
-    sources: Object.fromEntries(
-      Object.keys(inherited).map((key) => [key, source(key as keyof Selection)]),
-    ),
+    model: policy.model && models.includes(policy.model) ? policy.model : null,
+    thinking: policy.thinking,
   }
 }
 
 export function validateReferences(policy: Policy): void {
-  for (const [scope, choice] of [
-    ["Defaults", policy.defaults],
-    ...Object.entries(policy.chats).map(([id, choice]) => [`Chats → ${id}`, choice] as const),
-  ] as const) {
-    for (const key of ["tools", "skills", "servers", "models"] as const) {
-      const unavailable = choice[key]?.filter((value) => !policy[key].includes(value))
-      if (unavailable?.length)
-        throw new Error(
-          `${scope}: ${key} selection exceeds global availability: ${unavailable.join(", ")}. Update the selection or the global availability list.`,
-        )
-    }
-    if (choice.model && !(choice.models ?? policy.defaults.models ?? []).includes(choice.model))
-      throw new Error(
-        `${scope}: model "${choice.model}" is not in Allowed models${choice.models === null ? " inherited from Defaults" : ""}. Add it to Allowed models, or change the ${scope === "Defaults" ? "default model in Shared defaults" : "chat model override"}.`,
-      )
-  }
+  if (policy.model && !policy.models.includes(policy.model))
+    throw new Error(
+      `Model "${policy.model}" is not in Allowed models. Add it or change the bot model in Model Providers.`,
+    )
   for (const p of policy.providers) {
     if (!p.enabled && policy.models.some((ref) => ref.startsWith(`${p.id}/`)))
       throw new Error("Provider is still referenced; replace its models first")

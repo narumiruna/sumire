@@ -90,7 +90,12 @@ for (const method of ["pointer", "keyboard"]) {
     await navigate(page, "Access")
     await page.getByLabel("Telegram ID to approve", { exact: true }).fill("8001")
     await page.evaluate(() => window.scrollTo(0, 800))
-    expect(await page.evaluate(() => window.scrollY)).toBe(800)
+    const scroll = await page.evaluate(() => ({
+      actual: scrollY,
+      max: document.documentElement.scrollHeight - innerHeight,
+    }))
+    expect(scroll.actual).toBeGreaterThan(0)
+    expect(scroll.actual).toBe(Math.min(scroll.max, 800))
     const audit = page
       .getByRole("navigation", { name: "Administration sections" })
       .getByRole("link", {
@@ -161,7 +166,7 @@ for (const width of [1440, 390]) {
       false,
     )
     await navigate(page, "Access")
-    await check("approved badge", page.getByText("Approved", { exact: true }).first(), false)
+    await check("approved badge", page.getByText("Saved: Enabled", { exact: true }).first(), false)
     await navigate(page, "Model providers")
     await check(
       "provider management",
@@ -169,10 +174,7 @@ for (const width of [1440, 390]) {
     )
     await openProviderDetail(page)
     await check("model selector", page.getByRole("button", { name: /^Model(?::|$)/ }))
-    await check(
-      "ghost action",
-      page.getByRole("button", { name: "Edit shared default", exact: true }),
-    )
+    await check("ghost action", page.getByRole("button", { name: "Edit bot model", exact: true }))
     await testInfo.attach("control-contrast", {
       contentType: "application/json",
       body: JSON.stringify(measurements, null, 2),
@@ -241,10 +243,9 @@ for (const ref of [null, "missing/unavailable", "fixture/unavailable"]) {
     page,
   }) => {
     const state = await remediationFixture(page)
-    state.policy().defaults.model = ref
+    state.policy().model = ref
     if (ref) {
       state.policy().models.push(ref)
-      state.policy().defaults.models?.push(ref)
     }
     await page.reload()
     await navigate(page, "Model providers")
@@ -370,8 +371,8 @@ test("credential-save errors stay inside the authentication dialog", async ({ pa
 })
 
 async function stageRecoveryDraft(page: Page) {
-  await navigate(page, "Defaults")
-  await page.getByRole("combobox", { name: "Shared default thinking", exact: true }).click()
+  await navigate(page, "Model providers")
+  await page.getByRole("combobox", { name: "Thinking level", exact: true }).click()
   await page.getByRole("option", { name: "high", exact: true }).click()
 }
 
@@ -401,18 +402,18 @@ for (const width of [1440, 390, 320]) {
     await expect(page.getByRole("alert")).toContainText("Fixture revision advanced")
     await expect(page.getByRole("button", { name: "Refresh settings", exact: true })).toBeDisabled()
     const dialog = await openRecovery(page)
-    await expect(dialog).toContainText("Shared defaults: Thinking level")
+    await expect(dialog).toContainText("Thinking level")
     expect(fixture.writes).toHaveLength(1)
     await dialog.getByRole("button", { name: "Use recovered draft", exact: true }).click()
     await page.getByRole("button", { name: "Save changes", exact: true }).click()
     await expect(page.locator('#save-status[data-compact="true"]')).toBeVisible()
     expect(fixture.writes.map((write) => write.revision)).toEqual([1, 2])
-    expect(fixture.snapshot().policy.defaults.thinking).toBe("high")
+    expect(fixture.snapshot().policy.thinking).toBe("high")
     expect(fixture.snapshot().policy.privateUsers).toEqual([42, 43])
   })
 }
 
-for (const resource of ["/api/inventory", "/api/audit"]) {
+for (const resource of ["/api/inventory", "/api/imports"]) {
   test(`a confirmed policy save remains saved if ${resource} refresh fails`, async ({ page }) => {
     const fixture = await policyRecoveryFixture(page)
     await stageRecoveryDraft(page)
@@ -428,7 +429,7 @@ for (const resource of ["/api/inventory", "/api/audit"]) {
     await page.getByRole("button", { name: "Refresh settings", exact: true }).click()
     await expect(page.getByRole("alert")).toHaveCount(0)
     expect(fixture.writes).toHaveLength(1)
-    expect(fixture.snapshot().policy.defaults.thinking).toBe("high")
+    expect(fixture.snapshot().policy.thinking).toBe("high")
   })
 }
 
@@ -479,7 +480,7 @@ test("recovery comparison renders untrusted policy values as text without loadin
   })
   await submitRecoveryDraft(page)
   const dialog = await openRecovery(page)
-  await dialog.getByText("Compare values for Global tool availability", { exact: true }).click()
+  await dialog.getByText("Compare values for Authorized tools", { exact: true }).click()
   await expect(
     dialog.locator("pre").filter({ hasText: "untrusted.invalid/recovery" }),
   ).toContainText("<img")
@@ -494,7 +495,7 @@ for (const choice of ["Keep saved value", "Use draft value"]) {
     const fixture = await policyRecoveryFixture(page)
     await stageRecoveryDraft(page)
     fixture.advance((policy) => {
-      policy.defaults.thinking = "low"
+      policy.thinking = "low"
     })
     await submitRecoveryDraft(page)
     const dialog = await openRecovery(page)
@@ -502,7 +503,7 @@ for (const choice of ["Keep saved value", "Use draft value"]) {
       dialog.getByRole("button", { name: "Use recovered draft", exact: true }),
     ).toBeDisabled()
     const scope = dialog.getByRole("radiogroup", {
-      name: "Shared defaults: Thinking level",
+      name: "Thinking level",
       exact: true,
     })
     await scope.getByRole("radio", { name: choice, exact: true }).click()
@@ -511,11 +512,11 @@ for (const choice of ["Keep saved value", "Use draft value"]) {
       await page.getByRole("button", { name: "Save changes", exact: true }).click()
       await expect(page.locator('#save-status[data-compact="true"]')).toBeVisible()
       expect(fixture.writes.at(-1)?.revision).toBe(2)
-      expect(fixture.snapshot().policy.defaults.thinking).toBe("high")
+      expect(fixture.snapshot().policy.thinking).toBe("high")
     } else {
       await expect(page.getByRole("alertdialog")).toHaveCount(0)
       await expect(page.locator('#save-status[data-compact="true"]')).toBeVisible()
-      expect(fixture.snapshot().policy.defaults.thinking).toBe("low")
+      expect(fixture.snapshot().policy.thinking).toBe("low")
       expect(fixture.writes).toHaveLength(1)
     }
   })
@@ -535,16 +536,16 @@ test("cancelled and failed recovery reads retain the draft and original save bas
   await expect(
     page.getByRole("button", { name: "Load latest and review draft", exact: true }),
   ).toBeFocused()
-  await expect(
-    page.getByRole("combobox", { name: "Shared default thinking", exact: true }),
-  ).toContainText("high")
+  await expect(page.getByRole("combobox", { name: "Thinking level", exact: true })).toContainText(
+    "high",
+  )
   fixture.state.failedReads.add("/api/settings")
   await page.getByRole("button", { name: "Load latest and review draft", exact: true }).click()
   await expect(page.getByRole("alert")).toContainText("Fixture read failed")
   await expect(page.getByRole("dialog")).toHaveCount(0)
-  await expect(
-    page.getByRole("combobox", { name: "Shared default thinking", exact: true }),
-  ).toContainText("high")
+  await expect(page.getByRole("combobox", { name: "Thinking level", exact: true })).toContainText(
+    "high",
+  )
   expect(fixture.writes.map((write) => write.revision)).toEqual([1])
   fixture.state.failedReads.clear()
   dialog = await openRecovery(page)
@@ -639,22 +640,27 @@ test("a recovered draft cannot save references removed by a concurrent change", 
   page,
 }) => {
   const fixture = await policyRecoveryFixture(page)
-  await navigate(page, "Tool permissions")
-  await page
-    .getByRole("checkbox", { name: "Default chat permission for tool bash", exact: true })
-    .check()
   fixture.advance((policy) => {
-    policy.tools = ["read_url_content"]
+    policy.models.push("fixture/other")
+  })
+  await page.reload()
+  await navigate(page, "Model providers")
+  const model = page.getByRole("combobox", { name: "Bot model", exact: true })
+  await model.click()
+  await page.getByRole("option", { name: "Other", exact: true }).click()
+  fixture.advance((policy) => {
+    policy.models = ["fixture/test"]
   })
   await submitRecoveryDraft(page)
   const dialog = await openRecovery(page)
   await dialog.getByRole("button", { name: "Use recovered draft", exact: true }).click()
   await page.getByRole("button", { name: "Save changes", exact: true }).click()
-  await expect(page.getByRole("alert")).toContainText("selection exceeds global availability")
+  await expect(page.getByRole("alert")).toContainText(
+    'Model "fixture/other" is not in Allowed models',
+  )
   expect(fixture.writes).toHaveLength(1)
-  await page
-    .getByRole("checkbox", { name: "Default chat permission for tool bash", exact: true })
-    .uncheck()
+  await model.click()
+  await page.getByRole("option", { name: "Test", exact: true }).click()
   await expect(page.locator('#save-status[data-compact="true"]')).toBeVisible()
 })
 
@@ -700,13 +706,13 @@ for (const discard of [false, true]) {
         page.getByRole("button", { name: "Refresh settings", exact: true }),
       ).toBeDisabled()
     } else {
-      await page.getByRole("combobox", { name: "Shared default thinking", exact: true }).click()
+      await page.getByRole("combobox", { name: "Thinking level", exact: true }).click()
       await page.getByRole("option", { name: "off", exact: true }).click()
       // Another submission is blocked until the first outcome has been read and reviewed.
       await navigate(page, "Tool permissions")
       await page
         .getByRole("checkbox", {
-          name: "Default chat permission for tool read_url_content",
+          name: "Allow tool read_url_content",
           exact: true,
         })
         .uncheck()
@@ -714,13 +720,13 @@ for (const discard of [false, true]) {
         page.getByRole("button", { name: "Review and save changes", exact: true }),
       ).toBeDisabled()
     }
-    expect(fixture.snapshot().policy.defaults.thinking).toBe("high")
+    expect(fixture.snapshot().policy.thinking).toBe("high")
     const dialog = await openRecovery(page)
     await expect(
       dialog.getByRole("button", { name: "Use recovered draft", exact: true }),
     ).toBeDisabled()
     const conflict = dialog.getByRole("radiogroup", {
-      name: "Shared defaults: Thinking level",
+      name: "Thinking level",
       exact: true,
     })
     await conflict
@@ -730,13 +736,13 @@ for (const discard of [false, true]) {
     if (discard) {
       await expect(page.locator('#save-status[data-compact="true"]')).toBeVisible()
       expect(fixture.writes).toHaveLength(1)
-      expect(fixture.snapshot().policy.defaults.thinking).toBe("high")
+      expect(fixture.snapshot().policy.thinking).toBe("high")
     } else {
       await page.getByRole("button", { name: "Save changes", exact: true }).click()
       await expect(page.locator('#save-status[data-compact="true"]')).toBeVisible()
       expect(fixture.writes.map((write) => write.revision)).toEqual([1, 2])
-      expect(fixture.snapshot().policy.defaults.thinking).toBe("off")
-      expect(fixture.snapshot().policy.defaults.tools).toEqual([])
+      expect(fixture.snapshot().policy.thinking).toBe("off")
+      expect(fixture.snapshot().policy.tools).toEqual(["bash"])
     }
   })
 }
@@ -778,12 +784,12 @@ test("every failed policy attempt must be reconciled before another submission",
   await expect(
     page.getByRole("button", { name: "Review and save changes", exact: true }),
   ).toBeDisabled()
-  await page.getByRole("combobox", { name: "Shared default thinking", exact: true }).click()
+  await page.getByRole("combobox", { name: "Thinking level", exact: true }).click()
   await page.getByRole("option", { name: "off", exact: true }).click()
   await navigate(page, "Tool permissions")
   await page
     .getByRole("checkbox", {
-      name: "Default chat permission for tool read_url_content",
+      name: "Allow tool read_url_content",
       exact: true,
     })
     .uncheck()
@@ -801,7 +807,7 @@ test("every failed policy attempt must be reconciled before another submission",
   ).toBeVisible()
   await page
     .getByRole("checkbox", {
-      name: "Default chat permission for tool read_url_content",
+      name: "Allow tool read_url_content",
       exact: true,
     })
     .check()
@@ -810,14 +816,14 @@ test("every failed policy attempt must be reconciled before another submission",
     dialog.getByRole("button", { name: "Use recovered draft", exact: true }),
   ).toBeDisabled()
   await dialog
-    .getByRole("radiogroup", { name: "Shared defaults: Authorized tools", exact: true })
+    .getByRole("radiogroup", { name: "Authorized tools", exact: true })
     .getByRole("radio", { name: "Use draft value", exact: true })
     .click()
   await dialog.getByRole("button", { name: "Use recovered draft", exact: true }).click()
   await page.getByRole("button", { name: "Save changes", exact: true }).click()
   await expect(page.locator('#save-status[data-compact="true"]')).toBeVisible()
   expect(fixture.writes.map((write) => write.revision)).toEqual([1, 1, 2])
-  expect(fixture.snapshot().policy.defaults.tools).toEqual(["read_url_content"])
+  expect(fixture.snapshot().policy.tools).toEqual(["bash", "read_url_content"])
 })
 
 test("an invalid recovery revision cannot replace the original save base or draft", async ({
@@ -835,9 +841,9 @@ test("an invalid recovery revision cannot replace the original save base or draf
   await page.getByRole("button", { name: "Load latest and review draft", exact: true }).click()
   await expect(page.getByRole("alert")).toContainText("Could not verify saved settings")
   await expect(page.getByRole("dialog")).toHaveCount(0)
-  await expect(
-    page.getByRole("combobox", { name: "Shared default thinking", exact: true }),
-  ).toContainText("high")
+  await expect(page.getByRole("combobox", { name: "Thinking level", exact: true })).toContainText(
+    "high",
+  )
   await expect(page.locator('#save-status[data-compact="false"]')).toBeVisible()
   await page.unroute("**/api/settings")
   const dialog = await openRecovery(page)
@@ -897,7 +903,9 @@ test("an old application retry cannot reload or erase a new session's draft", as
   })
   fixture.state.status = "failed"
   fixture.state.lag = 1
-  await page.reload()
+  local.searchParams.set("section", "Skills")
+  await page.goto(local.href)
+  await expect(page.getByRole("button", { name: "Retry application", exact: true })).toBeVisible()
   let expire: () => void = () => undefined
   const expiry = new Promise<void>((resolve) => {
     expire = resolve
@@ -906,8 +914,8 @@ test("an old application retry cannot reload or erase a new session's draft", as
     await expiry
     await route.fulfill({ status: 401, json: { error: "Session expired" } })
   })
-  const directoryRequest = page.waitForRequest((request) => request.url().includes("q=expire"))
-  await page.getByLabel(/Search chats|Search stored chats/, { exact: true }).fill("expire")
+  const directoryRequest = page.waitForRequest("**/api/chats?offset=0")
+  await navigate(page, "Chats")
   await directoryRequest
   let complete: () => void = () => undefined
   const held = new Promise<void>((resolve) => {
@@ -942,9 +950,9 @@ test("an old application retry cannot reload or erase a new session's draft", as
       ),
   )
   expect(fixture.reads.filter((path) => path === "/api/settings")).toHaveLength(reads)
-  await expect(
-    page.getByRole("combobox", { name: "Shared default thinking", exact: true }),
-  ).toContainText("high")
+  await expect(page.getByRole("combobox", { name: "Thinking level", exact: true })).toContainText(
+    "high",
+  )
   await expect(page.locator("#save-status")).toContainText("unsaved change")
   expect(fixture.writes).toHaveLength(0)
   await client.detach()
@@ -959,7 +967,7 @@ test("session expiry clears recovery and ignores a late successful settings read
     policy.privateUsers.push(43)
   })
   await submitRecoveryDraft(page)
-  await navigate(page, "Chats")
+  await navigate(page, "Skills")
   let expire: () => void = () => undefined
   const expiry = new Promise<void>((resolve) => {
     expire = resolve
@@ -968,8 +976,8 @@ test("session expiry clears recovery and ignores a late successful settings read
     await expiry
     await route.fulfill({ status: 401, json: { error: "Session expired" } })
   })
-  const directoryRequest = page.waitForRequest((request) => request.url().includes("q=expire"))
-  await page.getByLabel(/Search chats|Search stored chats/, { exact: true }).fill("expire")
+  const directoryRequest = page.waitForRequest("**/api/chats?offset=0")
+  await navigate(page, "Chats")
   await directoryRequest
   let complete: () => void = () => undefined
   const held = new Promise<void>((resolve) => {

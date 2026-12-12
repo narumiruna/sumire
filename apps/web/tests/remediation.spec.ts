@@ -48,13 +48,13 @@ for (const width of [1440, 390]) {
     expect(state.writes).toEqual([])
   })
 
-  test(`F2 default model intent survives model selection at ${width}px`, async ({ page }) => {
+  test(`F2 bot model intent survives model selection at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 })
     const state = await fixture(page)
     state.policy().models.push("fixture/other")
     await page.reload()
-    await navigate(page, "Defaults")
-    await page.getByRole("combobox", { name: "Shared default model", exact: true }).click()
+    await navigate(page, "Model providers")
+    await page.getByRole("combobox", { name: "Bot model", exact: true }).click()
     await page.getByRole("option", { name: "Other", exact: true }).click()
     await expect(
       page.getByRole("button", { name: "Review and save changes", exact: true }),
@@ -64,19 +64,20 @@ for (const width of [1440, 390]) {
     expect(state.writes).toEqual([])
     await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
     await page.getByRole("button", { name: "Save changes", exact: true }).click()
-    await expect.poll(() => state.policy().defaults.model).toBe("fixture/other")
-    expect(state.policy().defaults.models).toContain("fixture/other")
-    expect(state.policy().chats).toEqual({})
+    await expect.poll(() => state.policy().model).toBe("fixture/other")
+    expect(state.policy().models).toContain("fixture/other")
+    expect(state.policy().pausedChatIds).toEqual([])
   })
 
-  test(`F3 Change model focuses the field without tool settings at ${width}px`, async ({
+  test(`F3 Edit bot model focuses the field without tool settings at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 })
     const state = await fixture(page)
-    await page.locator(".chat-list .directory-chat").first().click()
-    await page.getByRole("button", { name: "Change model", exact: true }).click()
-    const model = page.getByRole("combobox", { name: "Chat model override", exact: true })
+    await navigate(page, "Model providers")
+    await page.getByRole("button", { name: "Manage provider fixture", exact: true }).click()
+    await page.getByRole("button", { name: "Edit bot model", exact: true }).click()
+    const model = page.getByRole("combobox", { name: "Bot model", exact: true })
     await expect(model).toBeFocused()
     await visibleInViewport(model)
     await expect(page.getByRole("group", { name: "Authorized tools", exact: true })).toBeHidden()
@@ -147,7 +148,7 @@ test("F5 mobile settings expose scope and keep focused actions fully visible", a
     page.getByRole("region", { name: "Permission editing scope", exact: true }),
   )
   const permission = page.getByRole("checkbox", {
-    name: "Default chat permission for tool read_url_content",
+    name: "Allow tool read_url_content",
     exact: true,
   })
   await permission.focus()
@@ -167,16 +168,16 @@ test("F5 mobile settings expose scope and keep focused actions fully visible", a
   await page.evaluate(() => window.scrollTo(0, 0))
   await visibleInViewport(page.locator("#current-section-heading"))
   const skill = page.getByRole("checkbox", {
-    name: "Default chat selection for skill url-guide",
+    name: "Enable skill url-guide",
     exact: true,
   })
   await skill.focus()
   await expect(skill).toBeFocused()
   await visibleInViewport(skill)
-  await navigate(page, "Defaults")
+  await navigate(page, "Model providers")
   await page.evaluate(() => window.scrollTo(0, 0))
   await visibleInViewport(page.locator("#current-section-heading"))
-  const model = page.getByRole("combobox", { name: "Shared default model", exact: true })
+  const model = page.getByRole("combobox", { name: "Bot model", exact: true })
   await model.focus()
   await expect(model).toBeFocused()
   await visibleInViewport(model)

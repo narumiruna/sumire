@@ -25,7 +25,7 @@ const mention: GithubMention = {
 async function fixture() {
   const f = await createPiFixture()
   const policy = f.factory.control.snapshot().policy
-  policy.defaults.thinking = "off"
+  policy.thinking = "off"
   policy.providers = [{ id: "openai", enabled: true, models: [] }]
   const generate = createGithubReplyGenerator({
     directory: path.join(f.root, ".telegramagent", "github"),
@@ -109,12 +109,15 @@ it("guards every model request and denies non-chat operations at the runtime bou
       new AbortController().signal,
     )
     const selected = githubModelSelection(f.policy, f.modelRuntime)
-    f.policy.defaults.models = []
+    f.policy.model = null
     expect(() => runtime.streamSimple(selected.model, { messages: [] })).toThrow(
-      "allowed shared default",
+      "allowed shared model",
     )
     expect(authorize).toHaveBeenCalledTimes(1)
-    f.policy.defaults.models = [...f.policy.models]
+    f.policy.model = `${selected.model.provider}/${selected.model.id}`
+    f.policy.thinking = "high"
+    expect(() => runtime.completeSimple(selected.model, { messages: [] })).toThrow("thinking level")
+    f.policy.thinking = "off"
     expect(() =>
       runtime.streamSimple(selected.model, { messages: [] }, { reasoning: "high" }),
     ).toThrow("settings changed")

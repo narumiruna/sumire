@@ -1,60 +1,46 @@
-import { inherited } from "@narumitw/sumire-policy"
 import { expect, test } from "@playwright/test"
 import { adminFixture, navigate, reviewPolicyRecovery, sectionLabel } from "./admin-fixture.js"
 import { durableFixture } from "./durable-fixture.js"
 import { remediationFixture } from "./remediation-fixture.js"
 
-test("Shared defaults exposes direct controls and shows a bottom bar only for actual edits", async ({
+test("Bot model setup exposes direct controls and shows a bottom bar only for actual edits", async ({
   page,
 }, info) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await adminFixture(page)
-  await navigate(page, "Defaults")
-  await expect(
-    page.getByRole("combobox", { name: "Shared default model", exact: true }),
-  ).toBeVisible()
-  await expect(
-    page.getByRole("combobox", { name: "Shared default thinking", exact: true }),
-  ).toBeVisible()
+  await navigate(page, "Model providers")
+  await expect(page.getByRole("combobox", { name: "Bot model", exact: true })).toBeVisible()
+  await expect(page.getByRole("combobox", { name: "Thinking level", exact: true })).toBeVisible()
   await expect(page.getByRole("region", { name: "Pending changes", exact: true })).toHaveCount(0)
-  await page.screenshot({ path: info.outputPath("shared-defaults-desktop.png"), fullPage: true })
-  await page.getByRole("button", { name: "Clear shared default model", exact: true }).click()
-  await page.getByRole("button", { name: "Clear default in draft", exact: true }).click()
+  await page.screenshot({ path: info.outputPath("bot-model-desktop.png"), fullPage: true })
+  await page.getByRole("button", { name: "Clear bot model", exact: true }).click()
+  await page.getByRole("button", { name: "Clear model in draft", exact: true }).click()
   const changes = page.getByRole("region", { name: "Pending changes", exact: true })
-  await expect(changes).toContainText("2 unsaved changes")
+  await expect(changes).toContainText("1 unsaved change")
   const bounds = await changes.boundingBox()
   expect(bounds && Math.round(bounds.y + bounds.height)).toBe(1000)
-  await page.screenshot({ path: info.outputPath("shared-defaults-pending.png"), fullPage: true })
+  await page.screenshot({ path: info.outputPath("bot-model-pending.png"), fullPage: true })
   page.once("dialog", (dialog) => dialog.accept())
   await page.getByRole("button", { name: "Discard settings changes", exact: true }).click()
   await expect(changes).toHaveCount(0)
 })
 
-test("two default edits retain their draft after failure and preserve explicit chat overrides on retry", async ({
+test("two bot edits retain their draft after failure and preserve paused chats on retry", async ({
   page,
 }) => {
   const state = await remediationFixture(page)
   const policy = state.policy()
   policy.models = ["fixture/test", "fixture/other"]
-  policy.defaults.models = [...policy.models]
-  policy.chats["43"] = {
-    ...inherited,
-    enabled: true,
-    model: "fixture/test",
-    thinking: "off",
-    models: ["fixture/test"],
-    tools: [],
-    skills: [],
-  }
+  policy.pausedChatIds = [42]
   const other = state.inventory.providers[0]?.models[1]
   if (!other) throw new Error("Missing fixture model")
   other.thinking = ["off", "high"]
-  const overrides = structuredClone(policy.chats)
+  const before = structuredClone(policy)
   await page.reload()
-  await navigate(page, "Defaults")
-  await page.getByRole("combobox", { name: "Shared default model", exact: true }).click()
+  await navigate(page, "Model providers")
+  await page.getByRole("combobox", { name: "Bot model", exact: true }).click()
   await page.getByRole("option", { name: "Other", exact: true }).click()
-  await page.getByRole("combobox", { name: "Shared default thinking", exact: true }).click()
+  await page.getByRole("combobox", { name: "Thinking level", exact: true }).click()
   await page.getByRole("option", { name: "high", exact: true }).click()
   const changes = page.getByRole("region", { name: "Pending changes", exact: true })
   await expect(changes).toContainText("2 unsaved changes")
@@ -62,21 +48,22 @@ test("two default edits retain their draft after failure and preserve explicit c
   await changes.getByRole("button", { name: "Review and save changes", exact: true }).click()
   await page.getByRole("button", { name: "Save changes", exact: true }).click()
   await expect(page.getByRole("alert")).toContainText("Settings changed; reload")
-  await expect(
-    page.getByRole("combobox", { name: "Shared default model", exact: true }),
-  ).toHaveAttribute("title", "fixture/other")
-  await expect(
-    page.getByRole("combobox", { name: "Shared default thinking", exact: true }),
-  ).toContainText("high")
+  await expect(page.getByRole("combobox", { name: "Bot model", exact: true })).toHaveAttribute(
+    "title",
+    "fixture/other",
+  )
+  await expect(page.getByRole("combobox", { name: "Thinking level", exact: true })).toContainText(
+    "high",
+  )
   await expect(changes).toContainText("2 unsaved changes")
-  expect(state.policy().defaults.model).toBe("fixture/test")
+  expect(state.policy().model).toBe("fixture/test")
   state.fail(false)
   await reviewPolicyRecovery(page)
   await page.getByRole("button", { name: "Save changes", exact: true }).click()
   await expect(changes).toHaveCount(0)
-  expect(state.policy().defaults.model).toBe("fixture/other")
-  expect(state.policy().defaults.thinking).toBe("high")
-  expect(state.policy().chats).toEqual(overrides)
+  expect(state.policy().model).toBe("fixture/other")
+  expect(state.policy().thinking).toBe("high")
+  expect(state.policy()).toEqual({ ...before, model: "fixture/other", thinking: "high" })
   expect(state.writes[0]?.body).toEqual(state.writes[1]?.body)
 })
 
@@ -102,8 +89,7 @@ for (const viewport of [
       { name: "technical-notes", description: "Write concise technical notes." },
     ]
     state.inventory.skills = skills
-    state.policy().skills = skills.map((skill) => skill.name)
-    state.policy().defaults.skills = skills.slice(0, 2).map((skill) => skill.name)
+    state.policy().skills = skills.slice(0, 2).map((skill) => skill.name)
     const tools = [
       "read_url_content",
       "bash",
@@ -115,27 +101,20 @@ for (const viewport of [
     state.inventory.tools = tools
     state.inventory.builtInTools = tools
     state.policy().tools = tools
-    state.policy().defaults.tools = tools
     const chat = {
       id: 42,
       name: "Example project discussion with a long chat name for layout checks",
       type: "private",
     }
-    await page.route("**/api/chats?*", (route) => route.fulfill({ json: [chat] }))
+    await page.route("**/api/chats*", (route) => route.fulfill({ json: [chat] }))
     await page.reload()
-    await page
-      .getByRole("list", { name: "Chats on this page", exact: true })
-      .locator(".directory-chat")
-      .first()
-      .click()
+    await expect(page.getByRole("table")).toContainText(chat.name)
     for (const section of [
-      "Defaults",
       "Model Providers",
       "Tool permissions",
       "Skills",
       "MCP connections",
       "Chats",
-      "Access",
       "Audit",
     ]) {
       await navigate(page, section)
@@ -143,7 +122,7 @@ for (const viewport of [
         ["Chats", "Access"].includes(section) ? "Chats" : sectionLabel(section),
       )
       if (section === "Chats")
-        await expect(page.getByRole("heading", { name: chat.name, exact: true })).toBeVisible()
+        await expect(page.getByRole("row").filter({ hasText: chat.name })).toBeVisible()
       if (section === "Tool permissions")
         await page.getByRole("button", { name: "Expand all", exact: true }).click()
       await page.evaluate(() => window.scrollTo(0, 0))

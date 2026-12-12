@@ -1,10 +1,10 @@
-import type { Policy, ProviderSettings, Selection } from "./api.js"
+import type { Policy, ProviderSettings } from "./api.js"
 import { t } from "./i18n.js"
 import type { EditorTarget } from "./navigation.js"
 
 export type PolicyChange = { label: string; targets: EditorTarget[] }
 
-/** Stage one explicit approval without changing chat overrides or other access scopes. */
+/** Approval alone never resumes a paused chat. Revocation also removes its pause. */
 export function withChatAccess(policy: Policy, id: number, allowed: boolean): Policy {
   if (!Number.isSafeInteger(id) || id === 0) throw new Error(t("policy.invalidTelegramId"))
   const key = id > 0 ? "privateUsers" : "groups"
@@ -13,46 +13,58 @@ export function withChatAccess(policy: Policy, id: number, allowed: boolean): Po
     [key]: allowed
       ? [...new Set([...policy[key], id])]
       : policy[key].filter((value) => value !== id),
+    pausedChatIds: allowed
+      ? policy.pausedChatIds
+      : policy.pausedChatIds.filter((value) => value !== id),
   }
 }
 
 const different = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
-const differentSelection = (a: unknown, b: unknown) =>
-  Array.isArray(a) && Array.isArray(b)
-    ? a.some((value) => !b.includes(value)) || b.some((value) => !a.includes(value))
-    : different(a, b)
+function listDelta(before: readonly string[], after: readonly string[]) {
+  const saved = new Set(before)
+  const draft = new Set(after)
+  const added = after.filter((value) => !saved.has(value)).length
+  const removed = before.filter((value) => !draft.has(value)).length
+  return { added, removed }
+}
 
-const selectionFields = [
-  ["tools", "policy.field.tools"],
-  ["skills", "policy.field.skills"],
-  ["servers", "policy.field.servers"],
-  ["models", "policy.field.models"],
-  ["model", "policy.field.model"],
-  ["thinking", "policy.field.thinking"],
+const sharedFields = [
+  ["tools", "policy.field.tools", "Tool permissions", "#default-tool-permissions"],
+  ["skills", "policy.field.skills", "Skills", "#skill-search"],
+  ["servers", "policy.field.servers", "Tool permissions", "#default-tool-permissions"],
+  ["models", "policy.field.models", "Model Providers", "#model-availability"],
+  ["model", "policy.field.model", "Model Providers", "#bot-model-selection"],
+  ["thinking", "policy.field.thinking", "Model Providers", "#bot-thinking-selection"],
 ] as const
 
-function selectionChanges(
-  saved: Selection | undefined,
-  draft: Selection | undefined,
-  chat: boolean,
-): string[] {
-  return selectionFields.flatMap(([key, label]) => {
-    if (!differentSelection(saved?.[key] ?? null, draft?.[key] ?? null)) return []
-    const value = draft?.[key]
-    const source =
-      value == null
-        ? chat
-          ? t("policy.source.inherit")
-          : t("policy.source.noDefault")
-        : Array.isArray(value) && value.length === 0
-          ? chat
-            ? t("policy.source.emptyOverride")
-            : t("policy.source.emptySelection")
-          : chat
-            ? t("policy.source.override")
-            : t("policy.source.selection")
-    return [t("policy.selection", { field: t(label), source })]
-  })
+/** Count a revoked pause as one revocation, never as a separate reactivation. */
+function accessChanges(saved: Policy, draft: Policy) {
+  const paused = new Set(saved.pausedChatIds)
+  const nextPaused = new Set(draft.pausedChatIds)
+  const changes = []
+  for (const key of ["privateUsers", "groups"] as const) {
+    const scope = key === "privateUsers" ? "policy.scope.privateUsers" : "policy.scope.groups"
+    const before = new Set(saved[key])
+    const after = new Set(draft[key])
+    for (const id of after) {
+      if (!before.has(id)) {
+        changes.push({
+          id,
+          scope,
+          action: nextPaused.has(id) ? "policy.access.approvePaused" : "policy.access.approve",
+        } as const)
+      } else if (paused.has(id) !== nextPaused.has(id)) {
+        changes.push({
+          id,
+          scope,
+          action: nextPaused.has(id) ? "policy.access.pause" : "policy.access.resume",
+        } as const)
+      }
+    }
+    for (const id of before)
+      if (!after.has(id)) changes.push({ id, scope, action: "policy.access.revoke" } as const)
+  }
+  return changes
 }
 
 function providerChanges(saved: ProviderSettings[], draft: ProviderSettings[]): string[] {
@@ -120,61 +132,10 @@ function providerChanges(saved: ProviderSettings[], draft: ProviderSettings[]): 
 
 /** Describe policy-only fields and impact without including selection or endpoint values. */
 export function policyChangeEntries(saved: Policy, draft: Policy): PolicyChange[] {
-  const changes: PolicyChange[] = []
-  for (const key of ["privateUsers", "groups"] as const) {
-    const label = t(key === "privateUsers" ? "policy.scope.privateUsers" : "policy.scope.groups")
-    for (const id of draft[key])
-      if (!saved[key].includes(id))
-        changes.push({
-          label: t("policy.access.approve", { scope: label, id }),
-          targets: [
-            {
-              page: "Chats",
-              selector: key === "privateUsers" ? "#access-users-list" : "#access-groups-list",
-            },
-          ],
-        })
-    for (const id of saved[key])
-      if (!draft[key].includes(id))
-        changes.push({
-          label: t("policy.access.revoke", { scope: label, id }),
-          targets: [
-            {
-              page: "Chats",
-              selector: key === "privateUsers" ? "#access-users-list" : "#access-groups-list",
-            },
-          ],
-        })
-  }
-  for (const id of new Set([...Object.keys(saved.chats), ...Object.keys(draft.chats)])) {
-    const before = saved.chats[id]
-    const after = draft.chats[id]
-    const fields = selectionChanges(before, after, true)
-    if (before?.enabled !== after?.enabled)
-      fields.push(t(after ? "policy.field.enabled" : "policy.field.enabledReset"))
-    if (fields.length) {
-      const message = !before
-        ? "policy.chat.added"
-        : !after
-          ? "policy.chat.removed"
-          : "policy.chat.changed"
-      const changed = selectionFields.find(([key]) =>
-        differentSelection(before?.[key] ?? null, after?.[key] ?? null),
-      )?.[0]
-      const selector =
-        changed === "tools" || changed === "servers" || changed === "skills" || changed === "models"
-          ? `#chat-${changed}-options`
-          : changed === "thinking"
-            ? "#thinking-selection"
-            : changed === "model"
-              ? "#model-selection"
-              : "#chat-policy-enabled"
-      changes.push({
-        label: t(message, { id, fields: fields.join(t("policy.listSeparator")) }),
-        targets: [{ page: "Chats", chat: id, selector }],
-      })
-    }
-  }
+  const changes: PolicyChange[] = accessChanges(saved, draft).map(({ id, scope, action }) => ({
+    label: t(action, { scope: t(scope), id }),
+    targets: [{ page: "Chats", selector: "#chat-access-management" }],
+  }))
   for (const [before, after, action] of [
     [saved.githubNotifications.allowedUsernames, draft.githubNotifications.allowedUsernames, "add"],
     [
@@ -189,40 +150,17 @@ export function policyChangeEntries(saved: Policy, draft: Policy): PolicyChange[
           label: t(action === "add" ? "policy.github.add" : "policy.github.remove", { username }),
           targets: [{ page: "GitHub mentions", selector: "#github-mention-authors" }],
         })
-  const defaults = selectionChanges(saved.defaults, draft.defaults, false)
-  if (defaults.length)
-    changes.push({
-      label: t("policy.defaults.changed", { fields: defaults.join(t("policy.listSeparator")) }),
-      targets: selectionFields
-        .filter(([key]) =>
-          differentSelection(saved.defaults[key] ?? null, draft.defaults[key] ?? null),
-        )
-        .map(
-          ([key]): EditorTarget =>
-            key === "tools" || key === "servers"
-              ? { page: "Tool permissions", selector: "#default-tool-permissions" }
-              : key === "skills"
-                ? { page: "Skills", selector: "#skill-search" }
-                : { page: "Defaults", selector: "#default-model-settings" },
-        ),
-    })
-  for (const [key, label] of [
-    ["tools", "policy.global.tools"],
-    ["skills", "policy.global.skills"],
-    ["servers", "policy.global.servers"],
-    ["models", "policy.global.models"],
-  ] as const)
-    if (differentSelection(saved[key], draft[key]))
-      changes.push({
-        label: t("policy.global.changed", { scope: t(label), key }),
-        targets: [
-          key === "skills"
-            ? { page: "Skills", selector: "#skill-search" }
-            : key === "models"
-              ? { page: "Model Providers", selector: "#model-availability" }
-              : { page: "Tool permissions", selector: "#default-tool-permissions" },
-        ],
-      })
+  for (const [key, field, page, selector] of sharedFields) {
+    const targets = [{ page, selector }]
+    if (key === "model" || key === "thinking") {
+      if (saved[key] !== draft[key])
+        changes.push({ label: t("policy.shared.changed", { field: t(field) }), targets })
+    } else {
+      const delta = listDelta(saved[key], draft[key])
+      if (delta.added || delta.removed)
+        changes.push({ label: t("policy.shared.list", { field: t(field), ...delta }), targets })
+    }
+  }
   const providers = providerChanges(saved.providers, draft.providers)
   if (providers.length)
     changes.push({
@@ -234,37 +172,20 @@ export function policyChangeEntries(saved: Policy, draft: Policy): PolicyChange[
 
 /** Count edited fields and changed list memberships, not grouped review summaries. */
 export function policyChangeCount(saved: Policy, draft: Policy): number {
-  const listCount = (
-    before: readonly (string | number)[] | null | undefined,
-    after: readonly (string | number)[] | null | undefined,
-  ) => {
-    if (!different(before ?? null, after ?? null)) return 0
-    if (before == null || after == null) return 1
-    return new Set([
-      ...before.filter((value) => !after.includes(value)),
-      ...after.filter((value) => !before.includes(value)),
-    ]).size
+  const listCount = (before: readonly string[], after: readonly string[]) => {
+    const { added, removed } = listDelta(before, after)
+    return added + removed
   }
-  const selectionCount = (before?: Selection, after?: Selection) =>
-    selectionFields.reduce(
-      (count, [key]) =>
-        count +
-        (["model", "thinking"].includes(key)
-          ? Number(different(before?.[key] ?? null, after?.[key] ?? null))
-          : listCount(before?.[key] as string[] | null, after?.[key] as string[] | null)),
-      0,
-    )
-  let count = selectionCount(saved.defaults, draft.defaults)
+  let count = accessChanges(saved, draft).length
   count += listCount(
     saved.githubNotifications.allowedUsernames,
     draft.githubNotifications.allowedUsernames,
   )
-  for (const key of ["privateUsers", "groups", "tools", "servers", "skills", "models"] as const)
-    count += listCount(saved[key], draft[key])
-  for (const id of new Set([...Object.keys(saved.chats), ...Object.keys(draft.chats)])) {
-    count += selectionCount(saved.chats[id], draft.chats[id])
-    count += Number(saved.chats[id]?.enabled !== draft.chats[id]?.enabled)
-  }
+  for (const [key] of sharedFields)
+    count +=
+      key === "model" || key === "thinking"
+        ? Number(saved[key] !== draft[key])
+        : listCount(saved[key], draft[key])
   for (const id of new Set(
     [...saved.providers, ...draft.providers].map((provider) => provider.id),
   )) {
