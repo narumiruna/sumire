@@ -26,19 +26,63 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 const canvas = element<HTMLCanvasElement>("scene-view")
 const viewport = element("scene-viewport")
 const status = element("status")
-const actions = element("view-actions")
+const viewMessage = element("view-message")
+const metadata = element("scene-metadata")
+const info = element("scene-info")
+const infoButton = element<HTMLButtonElement>("scene-info-button")
+const nativePopover = "popover" in HTMLElement.prototype
+
+function hideInfo() {
+  if (nativePopover) {
+    if (info.matches(":popover-open")) info.hidePopover()
+  } else {
+    info.hidden = true
+    infoButton.setAttribute("aria-expanded", "false")
+  }
+}
+
+if (nativePopover) {
+  info.hidden = false
+} else {
+  info.removeAttribute("popover")
+  infoButton.setAttribute("aria-controls", info.id)
+  infoButton.setAttribute("aria-expanded", "false")
+  infoButton.addEventListener("click", () => {
+    info.hidden = !info.hidden
+    infoButton.setAttribute("aria-expanded", String(!info.hidden))
+  })
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || info.hidden) return
+    hideInfo()
+    infoButton.focus()
+  })
+  document.addEventListener("pointerdown", (event) => {
+    const target = event.target
+    if (
+      !info.hidden &&
+      target instanceof Node &&
+      !info.contains(target) &&
+      !infoButton.contains(target)
+    ) {
+      hideInfo()
+    }
+  })
+}
 
 function showMessage(message: string) {
+  hideInfo()
   canvas.hidden = true
-  actions.hidden = true
-  status.hidden = false
+  infoButton.hidden = true
+  viewMessage.prepend(metadata)
+  viewMessage.hidden = false
   status.textContent = message
 }
 
 function showView() {
+  info.prepend(metadata)
+  viewMessage.hidden = true
   canvas.hidden = false
-  actions.hidden = false
-  status.hidden = true
+  infoButton.hidden = false
 }
 
 function getWebGL2Context() {

@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url"
 import type { ThreeSceneSpec } from "@narumitw/sumire-contracts/three-scenes"
-import { expect, type Page, test } from "@playwright/test"
+import { expect, type Locator, type Page, test } from "@playwright/test"
 import { build } from "vite"
 import { gardenPhoto, mountFuji } from "./fixtures/three-scene-examples.js"
 
@@ -85,32 +85,44 @@ async function serveViewer(page: Page, currentScene: () => ThreeSceneSpec | unde
   return { dataHeaders, unexpectedRequests }
 }
 
-test("renders the built scene, supports drag and keyboard controls, and reloads edits", async ({
+function sceneFrame(canvas: Locator, path?: string) {
+  return canvas.screenshot({
+    path,
+    scale: "css",
+    style:
+      "#scene-info, #scene-info-button { opacity: 0 !important; } canvas { outline: none !important; }",
+  })
+}
+
+test("fills the viewport, supports drag and keyboard controls, and reloads edits", async ({
   context,
   page,
 }) => {
-  await page.setViewportSize({ width: 1000, height: 750 })
+  await page.setViewportSize({ width: 1440, height: 800 })
   await context.addCookies([{ name: "test-session", value: "not-for-scene-data", url: origin }])
   let current = cabin
   const { dataHeaders, unexpectedRequests } = await serveViewer(page, () => current)
   await page.goto(scenePath)
 
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(title)
   await expect(page).toHaveTitle(`${title} | Sumire`)
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex, nofollow")
   expect(dataHeaders).toHaveLength(1)
   expect(dataHeaders[0]).not.toHaveProperty("cookie")
 
   const canvas = page.locator("canvas")
+  const info = page.getByRole("button", { name: "Scene information" })
+  const panel = page.locator("#scene-info")
+  const bounds = { x: 0, y: 0, width: 1440, height: 800 }
   await expect(canvas).toBeVisible()
+  expect(await canvas.boundingBox()).toEqual(bounds)
+  await expect(canvas).toHaveCSS("border-radius", "0px")
   await expect(canvas).toHaveAccessibleDescription(/A red gable roof.*arrow keys/)
-  await expect(page.locator("header img, header strong")).toHaveCount(0)
+  await expect(panel).toBeHidden()
+  await expect(page.getByRole("button")).toHaveCount(1)
   await page.keyboard.press("Tab")
   await expect(canvas).toBeFocused()
-  const screenshot = () => canvas.screenshot({ scale: "css" })
+  const screenshot = () => sceneFrame(canvas)
   const initial = await screenshot()
-  const bounds = await canvas.boundingBox()
-  if (!bounds) throw new Error("Expected a visible 3D view")
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
   await page.mouse.down()
   await page.mouse.move(bounds.x + bounds.width / 2 + 38, bounds.y + bounds.height / 2 + 24)
@@ -123,6 +135,14 @@ test("renders the built scene, supports drag and keyboard controls, and reloads 
   expect(orbited.equals(dragged)).toBe(false)
 
   await page.keyboard.press("Tab")
+  await expect(info).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(panel).toBeVisible()
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(title)
+  await expect(page.getByText(description, { exact: true })).toBeVisible()
+  await expect(page.locator("header img, header strong")).toHaveCount(0)
+  expect(await canvas.boundingBox()).toEqual(bounds)
+  await page.keyboard.press("Tab")
   await expect(page.getByRole("button", { name: "Zoom in" })).toBeFocused()
   await page.keyboard.press("Enter")
   const zoomed = await screenshot()
@@ -134,6 +154,9 @@ test("renders the built scene, supports drag and keyboard controls, and reloads 
   await page.keyboard.press("Tab")
   await expect(page.getByRole("button", { name: "Reset view" })).toBeFocused()
   await page.keyboard.press("Enter")
+  await page.keyboard.press("Escape")
+  await expect(panel).toBeHidden()
+  await expect(info).toBeFocused()
   await canvas.focus()
   expect((await screenshot()).equals(initial)).toBe(true)
 
@@ -163,7 +186,28 @@ test("renders the built scene, supports drag and keyboard controls, and reloads 
   expect(pixels.ratio).toBeGreaterThan(1)
   expect(pixels.ratio).toBeLessThanOrEqual(2)
   expect(pixels.area).toBeLessThanOrEqual(4_000_000)
+  expect(await canvas.boundingBox()).toEqual({ x: 0, y: 0, width: 320, height: 650 })
+  await expect(panel).toBeHidden()
+  await info.click()
   await expect(page.getByRole("button", { name: "Reset view" })).toBeVisible()
+})
+
+test("opens and dismisses scene information without native popovers", async ({ page }) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, "popover")
+  })
+  await serveViewer(page, () => cabin)
+  await page.goto(scenePath)
+  const info = page.getByRole("button", { name: "Scene information" })
+  const panel = page.locator("#scene-info")
+  await expect(panel).toBeHidden()
+  await info.click()
+  await expect(info).toHaveAttribute("aria-expanded", "true")
+  await expect(panel).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(panel).toBeHidden()
+  await expect(info).toHaveAttribute("aria-expanded", "false")
+  await expect(info).toBeFocused()
 })
 
 test("keeps the description visible when WebGL 2 is unavailable", async ({ page }) => {
@@ -176,7 +220,7 @@ test("keeps the description visible when WebGL 2 is unavailable", async ({ page 
   await expect(page.getByText(description, { exact: true })).toBeVisible()
   await expect(page.getByRole("status")).toContainText("WebGL 2, which is unavailable")
   await expect(page.locator("canvas")).toBeHidden()
-  await expect(page.getByRole("button", { name: "Reset view" })).toBeHidden()
+  await expect(page.getByRole("button", { name: "Scene information" })).toBeHidden()
 })
 
 test("shows unavailable when the public data endpoint returns 404", async ({ page }) => {
@@ -227,8 +271,11 @@ test("renders extended scene features and lets reduced-motion users opt into ani
   }
   const { unexpectedRequests } = await serveViewer(page, () => extended)
   await page.goto(scenePath)
-  await expect(page.locator("canvas")).toBeVisible()
-  const frame = () => page.locator("canvas").screenshot({ scale: "css" })
+  const canvas = page.locator("canvas")
+  await expect(canvas).toBeVisible()
+  await page.getByRole("button", { name: "Scene information" }).click()
+  await expect(page.locator("#scene-info")).toHaveCSS("animation-name", "none")
+  const frame = () => sceneFrame(canvas)
   const play = page.getByRole("button", { name: "Play animation" })
   const pause = page.getByRole("button", { name: "Pause animation" })
   await expect(play).toBeVisible()
@@ -326,15 +373,20 @@ test.describe("mobile viewer", () => {
     await page.goto(scenePath)
     const canvas = page.locator("canvas")
     await expect(canvas).toBeVisible()
-    const initial = await canvas.screenshot({
-      path: testInfo.outputPath("garden-photo-mobile.png"),
-      scale: "css",
-    })
+    const bounds = { x: 0, y: 0, width: 390, height: 844 }
+    expect(await canvas.boundingBox()).toEqual(bounds)
+    const initial = await sceneFrame(canvas, testInfo.outputPath("garden-photo-mobile.png"))
+    const panel = page.locator("#scene-info")
+    await page.getByRole("button", { name: "Scene information" }).tap()
+    await expect(panel).toBeVisible()
+    expect(await canvas.boundingBox()).toEqual(bounds)
     await page.getByRole("button", { name: "Zoom in" }).tap()
-    expect((await canvas.screenshot({ scale: "css" })).equals(initial)).toBe(false)
+    expect((await sceneFrame(canvas)).equals(initial)).toBe(false)
     await page.getByRole("button", { name: "Play animation" }).tap()
     await page.getByRole("button", { name: "Pause animation" }).tap()
     await expect(page.getByRole("button", { name: "Play animation" })).toBeVisible()
+    await canvas.tap({ position: { x: 20, y: 820 } })
+    await expect(panel).toBeHidden()
     expect(unexpectedRequests).toEqual([])
   })
 })
