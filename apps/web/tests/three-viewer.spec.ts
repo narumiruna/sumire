@@ -116,7 +116,7 @@ test("fills the viewport, supports drag and keyboard controls, and reloads edits
   await expect(canvas).toBeVisible()
   expect(await canvas.boundingBox()).toEqual(bounds)
   await expect(canvas).toHaveCSS("border-radius", "0px")
-  await expect(canvas).toHaveAccessibleDescription(/A red gable roof.*arrow keys/)
+  await expect(canvas).toHaveAccessibleDescription(/A red gable roof.*right-button drag.*Shift/)
   await expect(panel).toBeHidden()
   await expect(page.getByRole("button")).toHaveCount(1)
   await page.keyboard.press("Tab")
@@ -134,6 +134,17 @@ test("fills the viewport, supports drag and keyboard controls, and reloads edits
   const orbited = await screenshot()
   expect(orbited.equals(dragged)).toBe(false)
 
+  await page.mouse.move(bounds.width / 2, bounds.height / 2)
+  await page.mouse.down({ button: "right" })
+  await page.mouse.move(bounds.width / 2 + 38, bounds.height / 2 + 24)
+  await page.mouse.up({ button: "right" })
+  const panned = await screenshot()
+  expect(panned.equals(orbited)).toBe(false)
+
+  await page.keyboard.press("Shift+ArrowUp")
+  const keyboardPanned = await screenshot()
+  expect(keyboardPanned.equals(panned)).toBe(false)
+
   await page.keyboard.press("Tab")
   await expect(info).toBeFocused()
   await page.keyboard.press("Enter")
@@ -146,7 +157,7 @@ test("fills the viewport, supports drag and keyboard controls, and reloads edits
   await expect(page.getByRole("button", { name: "Zoom in" })).toBeFocused()
   await page.keyboard.press("Enter")
   const zoomed = await screenshot()
-  expect(zoomed.equals(orbited)).toBe(false)
+  expect(zoomed.equals(keyboardPanned)).toBe(false)
   await page.keyboard.press("Tab")
   await expect(page.getByRole("button", { name: "Zoom out" })).toBeFocused()
   await page.keyboard.press("Enter")
@@ -376,12 +387,31 @@ test.describe("mobile viewer", () => {
     const bounds = { x: 0, y: 0, width: 390, height: 844 }
     expect(await canvas.boundingBox()).toEqual(bounds)
     const initial = await sceneFrame(canvas, testInfo.outputPath("garden-photo-mobile.png"))
+    const touch = await page.context().newCDPSession(page)
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        { x: 120, y: 350, id: 1 },
+        { x: 240, y: 350, id: 2 },
+      ],
+    })
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        { x: 165, y: 380, id: 1 },
+        { x: 285, y: 380, id: 2 },
+      ],
+    })
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    const panned = await sceneFrame(canvas)
+    expect(panned.equals(initial)).toBe(false)
+
     const panel = page.locator("#scene-info")
     await page.getByRole("button", { name: "Scene information" }).tap()
     await expect(panel).toBeVisible()
     expect(await canvas.boundingBox()).toEqual(bounds)
     await page.getByRole("button", { name: "Zoom in" }).tap()
-    expect((await sceneFrame(canvas)).equals(initial)).toBe(false)
+    expect((await sceneFrame(canvas)).equals(panned)).toBe(false)
     await page.getByRole("button", { name: "Play animation" }).tap()
     await page.getByRole("button", { name: "Pause animation" }).tap()
     await expect(page.getByRole("button", { name: "Play animation" })).toBeVisible()

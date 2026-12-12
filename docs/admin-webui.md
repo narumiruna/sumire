@@ -312,7 +312,9 @@ After resolving conflicts, recheck [access](#manage-chat-access) and [model sett
 
 Sign in and open **3D scenes**. Search by title or part of a scene ID, or filter by **Published** or **Unpublished**. The list shows the most recently updated scenes first. **Refresh scenes** reloads this list only. Open or copy a published scene's permanent URL from its row.
 
-A published scene fills the browser viewport. Select **Scene information** (ⓘ) in the upper-right corner for the title, description, and view controls. If the scene includes animation, use the same panel to play or pause it. Animation starts paused when the browser reports a reduced-motion preference.
+A published scene fills the browser viewport. Drag with the right mouse button or two fingers to pan without rotating. To pan with the keyboard, focus the 3D view and press **Shift** + an arrow key. Left-button drag, one-finger drag, and unmodified arrow keys still orbit the scene.
+
+Select **Scene information** (ⓘ) in the upper-right corner for the title, description, and view controls. Use **Reset view** to return to the starting view. If the scene includes animation, use the same panel to play or pause it. Animation starts paused when the browser reports a reduced-motion preference.
 
 Select **Unpublish** to stop public access without deleting the scene. Select **Restore publication** to make the same URL public again. Both actions require confirmation and take effect immediately, without saving policy drafts. A scene edit does not restore its visibility. Old copies that visitors saved are not recalled. Publication changes from this page appear in **Audit log**. A creator can retain up to 50 scenes, and an installation can retain up to 2,000. Unpublished scenes count toward these limits. Reaching a limit blocks new scenes, not edits to existing ones.
 
