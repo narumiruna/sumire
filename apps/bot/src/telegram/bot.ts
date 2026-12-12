@@ -40,7 +40,7 @@ import { ScheduleStore } from "../schedules/store.js"
 import { ScheduleWorker } from "../schedules/worker.js"
 import { assertThreeProjectAccess } from "../three-projects/access.js"
 import type { ThreeProjectStore } from "../three-projects/store.js"
-import type { ProjectOwner } from "../three-projects/types.js"
+import { type ProjectOwner, threeProjectToolName } from "../three-projects/types.js"
 import { createBotUrlLoader } from "../url-loader.js"
 import { singleUrlFingerprint, traceUrlLoad } from "../url-telemetry.js"
 import { type AbortButton, registerAbortButtons } from "./abort-button.js"
@@ -79,7 +79,11 @@ import {
 } from "./progress.js"
 import { recoverTelegramResponses } from "./recovery.js"
 import { runScheduledTask } from "./scheduled-task.js"
-import { deliverThreeProjectPreview, registerThreeProjectCallbacks } from "./three-projects.js"
+import {
+  deliverThreeProjectPreview,
+  registerThreeProjectCallbacks,
+  threeProjectAdmission,
+} from "./three-projects.js"
 
 export interface TelegramAgentBot {
   bot: Bot
@@ -1260,13 +1264,12 @@ export function createTelegramAgentBot(
             hasReply: message?.reply_to_message !== undefined,
           }
         : undefined
-    const projectReply = message && repliedBotMessageId(message, context.me.id)
     const projectAdmission =
-      projects && sceneActor?.userId === chatId && context.chat?.type === "private"
-        ? {
-            userId: sceneActor.userId,
-            ...(projectReply ? { replyToBotMessageId: projectReply } : {}),
-          }
+      projects &&
+      message &&
+      routing !== "article" &&
+      dependencies.control.allowsTool(chatId, threeProjectToolName)
+        ? threeProjectAdmission(message, context.me.id, projects)
         : undefined
     const replyOptions = {
       ...(sourceMessageId
@@ -1568,7 +1571,7 @@ export function createTelegramAgentBot(
         projectPreviewMessageId = await deliverThreeProjectPreview(
           context,
           projects,
-          { userId: result.projectPreview.userId, chatId },
+          { userId: result.projectPreview.userId, chatId, topicId: result.projectPreview.topicId },
           result.projectPreview.id,
           sourceMessageId,
           isCurrent,
@@ -1808,7 +1811,7 @@ export function createTelegramAgentBot(
       generation: (submissionGenerations.get(chatId)?.generation ?? 0) + 1,
       reason,
     })
-    if (projects && chatId > 0) projects.invalidate({ userId: chatId, chatId })
+    projects?.invalidateChat(chatId)
     for (const controller of activeArticleLoads.get(chatId) ?? []) controller.abort()
     for (const controller of activeAudioLoads.get(chatId) ?? []) controller.abort()
     const { gate, release } = submissionGate(chatId, Promise.resolve())

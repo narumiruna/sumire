@@ -103,6 +103,68 @@ describe("Three.js project storage", () => {
     expect(store.confirm(owner, token, 11, authorize)).toEqual(publication)
   })
 
+  it("opens a pre-topic database without losing private projects or pending approvals", () => {
+    const draft = store.save(owner, undefined, "legacy", fixture("private"))
+    const token = store.bindPreview(owner, draft.id, 77)
+    store.close()
+    const db = new DatabaseSync(options.database)
+    db.exec("ALTER TABLE projects DROP COLUMN topic_id")
+    db.close()
+    store = new ThreeProjectStore(options)
+    expect(store.target(owner, 77)?.projectId).toBe(draft.projectId)
+    expect(store.confirm(owner, token, 77, authorize).projectId).toBe(draft.projectId)
+  })
+
+  it("binds group builds, receipts and recovery to one creator, chat and topic", () => {
+    const creator = { ...owner, chatId: -100, topicId: 12 }
+    const draft = store.save(creator, undefined, "group", fixture("group"))
+    const token = store.bindPreview(creator, draft.id, 11, [9, 10])
+    expect(store.target(creator, 9)).toEqual(store.target(creator, 11))
+    expect(() => store.confirm(creator, token, 9, authorize)).toThrow()
+    fault.at = "switch"
+    expect(() => store.confirm(creator, token, 11, authorize)).toThrow(/interrupted/u)
+    fault.at = ""
+    restart()
+    const policy = vi.fn()
+    store.recover(policy)
+    expect(policy).toHaveBeenCalledExactlyOnceWith(creator)
+    const publication = store.confirm(creator, token, 11, authorize)
+    store.bindPublication(creator, draft.projectId, publication.withdrawToken, 12)
+    const target = { projectId: draft.projectId, revision: 1 }
+    for (const foreign of [
+      { ...creator, userId: 999 },
+      { ...creator, chatId: -101 },
+      { ...creator, topicId: 13 },
+      { userId: creator.userId, chatId: creator.chatId },
+      owner,
+    ]) {
+      expect(store.target(foreign, 12)).toBeUndefined()
+      expect(() => store.target(foreign, target.projectId)).toThrow()
+      expect(() => store.previous(foreign, target)).toThrow()
+      expect(() => store.save(foreign, target, "edit", fixture("foreign"))).toThrow()
+      expect(() => store.confirm(foreign, token, 11, authorize)).toThrow()
+      expect(() => store.withdraw(foreign, publication.withdrawToken, 12, authorize)).toThrow()
+    }
+    expect(store.target(creator, 12)).toEqual(target)
+    store.withdraw(creator, publication.withdrawToken, 12, authorize)
+    expect(() =>
+      store.withdraw({ ...creator, topicId: 13 }, publication.withdrawToken, 12, authorize),
+    ).toThrow()
+  })
+
+  it("cancels only pending approvals in the target chat, across its topics and creators", () => {
+    const owners = [owner, { ...owner, chatId: -100 }, { ...other, chatId: -100, topicId: 9 }]
+    const approvals = owners.map((actor, index) => {
+      const draft = store.save(actor, undefined, "shared-id", fixture("preview"))
+      const token = store.bindPreview(actor, draft.id, 11 + index)
+      return () => store.confirm(actor, token, 11 + index, authorize)
+    })
+    store.invalidateChat(-100)
+    expect(approvals[1]).toThrow()
+    expect(approvals[2]).toThrow()
+    expect(approvals[0]).not.toThrow()
+  })
+
   it("checks policy twice, expires approvals, and cancels before the public switch", () => {
     const started = Date.now()
     const clock = vi.spyOn(Date, "now").mockReturnValue(started)
@@ -132,7 +194,7 @@ describe("Three.js project storage", () => {
       .fn()
       .mockImplementationOnce(authorize)
       .mockImplementationOnce(() => {
-        store.invalidate(owner)
+        store.invalidateChat(owner.chatId)
       })
     expect(() => store.confirm(owner, canceledToken, 13, cancelDuringCheck)).toThrow()
     expect(state(canceled.projectId)).toBeUndefined()

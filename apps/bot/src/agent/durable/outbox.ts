@@ -13,10 +13,12 @@ import type { ProjectPreviewReceipt } from "../../three-projects/types.js"
 import { assistantText, checkpointId } from "./entries.js"
 import type { GeneratedMedia, GeneratedMediaFiles } from "./media.js"
 import {
-  captureInterruptedScene,
-  captureSceneAnswer,
+  captureAnswerBindings,
+  captureInterruptedBindings,
   OutboxDoc,
   type PendingResponse,
+  ProjectBindingDoc,
+  projectBindingKey,
   type ResponseDelivery,
   SceneBindingDoc,
   sceneStatusKey,
@@ -46,6 +48,18 @@ export class DurableOutbox {
 
   async record(pending: PendingResponse): Promise<void> {
     // A snapshot checks an immutable binding without creating an empty document for every reply.
+    const project = pending.projectAdmission
+    if (project && !project.projectId && project.replyToBotMessageId !== undefined) {
+      for (const reference of [project.checkpoint, project.replyToBotMessageId]) {
+        if (reference === undefined) continue
+        const key = projectBindingKey(project, reference)
+        const binding = await this.harness.snapshot(ProjectBindingDoc, key, context)
+        if (binding) {
+          project.projectId = binding.projectId
+          break
+        }
+      }
+    }
     const admission = pending.sceneAdmission
     if (admission?.selection.kind === "reply") {
       const { checkpoint, messageId } = admission.selection
@@ -90,7 +104,7 @@ export class DurableOutbox {
     const media = await this.harness.commit(async (tx) => {
       const outbox = await tx.doc(OutboxDoc)
       const media = outbox.pending.flatMap((item) => item.media ?? []).map((item) => ({ ...item }))
-      for (const item of outbox.pending) await captureInterruptedScene(tx, item)
+      for (const item of outbox.pending) await captureInterruptedBindings(tx, item)
       outbox.pending = []
       return media
     }, context)
@@ -100,7 +114,7 @@ export class DurableOutbox {
     const media = await this.harness.commit(async (tx) => {
       const outbox = await tx.doc(OutboxDoc)
       const pending = outbox.pending.find((item) => item.requestId === requestId)
-      if (pending) await captureInterruptedScene(tx, pending)
+      if (pending) await captureInterruptedBindings(tx, pending)
       const media = pending?.media ?? []
       if (media.some((item) => item.messageId === undefined))
         throw new Error("Image delivery is incomplete")
@@ -381,7 +395,7 @@ export class DurableOutbox {
       const entry = native?.conversationId === pending.conversationId ? native : undefined
       // The native terminal submission is authoritative, including for old, incorrect caches.
       if (entry) {
-        await captureSceneAnswer(tx, current, entry.id)
+        await captureAnswerBindings(tx, current, entry.id)
         current.answerEntryId = entry.id
       } else if (settled) delete current.answerEntryId
       // If the native submission is missing, retain the invalid cache only to prevent replay.
@@ -407,7 +421,7 @@ export class DurableOutbox {
     await this.harness.commit(async (tx) => {
       const pending = (await tx.doc(OutboxDoc)).pending.find((item) => item.requestId === requestId)
       if (pending) {
-        await captureSceneAnswer(tx, pending, entryId)
+        await captureAnswerBindings(tx, pending, entryId)
         pending.answerEntryId = entryId
       }
     }, context)

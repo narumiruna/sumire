@@ -448,7 +448,14 @@ export class ChatSessionRegistry {
         ...(options.projectAdmission &&
         options.delivery?.mode === "default" &&
         options.routing !== "article"
-          ? { projectAdmission: options.projectAdmission }
+          ? {
+              projectAdmission: {
+                ...options.projectAdmission,
+                ...(restoredCheckpoint && replyId === options.projectAdmission.replyToBotMessageId
+                  ? { checkpoint: restoredCheckpoint }
+                  : {}),
+              },
+            }
           : {}),
         onAccepted: options.onAccepted,
       })
