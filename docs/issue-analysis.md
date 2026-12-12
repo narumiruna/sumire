@@ -167,7 +167,7 @@ queued until the phase-two worker runs again.
 
 For rollback, cancel active analyses and confirm their terminal status before stopping the
 service, then roll back bot/admin/core together. A mere shutdown preserves pending jobs.
-When crossing [admin schema v6](admin-webui.md#failed-upgrade-or-rollback), restore the
+When crossing [admin schema v6](webui.md#failed-upgrade-or-rollback), restore the
 matching pre-upgrade state with the older image; the additive issue tables do not make
 that image compatible with v6.
 Older builds do not run the issue worker or remove native files. Retained cleanup receipts

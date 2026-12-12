@@ -81,7 +81,7 @@ Existing settings application and Telegram sessions are unaffected. Back up the 
 admin DB before rollout and verify the host reverse proxy accepts the bounded screenshot payload.
 Do not enable request-body logging. Private screenshot data is part of the admin backup.
 
-Roll back bot/admin together. To cross [admin schema v6](admin-webui.md#failed-upgrade-or-rollback),
+Roll back bot/admin together. To cross [admin schema v6](webui.md#failed-upgrade-or-rollback),
 restore the matching pre-upgrade state; do not run a pre-v6 image on v6.
 For a schema-compatible rollback, older code ignores the additive table;
 collected feedback remains on disk without old-build routes. Do not restore a stale settings

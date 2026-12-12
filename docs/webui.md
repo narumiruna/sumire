@@ -1,4 +1,4 @@
-# Administration WebUI
+# WebUI
 
 All approved, unpaused Telegram chats use **one bot model, thinking level, and set of tool, skill, and MCP server permissions**. Use **Chats** for access, not individual settings. Review shared permissions before approving a chat or resuming one that was paused.
 
@@ -326,7 +326,7 @@ Project publishing is separate from the **3D scenes** list. The list and `/three
 
 ### Enable project publishing
 
-1. Reserve a DNS domain solely for projects, on a different site from the administration WebUI. Set `THREE_PROJECTS_BASE_DOMAIN` to the base name only, for example `showcase.example.net`. Do not include `*.`, a scheme, a port, a trailing dot, or a path. Sumire rejects the same final two DNS labels as `ADMIN_ORIGIN`; use a different dedicated site even if DNS labels are unusual.
+1. Reserve a DNS domain solely for projects, on a different site from the WebUI. Set `THREE_PROJECTS_BASE_DOMAIN` to the base name only, for example `showcase.example.net`. Do not include `*.`, a scheme, a port, a trailing dot, or a path. Sumire rejects the same final two DNS labels as `ADMIN_ORIGIN`; use a different dedicated site even if DNS labels are unusual.
 2. Configure wildcard DNS and TLS for `*.showcase.example.net`. Redirect HTTP to HTTPS. Forward requests to the display service on host loopback port `17467`, preserving the project hostname in `Host` without a port suffix. Do not route this hostname to the bot or admin server. Do not cache redirects, pages, assets, or not-found responses. Do not add credentials to the display container.
 3. For a local Compose installation, set the value in `.env` and run `docker compose --profile three-projects up -d --build`. For GitHub Actions, set the repository **variable** `THREE_PROJECTS_BASE_DOMAIN`; the deploy workflow selects the profile when set. No new secret is required. Do not configure production ingress before staging checks pass.
 4. In **Tool permissions**, allow `build_three_project` only if every allowed private chat can use it. Review the coding tools needed to create files; these permissions also apply to groups. The project tool is unavailable in groups, article runs, schedules, and CodeMode. The policy must still allow it when a creator confirms or withdraws.

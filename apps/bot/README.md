@@ -26,7 +26,7 @@ Available now:
 - default, on-demand reading of newly indexed images from allowlisted Telegram channels via Pi's `read_image` tool
 - allowlist and bot-loop limits
 - `/start`, `/help`, `/id`, `/f`, `/cancel`, and `/reset`
-- admin-only private `/admin` to open the administration WebUI, without requiring chat approval or model credentials
+- admin-only private `/admin` to open the WebUI, without requiring chat approval or model credentials
 - `/f` article rewriting and Morsel publication in Taiwan Traditional Chinese
 - `/t` market-data queries for Yahoo Finance stocks/crypto, TWSE stocks, MAX crypto pairs, Frankfurter reference rates, and Bank of Taiwan TWD quotes
 - isolated Pi Durable SQLite storage per Telegram chat, with restart recovery
@@ -48,13 +48,13 @@ Available now:
 - Node.js 26 or newer
 - Linux x86_64 with glibc for the production AnyDoc native adapter
 - Telegram bot token
-- For model requests: a bot model selected in the Web UI and provider credentials configured there or already available to Pi
+- For model requests: a bot model selected in the WebUI and provider credentials configured there or already available to Pi
 - Playwright Chromium for source-aware browser fallbacks
 - Git and OpenSSH client tools (`ssh`, `ssh-keygen`) for repository cloning and SSH key generation outside Docker
 
 ## Install and run
 
-**Before upgrading**, follow the [admin schema v6 procedure](../../docs/admin-webui.md#upgrade-to-admin-schema-v6). Stop new work, drain tasks and replies, then stop the bot and back up all state together. The policy migration invalidates pending work under the old authorization epoch. It keeps approved chats paused if already disabled and pauses others that would gain permissions or change models. Check the migration count in **Audit log**, review the shared settings, and resume only the intended chats. Never open v6 with an older image.
+**Before upgrading**, follow the [admin schema v6 procedure](../../docs/webui.md#upgrade-to-admin-schema-v6). Stop new work, drain tasks and replies, then stop the bot and back up all state together. The policy migration invalidates pending work under the old authorization epoch. It keeps approved chats paused if already disabled and pauses others that would gain permissions or change models. Check the migration count in **Audit log**, review the shared settings, and resume only the intended chats. Never open v6 with an older image.
 
 Before the first start outside Docker, set `enabled: false` on the `chrome-devtools` entry in the root `mcp.json`, or set its `command` to `npx` and its `args` to `["-y", "chrome-devtools-mcp@latest"]` and remove its `env` field. The `npx` command requires an installed Chrome. The bundled launcher uses paths that only exist in the container.
 
@@ -190,13 +190,13 @@ Pi Durable is pinned to 1.10.0 alongside the other Pi packages. Upgrade them tog
 
 ## Runtime secrets and variables
 
-Use **Secrets & variables** in the administration Web UI to manage `FIRECRAWL_API_KEY`, `MORSEL_API_KEY`, and non-confidential variables. Secrets use AES-256-GCM with the host-only `ENCRYPTION_KEY`; saved values are never returned to the browser. Updates become effective after successful settings application without a bot restart. Application cancels active model work and replaces old MCP connections; it does not revoke upstream keys or replay side effects. `read_variable` and newly introduced publishing tools require explicit policy approval. See [setup, one-time import, recovery, and trust limits](../../docs/runtime-config.md).
+Use **Secrets & variables** in the WebUI to manage `FIRECRAWL_API_KEY`, `MORSEL_API_KEY`, and non-confidential variables. Secrets use AES-256-GCM with the host-only `ENCRYPTION_KEY`; saved values are never returned to the browser. Updates become effective after successful settings application without a bot restart. Application cancels active model work and replaces old MCP connections; it does not revoke upstream keys or replay side effects. `read_variable` and newly introduced publishing tools require explicit policy approval. See [setup, one-time import, recovery, and trust limits](../../docs/runtime-config.md).
 
 ## Model configuration
 
 `.env.example` lists Sumire's supported environment configuration. Sumire does not parse or apply `OPENAI_BASE_URL`, `OPENAI_API_KEY`, or `OPENAI_MODEL`, and does not register an environment-configured OpenAI-compatible provider. Use **Providers & models** to configure providers, credentials, one allowed-model list, and the bot model. If no model is selected or the selection is unavailable, model calls are blocked. Credentials and old chat sessions never select a fallback.
 
-The required `BOT_ADMIN_ID` configures the Web UI at `http://localhost:17465`, even without `ADMIN_ORIGIN` or model credentials. Send `/admin` in a private chat and open the setup URL on the computer that runs Sumire. Use `ADMIN_ORIGIN` for remote HTTPS access. Pi owns credential discovery, precedence, and refresh. Sumire neither overrides nor removes process environment values: credentials or provider environment settings independently consumed by Pi remain Pi's responsibility. Pi's stored OAuth credentials take priority over ambient API keys, and refresh failure does not silently fall back to a key.
+The required `BOT_ADMIN_ID` configures the WebUI at `http://localhost:17465`, even without `ADMIN_ORIGIN` or model credentials. Send `/admin` in a private chat and open the setup URL on the computer that runs Sumire. Use `ADMIN_ORIGIN` for remote HTTPS access. Pi owns credential discovery, precedence, and refresh. Sumire neither overrides nor removes process environment values: credentials or provider environment settings independently consumed by Pi remain Pi's responsibility. Pi's stored OAuth credentials take priority over ambient API keys, and refresh failure does not silently fall back to a key.
 
 The bounded public URL loader and structured progress tool are bundled capabilities; policy must approve their use. The `read`, `bash`, `edit`, and `write` coding tools and the progress/URL tools use one **Tool permissions** list for all approved, unpaused chats. Set the required `BOT_ADMIN_ID=<Telegram user ID>` in the ignored root `.env`, then restart the bot (`docker compose up -d --build sumire` for Compose). New SQLite databases deny all chats until an administrator approves them in **Chats** or confirms a `/allow` request. Enabling a group lets anyone who can address the bot there use the shared capabilities available in groups. In an allowed chat, `/id` then reports `is_admin`, and Pi receives a per-message sender role based on Telegram's `from.id`, not the chat ID or user-supplied text. Anonymous group messages are not treated as admin. This is identity context, **not** an access-control boundary: the database policy controls chat admission and tool access. Role text in the prompt cannot authorize actions. Allow `bash` only if all active chats are trusted. Morsel is enabled when `MORSEL_API_KEY` is configured and is required for `/f` article publication and general replies over 1,000 characters; `/t` market-data replies never require or use Morsel.
 
@@ -310,7 +310,7 @@ To disable MCP connections and subprocesses after import, disable or remove all 
 
 ## Provider login
 
-Use the administration Web UI to configure provider credentials and OAuth login. Do not send API keys, tokens, or authorization callback URLs to Telegram. Retired `/login` commands and known callback URLs are blocked before model input and deleted when Telegram permits. The bot discards command arguments and directs the user to `/admin`; it does not start login.
+Use the WebUI to configure provider credentials and OAuth login. Do not send API keys, tokens, or authorization callback URLs to Telegram. Retired `/login` commands and known callback URLs are blocked before model input and deleted when Telegram permits. The bot discards command arguments and directs the user to `/admin`; it does not start login.
 
 Keep credential storage private, writable, and out of Git. Host tools outside the coding sandbox can access files with the bot process's permissions. Do not enable them unless every allowed chat is trusted.
 
@@ -322,7 +322,7 @@ Configure an HTTPS `ADMIN_ORIGIN` and approve `create_three_scene`, `read_three_
 
 1. Ask Sumire to draw a scene, for example: “Draw a 3D house with a red gable roof.” A successful publication returns `https://sumire.example.com/three/<id>`. Anyone with the link can open it without signing in. Do not include private information in a scene.
 2. Reply to the scene message, for example: “Make the roof blue and add two windows.” In a private conversation with only one scene, an ordinary continuation can also select it. Only the creator in the original chat and topic can edit. Reload the same URL to see the latest version.
-3. To stop sharing, ask Sumire to unpublish the scene in the original chat and topic. If the conversation was reset, include the exact link. A pasted link does not authorize editing. The administrator can restore public access at the same URL in [3D scenes](../../docs/admin-webui.md#3d-scenes).
+3. To stop sharing, ask Sumire to unpublish the scene in the original chat and topic. If the conversation was reset, include the exact link. A pasted link does not authorize editing. The administrator can restore public access at the same URL in [3D scenes](../../docs/webui.md#3d-scenes).
 
 Links have no automatic expiry. The scene and its visibility persist across restarts and `/reset`; `/reset` removes the conversation's editing context, not the published copy. Sumire validates scene data for its built-in viewer. The viewer does not run generated JavaScript or load external objects, textures, or scripts. It needs WebGL 2 to show the scene. Busy private steering and unattended work without an attributable active input cannot publish or mutate scenes.
 
@@ -348,7 +348,7 @@ Set `LOGFIRE_TOKEN` to send application telemetry to Pydantic Logfire under the 
 
 ### Sentry-compatible error reporting
 
-Set the optional `SENTRY_DSN` in the ignored root `.env` (Compose already passes it to the bot), or configure the `SENTRY_DSN` GitHub Actions secret for the deploy workflow. Use the DSN from a dedicated bot project and prefer an approved HTTPS endpoint reachable from the bot container. The DSN alone is sufficient; do not supply an API token or store the DSN in the Web UI. Recreate the container to apply changes. A blank or invalid DSN disables this export without disabling Logfire.
+Set the optional `SENTRY_DSN` in the ignored root `.env` (Compose already passes it to the bot), or configure the `SENTRY_DSN` GitHub Actions secret for the deploy workflow. Use the DSN from a dedicated bot project and prefer an approved HTTPS endpoint reachable from the bot container. The DSN alone is sufficient; do not supply an API token or store the DSN in the WebUI. Recreate the container to apply changes. A blank or invalid DSN disables this export without disabling Logfire.
 
 Only these error log events are exported:
 
@@ -414,7 +414,7 @@ A caller abort signal stops the retry wait and download. Ordinary message `/canc
 
 ### Rollout and verification
 
-The deployment operator must obtain deployment authorization, retain the previous container image, and use the existing Compose rollout procedure after required checks pass. The retry feature itself needs no migration. For upgrades across [admin schema v6](../../docs/admin-webui.md#upgrade-to-admin-schema-v6), drain work before stopping and retain a matching pre-upgrade snapshot with the previous image. Use the [rollback procedure](../../docs/admin-webui.md#failed-upgrade-or-rollback) if the retry causes a regression; do not use `/reset` or `docker compose down -v` for rollback.
+The deployment operator must obtain deployment authorization, retain the previous container image, and use the existing Compose rollout procedure after required checks pass. The retry feature itself needs no migration. For upgrades across [admin schema v6](../../docs/webui.md#upgrade-to-admin-schema-v6), drain work before stopping and retain a matching pre-upgrade snapshot with the previous image. Use the [rollback procedure](../../docs/webui.md#failed-upgrade-or-rollback) if the retry causes a regression; do not use `/reset` or `docker compose down -v` for rollback.
 
 In an approved test group, reply to a harmless photo with a request to describe it. Verify one image in the Pi input, one response, and a healthy service. Do not request image generation, inject network faults into a production group, or replay an earlier generation request. Record the deployment date and check result in this section without tokens, file IDs, download URLs, image bytes, or conversation payloads.
 
@@ -430,7 +430,7 @@ Live verification is pending and is not part of this pull request. Automated tes
 
 ### Setup and permissions
 
-Use the existing administration Web UI:
+Use the existing WebUI:
 
 1. Sign in to Pi's `openai-codex` provider in **Providers & models**.
 2. In **Tool permissions**, allow `generate_image` only if every active chat may use the account's quota.
@@ -658,7 +658,7 @@ The operator owns deployment and the live Telegram check. Run this check only af
 2. Send `/f https://developers.openai.com/blog/securing-persistent-agents-like-openclaw-at-openai` through an approved Telegram chat.
 3. Confirm that the published article covers the source body rather than site navigation. Check URL-loading telemetry for the selected loader, content length, and truncation state.
 
-Local regression tests use mocked transports. They do not verify the production deployment, live model output, Morsel publication, or Telegram delivery. These paths remain unverified until the operator records this check. Do not treat local test success as deployment evidence. If extraction regresses, follow the [matching-image rollback procedure](../../docs/admin-webui.md#failed-upgrade-or-rollback). The extraction change itself needs no transcript rewrite. The source URL with `.md` appended is a temporary workaround for this article.
+Local regression tests use mocked transports. They do not verify the production deployment, live model output, Morsel publication, or Telegram delivery. These paths remain unverified until the operator records this check. Do not treat local test success as deployment evidence. If extraction regresses, follow the [matching-image rollback procedure](../../docs/webui.md#failed-upgrade-or-rollback). The extraction change itself needs no transcript rewrite. The source URL with `.md` appended is a temporary workaround for this article.
 
 ### URL failure messages
 
@@ -693,12 +693,12 @@ The production image bundles checksum-verified libcurl-impersonate v2.3.2 for Li
 
 ## Environment configuration
 
-The root [`.env.example`](../../.env.example) lists bot credentials and optional WebUI bootstrap settings. For passkey login, the shared bot policy, provider management, and recovery, see the [administration guide](../../docs/admin-webui.md).
+The root [`.env.example`](../../.env.example) lists bot credentials and optional WebUI bootstrap settings. For passkey login, the shared bot policy, provider management, and recovery, see the [administration guide](../../docs/webui.md).
 
 | Variable | Purpose |
 | --- | --- |
 | `BOT_TOKEN` | Required Telegram bot credential. |
-| `BOT_ADMIN_ID` | Administrator user ID for private `/admin` setup, Web UI access, and admin context. |
+| `BOT_ADMIN_ID` | Administrator user ID for private `/admin` setup, WebUI access, and admin context. |
 | `ENCRYPTION_KEY` | Host-only 32-byte encryption key as 64 hex characters; back up separately from state. |
 | `FIRECRAWL_API_KEY` | One-time legacy import source for the managed Firecrawl fallback and MCP credential. |
 | `OTTER_TOKEN` | Credential for the Otter expense skill. |
@@ -710,7 +710,7 @@ The root [`.env.example`](../../.env.example) lists bot credentials and optional
 
 Send `/allow` without arguments in the private chat, group, or supergroup that needs access. The bot returns a 15-minute approval link without starting a model turn. Only the signed-in administrator can confirm the displayed chat. Localhost links must open in a browser on the Sumire host; remote use requires HTTPS `ADMIN_ORIGIN`. Approving a paused chat resumes it; the confirmation warns you first. Approval saves access independently of editor drafts and does not change the shared permissions. Check application status before using the bot.
 
-Chat access uses SQLite policy only. In **Chats**, review approved IDs and stage approvals, pauses, resumptions, or revocations. Pausing keeps approval. Saving a revocation removes the approval and pause marker, not conversation history. See [chat access](../../docs/admin-webui.md#manage-chat-access) and **Audit log** for previous changes.
+Chat access uses SQLite policy only. In **Chats**, review approved IDs and stage approvals, pauses, resumptions, or revocations. Pausing keeps approval. Saving a revocation removes the approval and pause marker, not conversation history. See [chat access](../../docs/webui.md#manage-chat-access) and **Audit log** for previous changes.
 
 Runtime limits below remain fixed while the database owns authorization and capability selection. Former Bot environment settings remain ignored, including feature flags, limits, working-directory overrides, MCP config-path overrides, and the Morsel URL override. Documents, images, channel images, audio, reply-tree routing, and codemode are enabled by default. Runtime policy and limits are fixed in `apps/bot/src/config/settings.ts`; changing them requires a source change and deployment, not an environment override. The administration database owns active MCP settings after first-start import. Pi and external tools still own their credential discovery and essential system environment.
 
@@ -767,7 +767,7 @@ query-time footer. Other sources retain their existing detail-table format.
 
 ## Extended 3D scene authoring
 
-See [3D scene administration and public viewing](../../docs/admin-webui.md#3d-scenes).
+See [3D scene administration and public viewing](../../docs/webui.md#3d-scenes).
 
 The existing `create_three_scene`, `read_three_scene`, `update_three_scene`, and
 `unpublish_three_scene` tools retain the same publication, request attribution,

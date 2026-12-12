@@ -10,7 +10,7 @@ See the [policy schema and helpers](src/index.ts) for defaults, validation, and 
 
 `providers` stores configuration, not credentials. `githubNotifications.allowedUsernames` is separate from Telegram chat access.
 
-Only the [admin database migration](../../docs/admin-webui.md#upgrade-to-admin-schema-v6) reads legacy `defaults` and `chats`. Neither is valid in a policy write.
+Only the [admin database migration](../../docs/webui.md#upgrade-to-admin-schema-v6) reads legacy `defaults` and `chats`. Neither is valid in a policy write.
 
 Run checks from the repository root:
 

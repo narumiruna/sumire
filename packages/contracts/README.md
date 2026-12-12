@@ -2,7 +2,7 @@
 
 Shared management API data types for the bot and administration frontend: Snapshot, Inventory, Chat, AuditEntry, ImportReport, and runtime configuration entries/mutations/responses. Runtime configuration responses include secret metadata only; variable values are non-confidential.
 
-Authenticated `GET /api/chats` returns `Chat[]` with only `id`, `name`, and `type`. Search, exact ID lookup, and pagination operate on directory metadata, not approvals. Use `Snapshot.policy` for access and the shared bot settings, even for approved IDs missing from the directory. See the [management API limits](../../docs/admin-webui.md#current-api-limits).
+Authenticated `GET /api/chats` returns `Chat[]` with only `id`, `name`, and `type`. Search, exact ID lookup, and pagination operate on directory metadata, not approvals. Use `Snapshot.policy` for access and the shared bot settings, even for approved IDs missing from the directory. See the [management API limits](../../docs/webui.md#current-api-limits).
 
 Policy types and policy validation belong to `@narumitw/sumire-policy`. This package imports policy types only. It does not provide an HTTP client, database access, or UI components.
 
