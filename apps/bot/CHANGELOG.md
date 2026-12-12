@@ -1,5 +1,12 @@
 # @narumitw/sumire
 
+## 0.24.1
+
+### Patch Changes
+
+- 129a7c0: Restore the 3D worker image build by pinning Vite to a version compatible with the guest lockfile generator. Check the guest dependency install in CI.
+- 0508e6e: Update Pi to 1.10 and refresh workspace dependencies. Keep OpenTelemetry on versions compatible with Logfire and retain the existing Polymarket SDK and native curl bundle.
+
 ## 0.24.0
 
 ### Minor Changes
