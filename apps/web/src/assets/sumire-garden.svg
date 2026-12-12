@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800" viewBox="0 0 600 800">
+  <title>Sumire garden</title>
+  <defs>
+    <linearGradient id="paper" x2=".88" y2="1">
+      <stop stop-color="#315c49"/>
+      <stop offset="1" stop-color="#123e32"/>
+    </linearGradient>
+    <filter id="grain">
+      <feTurbulence baseFrequency=".62" type="fractalNoise" numOctaves="3" stitchTiles="stitch"/>
+    </filter>
+    <g id="leaf">
+      <path d="M0 0C-66 7-131-47-130-119C-128-185-45-243-14-293C-3-243 76-183 74-119C72-64 31-44 0 0Z"/>
+      <path fill="none" stroke="#e4e6bd" stroke-width="1.6" opacity=".57" d="M5 6 Q-54-85 -15-268 M-17-43Q-50-50-97-107 M-26-94Q-70-120-90-161 M-27-143Q-56-180-57-201 M-19-58Q24-93 47-141 M-26-112Q16-154 22-197 M-25-171Q-5-209-5-232"/>
+    </g>
+    <g id="petal">
+      <path d="M0 2 C-17-5-91-49-86-105 C-82-162-20-169 3-161 C44-177 84-136 82-97 C79-60 23-8 0 2Z"/>
+      <path d="M0-7Q-9-51-3-94M-4-12Q-28-44-36-72M7-14Q21-29 36-66M-2-9Q-11-19-30-35M5-19Q12-43 16-65" fill="none" stroke="#9f8650" opacity=".51" stroke-width="2.2" stroke-linecap="round"/>
+    </g>
+    <g id="flower">
+      <use href="#petal" fill="currentColor" transform="rotate(-38) scale(1.08)"/>
+      <use href="#petal" fill="currentColor" transform="rotate(38) scale(1.07)"/>
+      <use href="#petal" transform="rotate(-111) scale(.89)"/>
+      <use href="#petal" transform="rotate(111) scale(.9)"/>
+      <use href="#petal" transform="rotate(180) scale(.96)"/>
+      <circle r="18" fill="#ce9449"/>
+      <circle r="10" fill="#f6c875"/>
+    </g>
+  </defs>
+  <rect width="600" height="800" fill="url(#paper)"/>
+  <use href="#leaf" transform="translate(295 42) rotate(242) scale(1.19)" fill="#426b54"/>
+  <use href="#leaf" transform="translate(254 -96) rotate(181) scale(1.2)" fill="#659079"/>
+  <use href="#leaf" transform="translate(445 -65) rotate(137) scale(1.3)" fill="#97ae82"/>
+  <use href="#leaf" transform="translate(640 195) rotate(223) scale(1)" fill="#416b54"/>
+  <use href="#leaf" transform="translate(-42 330) rotate(72) scale(0.86)" fill="#537f62"/>
+  <g fill="none" stroke="#bfd2a3" stroke-width="2.4"><path d="M102 835Q118 592 385 427T519 104M319 863Q245 710 361 401T429 182M142 872Q228 646 97 495T109 211M223 825Q120 625 168 559T361 470M416 857Q344 690 510 613T665 518M416 857Q332 672 124 637" /></g>
+  <use href="#leaf" transform="translate(63 520) rotate(-15) scale(0.84)" fill="#3e684d"/>
+  <use href="#leaf" transform="translate(100 510) rotate(26) scale(-0.53 0.53)" fill="#9bad7f"/>
+  <use href="#leaf" transform="translate(205 637) rotate(22) scale(0.65)" fill="#6e9473"/>
+  <use href="#leaf" transform="translate(189 715) rotate(-42) scale(1.21)" fill="#658966"/>
+  <use href="#leaf" transform="translate(152 795) rotate(-46) scale(-1.05 1.05)" fill="#adc091"/>
+  <use href="#leaf" transform="translate(408 796) rotate(35) scale(1.2)" fill="#4b785e"/>
+  <use href="#leaf" transform="translate(433 757) rotate(65) scale(-1.35 1.35)" fill="#739774"/>
+  <use href="#leaf" transform="translate(274 762) rotate(-9) scale(-0.91 0.91)" fill="#9eb988"/>
+  <use href="#leaf" transform="translate(612 824) rotate(-35) scale(0.83)" fill="#254c40"/>
+  <use href="#leaf" transform="translate(47 870) rotate(64) scale(0.84)" fill="#376451"/>
+  <use href="#leaf" transform="translate(370 932) rotate(-24) scale(0.91)" fill="#5e805f"/>
+  <use href="#flower" transform="translate(106 195) rotate(-28) scale(1.01)" color="#ebe9cf" fill="#fcf9e9"/>
+  <use href="#flower" transform="translate(456 377) rotate(22) scale(1.26)" color="#f0eacf" fill="#fff8e3"/>
+  <use href="#flower" transform="translate(525 109) rotate(21) scale(0.42)" color="#e4ab54" fill="#f5ca71"/>
+  <use href="#flower" transform="translate(150 585) rotate(-38) scale(0.57)" color="#eee8c2" fill="#f9f3d6"/>
+  <use href="#flower" transform="translate(523 604) rotate(34) scale(0.3)" color="#eeb965" fill="#e5ac55"/>
+  <rect width="600" height="800" filter="url(#grain)" opacity=".26" style="mix-blend-mode:overlay"/>
+</svg>

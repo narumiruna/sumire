@@ -147,7 +147,7 @@ for (const width of [390, 1440]) {
 }
 
 for (const width of [320, 1440]) {
-  test(`signed-out page uses the same palette and readable card at ${width}px`, async ({
+  test(`sign-in places the garden ${width === 320 ? "above" : "beside"} the controls at ${width}px`, async ({
     page,
   }, info) => {
     await page.setViewportSize({ width, height: 900 })
@@ -155,10 +155,25 @@ for (const width of [320, 1440]) {
       route.fulfill({ status: 401, json: { error: "Administrator access required" } }),
     )
     await page.goto("/")
-    await expect(
-      page.getByRole("button", { name: "Sign in with passkey", exact: true }),
-    ).toBeVisible()
-    await expect(page.locator(".session-card")).toHaveCSS("border-radius", "12px")
+    const signIn = page.getByRole("button", { name: "Sign in with passkey", exact: true })
+    await expect(signIn).toBeInViewport()
+    const garden = page.locator(".session-garden")
+    await expect(garden).toHaveAttribute("alt", "")
+    await garden.evaluate((image: HTMLImageElement) => image.decode())
+    const art = await garden.boundingBox()
+    const button = await signIn.boundingBox()
+    if (!art || !button) throw new Error("Missing sign-in layout")
+    if (width === 320) {
+      expect(art.width).toBe(width)
+      expect(art.y + art.height).toBeLessThan(button.y)
+    } else {
+      expect(art.x + art.width).toBeLessThan(button.x)
+      expect(art.height).toBe(900)
+    }
+    await page.keyboard.press("Tab")
+    await expect(page.getByRole("combobox", { name: "Language" })).toBeFocused()
+    await page.keyboard.press("Tab")
+    await expect(signIn).toBeFocused()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({ path: info.outputPath("sign-in.png"), fullPage: true })
   })

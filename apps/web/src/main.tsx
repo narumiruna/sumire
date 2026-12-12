@@ -30,7 +30,6 @@ import {
   type Snapshot,
 } from "./api.js"
 import { AuditHistory } from "./audit.js"
-import { BrandIcon } from "./brand-icon.js"
 import { ChatAccess } from "./chat-access.js"
 import { ChatSelector, useChatDirectory } from "./chat-directory.js"
 import { DurableInspector } from "./durable-inspector.js"
@@ -39,7 +38,6 @@ import { GithubNotifications } from "./github-notifications.js"
 import { errorMessage, initializeLocale, LocalizedError, t, useLocale } from "./i18n.js"
 import { Issues } from "./issues.js"
 import { readIssuesMcpRequest } from "./issues-mcp-oauth.js"
-import { LanguageSelector } from "./language-selector.js"
 import { McpConnections } from "./mcp-connections.js"
 import { ModelRemovalImpact } from "./model-removal-impact.js"
 import {
@@ -65,6 +63,7 @@ import { SaveStatus } from "./save-status.js"
 import { Schedules } from "./schedules.js"
 import { SectionErrorBoundary } from "./section-error-boundary.js"
 import { EditorSection } from "./sections.js"
+import { PasskeyScreen, SessionScreen } from "./session-screen.js"
 import { Skills } from "./skills.js"
 import { PageHeader, Panel, Prose, SettingsSection } from "./surfaces.js"
 import { ThreeScenes } from "./three-scenes.js"
@@ -374,65 +373,30 @@ function App() {
     )
   if (session === undefined)
     return (
-      <main className="session-screen">
-        <Panel className="session-card" aria-busy="true">
-          <BrandIcon />
-          <LanguageSelector />
-          <PageHeader title={t("app.title")} description={t("app.loadingSession")} />
-          <Text size="2" color="gray" role="status">
-            {t("app.checkingSession")}
-          </Text>
-        </Panel>
-      </main>
+      <SessionScreen checking description={t("app.loadingSession")}>
+        <Text size="2" color="gray" role="status">
+          {t("app.checkingSession")}
+        </Text>
+      </SessionScreen>
     )
   if (!session)
     return (
-      <main className="session-screen">
-        <Panel className="session-card">
-          <BrandIcon />
-          <LanguageSelector />
-          <PageHeader
-            title={t("app.title")}
-            description={setup ? t("app.registerHelp") : t("app.signInHelp")}
-          />
-          {!setup && <Prose>{t("app.firstVisit")}</Prose>}
-          {error && (
-            <Callout.Root role="alert" color="red">
-              <Callout.Icon>
-                <ExclamationTriangleIcon />
-              </Callout.Icon>
-              <Callout.Text>{errorText}</Callout.Text>
-            </Callout.Root>
-          )}
-          <Button disabled={busy} onClick={() => signIn(setup)}>
-            {setup ? t("app.register") : t("app.signIn")}
-          </Button>
-        </Panel>
-      </main>
+      <PasskeyScreen
+        registering={Boolean(setup)}
+        busy={busy}
+        error={errorText}
+        onSignIn={() => signIn(setup)}
+      />
     )
   if (!snapshot)
     return (
-      <main className="session-screen">
-        <Panel className="session-card">
-          <BrandIcon />
-          <LanguageSelector />
-          <PageHeader title={t("app.title")} description={t("app.loadHelp")} />
-          {error ? (
-            <Callout.Root role="alert" color="red">
-              <Callout.Icon>
-                <ExclamationTriangleIcon />
-              </Callout.Icon>
-              <Callout.Text>{errorText}</Callout.Text>
-            </Callout.Root>
-          ) : (
-            <Text role="status">{t("app.loadingSettings")}</Text>
-          )}
-          <Button variant="soft" onClick={() => void run(load)}>
-            <ReloadIcon aria-hidden />
-            {t("app.retry")}
-          </Button>
-        </Panel>
-      </main>
+      <SessionScreen description={t("app.loadHelp")} error={errorText}>
+        {!error && <Text role="status">{t("app.loadingSettings")}</Text>}
+        <Button variant="soft" onClick={() => void run(load)}>
+          <ReloadIcon aria-hidden />
+          {t("app.retry")}
+        </Button>
+      </SessionScreen>
     )
   const policy = snapshot.policy
   return (

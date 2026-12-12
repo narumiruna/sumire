@@ -8,7 +8,7 @@ The bot serves the administration frontend and API from one origin. The frontend
 
 ## Interface language
 
-Use **Language** on the sign-in screen or in the sidebar to select **English**, **正體中文**, or **日本語**. The selection takes effect without reloading the page or discarding editor drafts. It changes presentation only and does not save or apply service settings.
+Use the globe menu in the upper-right corner of the sign-in screen or **Language** in the sidebar to select **English**, **正體中文**, or **日本語**. The selection takes effect without reloading the page or discarding editor drafts. It changes presentation only and does not save or apply service settings.
 
 The WebUI saves an explicit choice in this browser. On the first visit, it uses the first supported browser language or falls back to English. If browser storage is unavailable, selection still works for the current page. At narrow widths, open **Sections** to access the selector.
 
