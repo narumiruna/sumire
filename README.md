@@ -139,6 +139,13 @@ Biome checks the whole repository, while zizmor checks matching staged files.
 Use `prek run --all-files` to include all tracked supported files or test a new
 or unstaged `prek.toml`.
 
+After `npm run update`, review the version changes before you run `npm install`.
+Keep `@opentelemetry/api` and `@opentelemetry/sdk-trace` within the peer ranges
+supported by Logfire. The Polymarket catalog generator uses the TypeScript 6
+compiler API, and SDK updates require a separate review of the exposed actions.
+When updating `impers`, update the checksum-verified
+[libcurl-impersonate bundle](apps/bot/README.md#docker) with it.
+
 Run one workspace with `--workspace`, for example:
 
 ```bash

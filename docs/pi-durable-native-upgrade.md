@@ -14,6 +14,7 @@ Compare delivery with the native submission's `settled.answer`. Do not infer own
 
 ## Pi version compatibility
 
+- Pi 1.10 uses `pi.tool` version 5 and `pi.live` version 4. The upgrade from Pi 1.7 also migrates SQLite storage to schema version 3 on open. Do not attach Pi 1.7 to migrated state; use a matching pre-upgrade backup.
 - Pi 1.7 uses transactional `Conversation.admit(tx, draft)` for atomic recovery admission and reads codemode namespaces from extensions. It uses `pi.tool` version 4 and `pi.generation` version 3; older runtimes cannot resume these task records.
 - Pi 1.5 upgrades `pi.live` documents to version 2 and renames compaction `reason` to `trigger`. It also updates the built-in generation and tool task versions. The previous runtime cannot read the upgraded documents. Take a consistent backup before starting the new runtime.
 - Sumire observes consecutive conversation views and queues listener notifications off the commit line. This preserves short tool transitions without using the removed event stream API.
