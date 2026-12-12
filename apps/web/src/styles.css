@@ -2819,6 +2819,11 @@ main .durable-entry-message .durable-message-heading > svg {
   }
   .durable-header-actions {
     flex-wrap: nowrap;
+    gap: 4px;
+  }
+  .admin-shell .durable-header-actions .durable-read-only {
+    margin: 0;
+    padding-inline: 4px;
   }
   .durable-summary-header .durable-chat-selector > details:not([open]) > summary {
     width: 44px;
