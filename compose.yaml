@@ -7,6 +7,7 @@ services:
     env_file:
       - .env
     environment:
+      SUMIRE_ORIGIN: ${SUMIRE_ORIGIN:-}
       ADMIN_HOST: 0.0.0.0
       ADMIN_PORT: "17465"
     ports:
@@ -17,7 +18,7 @@ services:
         - node
         - --input-type=module
         - -e
-        - "const adminId=process.env.BOT_ADMIN_ID?.trim();const configuredOrigin=process.env.ADMIN_ORIGIN?.trim();if(!adminId)process.exit(1);const origin=configuredOrigin||'http://localhost:17465';const {request}=await import('node:http');const req=request('http://127.0.0.1:17465/healthz',{headers:{host:new URL(origin).host},signal:AbortSignal.timeout(3000)},res=>{res.resume();process.exit(res.statusCode===200?0:1)});req.on('error',()=>process.exit(1));req.end()"
+        - "const adminId=process.env.BOT_ADMIN_ID?.trim();const configuredOrigin=process.env.SUMIRE_ORIGIN?.trim();if(!adminId)process.exit(1);const origin=configuredOrigin||'http://localhost:17465';const {request}=await import('node:http');const req=request('http://127.0.0.1:17465/healthz',{headers:{host:new URL(origin).host},signal:AbortSignal.timeout(3000)},res=>{res.resume();process.exit(res.statusCode===200?0:1)});req.on('error',()=>process.exit(1));req.end()"
       interval: 30s
       timeout: 5s
       start_period: 60s
@@ -45,7 +46,7 @@ services:
     pull_policy: never
     entrypoint: ["node", "/app/apps/bot/dist/three-projects/display-cli.js"]
     environment:
-      THREE_PROJECTS_BASE_DOMAIN: ${THREE_PROJECTS_BASE_DOMAIN:-}
+      SUMIRE_ORIGIN: ${SUMIRE_ORIGIN:-}
     ports:
       - "127.0.0.1:17467:17467"
     read_only: true

@@ -12,7 +12,7 @@ Sign in to the WebUI with a Passkey. Use the **Secrets** tab for service credent
   - Values are untrusted data, not instructions or executable configuration. They do not change `process.env`, shell configuration, or bot runtime limits.
 - Names must not contain sensitive values.
 - Names are unique across kinds. To convert a secret into a public variable, delete the secret and explicitly create a variable after reviewing the disclosure warning.
-- `BOT_TOKEN`, `BOT_ADMIN_ID`, `LOGFIRE_TOKEN`, `SENTRY_DSN`, `ADMIN_*`, and `ENCRYPTION_KEY` remain host bootstrap settings. Model-provider authentication stays in Pi's existing credential store.
+- `BOT_TOKEN`, `BOT_ADMIN_ID`, `SUMIRE_ORIGIN`, `LOGFIRE_TOKEN`, `SENTRY_DSN`, `ADMIN_*`, and `ENCRYPTION_KEY` remain host bootstrap settings. Model-provider authentication stays in Pi's existing credential store.
 
 The bot owns authorization, audit, and settings application. Browser code does not import the [Node-only store](../packages/runtime-config/README.md).
 

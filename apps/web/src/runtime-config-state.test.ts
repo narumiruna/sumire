@@ -109,6 +109,7 @@ describe("runtime management metadata", () => {
       "LOGFIRE_TOKEN",
       "SENTRY_DSN",
       "ADMIN_PORT",
+      "SUMIRE_ORIGIN",
       "ENCRYPTION_KEY",
     ])
       expect(runtimeValueError(name, "variable", "x")).not.toBe("")

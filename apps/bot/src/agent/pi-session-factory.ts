@@ -212,7 +212,7 @@ export async function createPiSessionFactory(
           available: Boolean(control.projects),
           reason: control.projects
             ? "Three.js project publishing is configured for authorized private chats."
-            : "Requires a dedicated THREE_PROJECTS_BASE_DOMAIN and isolated workers.",
+            : "Requires an HTTPS SUMIRE_ORIGIN with a DNS hostname and isolated workers.",
         },
         ...Object.fromEntries(
           threeSceneToolNames.map((name) => [
@@ -221,7 +221,7 @@ export async function createPiSessionFactory(
               available: Boolean(sceneStore),
               reason: sceneStore
                 ? "The scene store and HTTPS public origin are configured."
-                : "Requires the scene store and an HTTPS ADMIN_ORIGIN.",
+                : "Requires the scene store and an HTTPS SUMIRE_ORIGIN.",
             },
           ]),
         ),

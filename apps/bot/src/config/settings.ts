@@ -23,13 +23,20 @@ const optionalTelegramUserId = z.preprocess(
 
 export const vmBackendSchema = optionalString.pipe(z.literal("qemu").default("qemu"))
 
+export const sumireOriginSchema = optionalString.transform((value) => {
+  if (!value) return undefined
+  const url = URL.parse(value)
+  if (!url || url.protocol !== "https:" || url.origin !== value || url.username || url.password)
+    throw new Error("SUMIRE_ORIGIN must be an HTTPS origin without a trailing slash")
+  return { origin: url.origin, baseDomain: validateThreeProjectBaseDomain(url.hostname) }
+})
+
 const environmentSchema = z.object({
   BOT_TOKEN: z.string().default(""),
   BOT_ADMIN_ID: optionalTelegramUserId,
   BOT_VM_BACKEND: vmBackendSchema,
   LOGFIRE_TOKEN: optionalString,
-  ADMIN_ORIGIN: optionalString,
-  THREE_PROJECTS_BASE_DOMAIN: optionalString,
+  SUMIRE_ORIGIN: sumireOriginSchema,
   ADMIN_PORT: z.unknown().optional(),
   ADMIN_HOST: optionalString.transform((value) => value ?? "127.0.0.1"),
 })
@@ -85,10 +92,6 @@ export interface Settings {
   morselTimeoutSeconds: number
 }
 
-function siteSuffix(host: string): string {
-  return host.toLowerCase().replace(/\.$/u, "").split(".").slice(-2).join(".")
-}
-
 export function loadSettings(
   environment: NodeJS.ProcessEnv = process.env,
   projectRoot = process.cwd(),
@@ -98,34 +101,15 @@ export function loadSettings(
   const root = path.resolve(projectRoot)
   if (!parsed.BOT_ADMIN_ID) throw new Error("BOT_ADMIN_ID is required")
   const port = z.coerce.number().int().min(1).max(65535).default(17465).parse(parsed.ADMIN_PORT)
-  const origin = new URL(parsed.ADMIN_ORIGIN ?? `http://localhost:${port}`)
-  if (
-    (parsed.ADMIN_ORIGIN &&
-      (origin.protocol !== "https:" || origin.origin !== parsed.ADMIN_ORIGIN)) ||
-    origin.username ||
-    origin.password
-  )
-    throw new Error("ADMIN_ORIGIN must be an HTTPS origin without a trailing slash")
   const admin: AdminConfig = {
-    origin: origin.origin,
+    origin: parsed.SUMIRE_ORIGIN?.origin ?? new URL(`http://localhost:${port}`).origin,
     port,
     host: parsed.ADMIN_HOST,
     assets: path.join(root, "apps/web/dist"),
   }
-  const threeProjectsBaseDomain = parsed.THREE_PROJECTS_BASE_DOMAIN
-    ? validateThreeProjectBaseDomain(parsed.THREE_PROJECTS_BASE_DOMAIN)
-    : undefined
-  // Conservatively reject a shared final two-label suffix, even under a multi-label registry.
-  if (
-    threeProjectsBaseDomain &&
-    siteSuffix(threeProjectsBaseDomain) === siteSuffix(origin.hostname)
-  )
-    throw new Error(
-      "THREE_PROJECTS_BASE_DOMAIN must not share the administration site's DNS suffix",
-    )
   return {
     admin,
-    ...(threeProjectsBaseDomain ? { threeProjectsBaseDomain } : {}),
+    ...(parsed.SUMIRE_ORIGIN ? { threeProjectsBaseDomain: parsed.SUMIRE_ORIGIN.baseDomain } : {}),
     projectRoot: root,
     botWorkdir: path.resolve(workdir),
     botToken: parsed.BOT_TOKEN,

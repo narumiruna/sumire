@@ -10,6 +10,7 @@ import type { InlineKeyboardMarkup, Update } from "grammy/types"
 import { afterEach, expect, it, vi } from "vitest"
 import { McpAdmin } from "../src/admin/mcp.js"
 import { ChatSessionRegistry } from "../src/agent/session-registry.js"
+import { loadSettings, sumireOriginSchema } from "../src/config/settings.js"
 import { createTelegramAgentBot } from "../src/telegram/bot.js"
 import { ThreeProjectStore } from "../src/three-projects/store.js"
 import { threeProjectToolName } from "../src/three-projects/types.js"
@@ -23,7 +24,7 @@ const chat = { id: 123, type: "private", first_name: "Creator" } as const
 const user = { id: chat.id, is_bot: false, first_name: "Creator" } as const
 const owner = { userId: user.id, chatId: chat.id }
 const botInfo = createTelegramBotInfo()
-const baseDomain = "showcase.test"
+const SUMIRE_ORIGIN = "https://sumire.example.test:8443"
 const close: Array<() => Promise<void> | void> = []
 afterEach(async () => {
   for (const stop of close.splice(0).reverse()) await stop()
@@ -51,7 +52,10 @@ function image({ width, height }: { width: number; height: number }) {
 }
 
 it("publishes only the confirmed build, updates the same site by reply, and withdraws all assets", async () => {
-  const pi = await createPiFixture()
+  const { admin, threeProjectsBaseDomain } = loadSettings({ BOT_ADMIN_ID: "7", SUMIRE_ORIGIN })
+  const displayOrigin = sumireOriginSchema.parse(SUMIRE_ORIGIN)
+  if (!threeProjectsBaseDomain || !displayOrigin) throw new Error("Missing project domain")
+  const pi = await createPiFixture({ admin, threeProjectsBaseDomain })
   close.push(pi.cleanup)
   const control = new TestAdminStore(
     path.join(pi.root, "projects-admin.sqlite"),
@@ -70,10 +74,10 @@ it("publishes only the confirmed build, updates the same site by reply, and with
     database: path.join(pi.root, "projects.sqlite"),
     drafts: path.join(pi.root, "projects-drafts"),
     publicPath,
-    baseDomain,
+    baseDomain: threeProjectsBaseDomain,
   })
   close.push(() => store.close())
-  const display = createThreeProjectDisplay({ publicPath, baseDomain })
+  const display = createThreeProjectDisplay({ publicPath, baseDomain: displayOrigin.baseDomain })
   display.listen(0, "127.0.0.1")
   await once(display, "listening")
   close.push(
@@ -151,14 +155,18 @@ it("publishes only the confirmed build, updates the same site by reply, and with
   const buttons: Array<{ data: string; id: number }> = []
   let id = 500
   let sequence = 0
+  let publication: string | undefined
   let failReceipt = false
   const transport: Transformer = async (_previous, method, payload) => {
     const data = payload as Record<string, unknown>
     const messageId = typeof data.message_id === "number" ? data.message_id : id++
     const text = telegramPayloadText(payload) ?? ""
-    if (failReceipt && method === "sendMessage" && text.startsWith("作品已發布：")) {
-      failReceipt = false
-      throw new Error("Synthetic Telegram delivery failure")
+    if (method === "sendMessage" && text.startsWith("作品已發布：")) {
+      if (failReceipt) {
+        failReceipt = false
+        throw new Error("Synthetic Telegram delivery failure")
+      }
+      publication = text
     }
     const markup = data.reply_markup as InlineKeyboardMarkup | undefined
     const button = markup?.inline_keyboard[0]?.[0]
@@ -223,7 +231,7 @@ it("publishes only the confirmed build, updates the same site by reply, and with
   const first = await submit()
   const target = store.target(owner, first.id)
   if (!target) throw new Error("Project is not bound to its preview")
-  const host = `${target.projectId}.${baseDomain}`
+  const host = `${target.projectId}.sumire.example.test`
   expect(await get(host, "/")).toMatchObject({ status: 404 })
   await click(first, first.id + 9000)
   expect(await get(host, "/")).toMatchObject({ status: 404 })
@@ -236,7 +244,9 @@ it("publishes only the confirmed build, updates the same site by reply, and with
   })
   expect(buttons.some(({ data }) => data.startsWith("three:withdraw:"))).toBe(false)
   await click(first)
+  expect(await get("sumire.example.test", "/")).toMatchObject({ status: 404 })
   expect(await get(host, "/")).toMatchObject({ status: 302, redirect: "/v/1/index.html" })
+  expect(publication).toContain(`https://${host}/`)
   const firstPublication = buttons.at(-1)
   if (!firstPublication) throw new Error("Missing publication notice")
   text = "updated"

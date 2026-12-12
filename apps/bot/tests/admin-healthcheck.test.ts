@@ -48,10 +48,10 @@ async function endpoint(expectedHost: string, status = 200) {
 describe("Compose admin healthcheck", () => {
   it.each([
     {},
-    { BOT_ADMIN_ID: "", ADMIN_ORIGIN: "" },
+    { BOT_ADMIN_ID: "", SUMIRE_ORIGIN: "" },
     { BOT_ADMIN_ID: "   " },
-    { ADMIN_ORIGIN: "   " },
-    { BOT_ADMIN_ID: " \t ", ADMIN_ORIGIN: " \t " },
+    { SUMIRE_ORIGIN: "   " },
+    { BOT_ADMIN_ID: " \t ", SUMIRE_ORIGIN: " \t " },
   ])(
     "fails the probe when required administrator configuration is missing: %j",
     async (environment) => {
@@ -64,8 +64,8 @@ describe("Compose admin healthcheck", () => {
 
   it.each([
     { BOT_ADMIN_ID: "42" },
-    { BOT_ADMIN_ID: " 42 ", ADMIN_ORIGIN: "   " },
-    { BOT_ADMIN_ID: "42", ADMIN_ORIGIN: " https://admin.example.test " },
+    { BOT_ADMIN_ID: " 42 ", SUMIRE_ORIGIN: "   " },
+    { BOT_ADMIN_ID: "42", SUMIRE_ORIGIN: " https://admin.example.test " },
   ])("sends the Web UI Host header on the wire: %j", async (environment) => {
     const config = loadSettings(environment).admin
     if (!config) throw new Error("Expected admin configuration")

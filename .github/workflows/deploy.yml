@@ -30,8 +30,7 @@ jobs:
           ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
           BOT_ADMIN_ID: ${{ vars.BOT_ADMIN_ID }}
           BOT_VM_BACKEND: ${{ vars.BOT_VM_BACKEND || 'qemu' }}
-          ADMIN_ORIGIN: ${{ vars.ADMIN_ORIGIN }}
-          THREE_PROJECTS_BASE_DOMAIN: ${{ vars.THREE_PROJECTS_BASE_DOMAIN }}
+          SUMIRE_ORIGIN: ${{ vars.SUMIRE_ORIGIN }}
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
           LOGFIRE_TOKEN: ${{ secrets.LOGFIRE_TOKEN }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
@@ -44,8 +43,7 @@ jobs:
             "ENCRYPTION_KEY=${ENCRYPTION_KEY}" \
             "BOT_ADMIN_ID=${BOT_ADMIN_ID}" \
             "BOT_VM_BACKEND=${BOT_VM_BACKEND}" \
-            "ADMIN_ORIGIN=${ADMIN_ORIGIN}" \
-            "THREE_PROJECTS_BASE_DOMAIN=${THREE_PROJECTS_BASE_DOMAIN}" \
+            "SUMIRE_ORIGIN=${SUMIRE_ORIGIN}" \
             "FIRECRAWL_API_KEY=${FIRECRAWL_API_KEY}" \
             "LOGFIRE_TOKEN=${LOGFIRE_TOKEN}" \
             "SENTRY_DSN=${SENTRY_DSN}" \
@@ -54,9 +52,9 @@ jobs:
 
       - name: Deploy TypeScript bot with Docker Compose
         env:
-          THREE_PROJECTS_BASE_DOMAIN: ${{ vars.THREE_PROJECTS_BASE_DOMAIN }}
+          SUMIRE_ORIGIN: ${{ vars.SUMIRE_ORIGIN }}
         run: |
-          if [ -n "$THREE_PROJECTS_BASE_DOMAIN" ]; then
+          if [[ "$SUMIRE_ORIGIN" =~ [^[:space:]] ]]; then
             export COMPOSE_PROFILES=three-projects
           else
             unset COMPOSE_PROFILES

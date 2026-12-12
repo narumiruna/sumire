@@ -108,6 +108,8 @@ describe("Three.js public display", () => {
     expect(entry.headers["cross-origin-opener-policy"]).toBe("same-origin")
     expect(entry.headers["x-frame-options"]).toBe("DENY")
     expect(entry.headers["permissions-policy"]).toContain("camera=()")
+    expect(entry.headers["permissions-policy"]).toContain("publickey-credentials-create=()")
+    expect(entry.headers["permissions-policy"]).toContain("publickey-credentials-get=()")
     expect(entry.headers["x-content-type-options"]).toBe("nosniff")
     expect(entry.headers["cache-control"]).toBe("no-store")
     expect(entry.body).toEqual(files("first")[0]?.bytes)
