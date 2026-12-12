@@ -30,24 +30,43 @@
   margin: 0;
   color: var(--ink-muted);
 }
-/* Shared administration frame, promoted from the approved chat design. */
-.admin-shell {
-  --chat-ink: #111514;
-  --chat-muted: #666b68;
-  --chat-green: #24553e;
-  --chat-border: #d4d6d4;
-  --chat-bg: #fafaf9;
-}
 .admin-shell > main {
   display: flex;
   flex-direction: column;
-  background: var(--chat-bg);
-  color: var(--chat-ink);
+  background: var(--surface-main);
+  color: var(--ink);
 }
 .admin-shell > main > .workspace-header {
-  order: 0;
-  margin: 0;
-  padding-bottom: 0;
+  display: flex;
+  align-items: center;
+  min-height: 86px;
+  margin: 0 0 18px;
+  padding: 0 0 0 24px;
+  gap: 0;
+  border-radius: 16px;
+  background: var(--garden-deep);
+}
+.admin-shell > main > .workspace-header .page-header__copy {
+  display: flex;
+  flex: 0 1 auto;
+  padding-block: 10px;
+}
+/* Reserve the artwork for the space after the title, including when the title wraps. */
+.admin-shell > main > .workspace-header::after {
+  content: "";
+  flex: 1 0 76px;
+  align-self: stretch;
+  max-width: 465px;
+  margin-inline-start: auto;
+  border-radius: 0 16px 16px 0;
+  background:
+    linear-gradient(to right, var(--garden-deep), transparent min(64px, 36%)),
+    url("./assets/garden-branch.svg") 65% center / cover no-repeat;
+  pointer-events: none;
+}
+.admin-shell > main > .workspace-header .page-header__actions {
+  position: absolute;
+  right: 20px;
 }
 .admin-shell > main > .editor-panel {
   order: 2;
@@ -68,12 +87,13 @@
   font-size: 30px;
   line-height: 1.4;
   letter-spacing: -0.6px;
-  font-weight: 750;
-  color: var(--chat-ink);
+  font-weight: 680;
+  color: var(--surface-main);
+  overflow-wrap: anywhere;
 }
 .saved-settings-details > summary {
   font-size: 16px;
-  color: var(--chat-muted);
+  color: var(--ink-muted);
 }
 .language-selector {
   display: flex;
@@ -100,9 +120,6 @@
 .sidebar .language-selector {
   margin-block: 12px;
 }
-.session-card > .language-selector {
-  align-self: flex-end;
-}
 @media (max-width: 650px) {
   .sidebar .language-selector {
     grid-column: 1 / -1;
@@ -118,8 +135,6 @@
     min-height: 56px;
     padding: 8px 16px;
     column-gap: 14px;
-    background: var(--chat-bg);
-    border-color: var(--chat-border);
   }
   .admin-shell .sidebar .mobile-menu {
     order: -1;
@@ -166,9 +181,6 @@
   }
   .admin-shell > main {
     padding: 14px 16px calc(var(--changes-bar-height, 0px) + 24px);
-  }
-  .admin-shell .workspace-header .page-header__actions {
-    align-self: center;
   }
 }
 @media (max-width: 650px) {
@@ -217,31 +229,19 @@
   }
 }
 
-/* One neutral/forest palette for every page, dialog and signed-out surface. */
-.radix-themes {
-  --surface-main: #fafaf9;
-  --surface-sidebar: #fafaf9;
-  --surface-line: #d4d6d4;
-  --ink: #111514;
-  --ink-muted: #666b68;
-  --forest: #24553e;
-  --forest-dark: #173c2b;
-  --gray-2: #f6f7f5;
-  --gray-3: #eef2ed;
-  --gray-4: #e4ebe2;
-  --gray-7: #b7beb7;
-  --gray-8: #879087;
-  --gray-9: #717a73;
-  --sand-2: #fafaf9;
-  --teal-3: #edf4eb;
-  --teal-4: #e1eddf;
-  --teal-7: #a3bba4;
-  --teal-8: #658769;
-  --teal-a8: #658769;
-  --font-size-4: 1.25rem;
+.radix-themes
+  :is(.rt-BaseDialogContent, .rt-PopoverContent, .rt-DropdownMenuContent, .rt-SelectContent) {
+  background-color: var(--surface-main);
+  color: var(--ink);
 }
-body {
-  background: #fafaf9;
+.radix-themes .rt-BaseDialogContent {
+  border-radius: 14px;
+}
+.radix-themes .rt-BaseDialogContent > .rt-Heading {
+  color: var(--garden-deep);
+}
+:is(.rt-BaseDialogContent, .rt-PopoverContent, .issues-mcp-dialog) .rt-Button {
+  border-radius: 8px;
 }
 .admin-shell main {
   margin: 0;
@@ -251,20 +251,6 @@ body {
 }
 .admin-shell .sidebar {
   border-color: var(--surface-line);
-}
-.admin-shell .sidebar a {
-  border-radius: 10px;
-  color: var(--ink-muted);
-}
-.admin-shell .sidebar a[aria-current="page"] {
-  color: var(--forest);
-  background: var(--teal-3);
-}
-.admin-shell .sidebar a svg {
-  color: var(--forest);
-}
-.admin-shell > main > .workspace-header {
-  margin-bottom: 18px;
 }
 .admin-shell .page-header__description {
   margin-top: 4px;
@@ -276,10 +262,6 @@ body {
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
-}
-.admin-shell .page-header__actions > .rt-Button {
-  width: 44px;
-  padding-inline: 0;
 }
 .admin-shell :is(.rt-Button, .rt-SelectTrigger, .rt-TextFieldRoot, .rt-TextArea) {
   border-radius: 10px;
@@ -313,7 +295,7 @@ body {
   border: 1px solid var(--surface-line);
   border-radius: 12px;
   background: #fff;
-  box-shadow: none;
+  box-shadow: 0 2px 5px #213e2305;
 }
 .admin-shell .settings-section {
   gap: 12px;
@@ -322,6 +304,7 @@ body {
 .admin-shell .settings-section__intro .rt-Heading,
 .admin-shell .skill-identity .rt-Heading,
 .admin-shell .runtime-entry-name {
+  color: var(--garden-deep);
   font-size: 20px;
   line-height: 1.4;
 }
@@ -400,8 +383,6 @@ body {
   border-radius: 10px;
 }
 .admin-shell .durable-inspector {
-  --durable-panel: #f6f7f5;
-  --durable-muted: #59645c;
   font-size: 16px;
 }
 .admin-shell
@@ -419,12 +400,6 @@ body {
 }
 .admin-shell .durable-view-navigation {
   border-radius: 10px;
-}
-.session-card {
-  padding: 24px;
-  border: 1px solid var(--surface-line);
-  border-radius: 12px;
-  background: #fff;
 }
 
 /* Provider directory: local status and saved references, never invented uptime. */
@@ -501,7 +476,17 @@ body {
     padding: 16px 16px calc(var(--changes-bar-height, 0px) + 24px);
   }
   .admin-shell > main > .workspace-header {
+    min-height: 68px;
+    padding-inline-start: 16px;
     margin-bottom: 16px;
+    border-radius: 12px;
+  }
+  .admin-shell > main > .workspace-header::after {
+    flex-basis: 64px;
+    border-radius: 0 12px 12px 0;
+  }
+  .admin-shell > main > .workspace-header .page-header__actions {
+    right: 12px;
   }
   .admin-shell .settings-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -529,12 +514,28 @@ body {
   }
 }
 
-.admin-shell > main > .workspace-header .page-header__actions button {
-  color: var(--chat-green);
+.admin-shell .workspace-header .page-header__actions button {
+  width: 44px;
+  min-height: 44px;
+  padding-inline: 0;
+  border-radius: 50%;
+  color: var(--forest);
+  background: var(--surface-main);
+  box-shadow: 0 1px 6px #182a2250;
 }
-.admin-shell > main > .workspace-header .page-header__actions svg {
-  width: 26px;
-  height: 26px;
+.admin-shell .workspace-header .page-header__actions button:where(:enabled):hover {
+  background: var(--garden-soft);
+}
+.admin-shell .workspace-header .page-header__actions button:disabled {
+  color: var(--ink-muted);
+  background: var(--gray-3);
+}
+.admin-shell .workspace-header .page-header__actions button:focus-visible {
+  outline-offset: -4px;
+}
+.admin-shell .workspace-header .page-header__actions svg {
+  width: 21px;
+  height: 21px;
 }
 .admin-shell .permission-group-toggle > .rt-Text {
   font: inherit;

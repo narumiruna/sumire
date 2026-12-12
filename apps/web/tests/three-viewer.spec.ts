@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url"
 import type { ThreeSceneSpec } from "@narumitw/sumire-contracts/three-scenes"
 import { expect, type Locator, type Page, test } from "@playwright/test"
 import { build } from "vite"
+import { contrast } from "./contrast.js"
 import { gardenPhoto, mountFuji } from "./fixtures/three-scene-examples.js"
 
 const origin = "http://127.0.0.1:17466"
@@ -149,6 +150,8 @@ test("fills the viewport, supports drag and keyboard controls, and reloads edits
   await expect(info).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(panel).toBeVisible()
+  await expect(panel).toHaveCSS("background-color", "rgb(255, 254, 250)")
+  expect((await contrast(page.locator("#view-help"))).text).toBeGreaterThanOrEqual(4.5)
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(title)
   await expect(page.getByText(description, { exact: true })).toBeVisible()
   await expect(page.locator("header img, header strong")).toHaveCount(0)

@@ -354,9 +354,9 @@ function App() {
     return (
       <Suspense
         fallback={
-          <main className="session-screen" role="status">
-            {t("issuesMcp.checkingRequest")}
-          </main>
+          <SessionScreen title={t("issuesMcp.consentTitle")} checking>
+            <Text role="status">{t("issuesMcp.checkingRequest")}</Text>
+          </SessionScreen>
         }
       >
         <IssuesMcpConsent

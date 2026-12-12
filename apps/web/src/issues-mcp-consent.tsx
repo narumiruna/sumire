@@ -1,7 +1,6 @@
 import { Button, Callout, Flex, Text } from "@radix-ui/themes"
 import { useEffect, useRef, useState } from "react"
 import { ApiError, request } from "./api.js"
-import { BrandIcon } from "./brand-icon.js"
 import { t } from "./i18n.js"
 import {
   type IssuesMcpScope,
@@ -9,8 +8,7 @@ import {
   readIssuesMcpRequest,
   validateIssuesMcpRedirect,
 } from "./issues-mcp-oauth.js"
-import { LanguageSelector } from "./language-selector.js"
-import { PageHeader, Panel } from "./surfaces.js"
+import { SessionScreen } from "./session-screen.js"
 
 type Consent = {
   clientName: string
@@ -144,11 +142,8 @@ export default function IssuesMcpConsent({
     kind === "decisionFailed" ||
     kind === "redirectFailed"
   return (
-    <main className="session-screen issues-mcp-consent">
-      <Panel className="session-card">
-        <BrandIcon />
-        <LanguageSelector />
-        <PageHeader title={t("issuesMcp.consentTitle")} />
+    <SessionScreen title={t("issuesMcp.consentTitle")} checking={kind === "loading"}>
+      <Flex direction="column" gap="4" className="issues-mcp-consent">
         {kind === "loading" && <Text role="status">{t("issuesMcp.checkingRequest")}</Text>}
         {kind === "signIn" && (
           <>
@@ -257,7 +252,7 @@ export default function IssuesMcpConsent({
             </Button>
           </>
         )}
-      </Panel>
-    </main>
+      </Flex>
+    </SessionScreen>
   )
 }

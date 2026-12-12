@@ -28,6 +28,12 @@ for (const [width, height, zoom] of [
     test.setTimeout(90000)
     await page.setViewportSize({ width, height })
     const fixture = await adminDesignFixture(page)
+    const menu = page.getByRole("button", { name: /^Sections ·/ })
+    if (width <= 650) await menu.click()
+    const currentLink = page.locator('.sidebar a[aria-current="page"]')
+    await expect(currentLink).toHaveCSS("background-color", "rgb(37, 88, 63)")
+    expect((await contrast(currentLink)).text).toBeGreaterThanOrEqual(4.5)
+    if (width <= 650) await menu.click()
     if (zoom === 2)
       await page.evaluate(() => {
         document.documentElement.style.zoom = "2"
@@ -42,9 +48,18 @@ for (const [width, height, zoom] of [
       await expect(heading).toHaveCSS("font-size", width <= 360 ? "28px" : "30px")
       await expect(page.locator(".admin-shell > main")).toHaveCSS(
         "background-color",
-        "rgb(250, 250, 249)",
+        "rgb(255, 254, 250)",
       )
+      const header = page.locator(".workspace-header")
+      await expect(header).toHaveCSS("background-color", "rgb(32, 78, 59)")
       expect((await contrast(heading)).text).toBeGreaterThanOrEqual(4.5)
+      const refresh = header.getByRole("button")
+      if (await refresh.isVisible()) {
+        const title = await heading.boundingBox()
+        const action = await refresh.boundingBox()
+        if (!title || !action) throw new Error("Missing header controls")
+        expect(title.x + title.width).toBeLessThanOrEqual(action.x)
+      }
       await expect(page.locator(".changes-bar")).toHaveCount(0)
       await expect(page.locator(".settings-saved-toast")).toHaveCount(0)
       if (section === "Durable") await expect(page.locator(".durable-inspector")).toBeVisible()
