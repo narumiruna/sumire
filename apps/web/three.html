@@ -2,25 +2,33 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="robots" content="noindex, nofollow">
     <meta name="referrer" content="no-referrer">
     <title>3D scene | Sumire</title>
   </head>
   <body>
     <main>
-      <header>
-        <p class="eyebrow">Sumire · Shared 3D scene</p>
-        <h1 id="scene-title">3D scene</h1>
-        <p id="scene-description" hidden></p>
-      </header>
       <div id="scene-viewport" class="viewport">
         <canvas id="scene-view" tabindex="0" aria-label="Interactive 3D view" aria-describedby="scene-description view-help" hidden>
           This browser cannot display the 3D view.
         </canvas>
-        <p id="status" role="status">This scene needs JavaScript to load.</p>
+        <div id="view-message" class="view-message">
+          <header id="scene-metadata">
+            <p class="eyebrow">Sumire · Shared 3D scene</p>
+            <h1 id="scene-title">3D scene</h1>
+            <p id="scene-description" hidden></p>
+          </header>
+          <p id="status" role="status">This scene needs JavaScript to load.</p>
+        </div>
       </div>
-      <div id="view-actions" hidden>
+      <button id="scene-info-button" type="button" aria-label="Scene information" popovertarget="scene-info" hidden>
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 11v5m0-8h.01" />
+        </svg>
+      </button>
+      <section id="scene-info" aria-labelledby="scene-title" popover hidden>
         <div class="buttons">
           <button id="zoom-in" type="button">Zoom in</button>
           <button id="zoom-out" type="button">Zoom out</button>
@@ -28,7 +36,7 @@
           <button id="toggle-motion" type="button" hidden>Play animation</button>
         </div>
         <p id="view-help">Drag or use the arrow keys on the 3D view to orbit. Scroll, pinch, or use + and − to zoom.</p>
-      </div>
+      </section>
     </main>
     <script type="module" src="/src/three-viewer.ts"></script>
   </body>

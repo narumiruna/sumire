@@ -3,6 +3,13 @@
   font-family: system-ui, sans-serif;
   color: #f2f5fa;
   background: #101724;
+  --edge-gap: clamp(0.75rem, 2.5vmin, 1.5rem);
+  --view-top: max(var(--edge-gap), env(safe-area-inset-top));
+  --view-right: max(var(--edge-gap), env(safe-area-inset-right));
+  --view-bottom: max(var(--edge-gap), env(safe-area-inset-bottom));
+  --view-left: max(var(--edge-gap), env(safe-area-inset-left));
+  --info-button-size: 2.75rem;
+  --info-top: calc(var(--view-top) + var(--info-button-size) + 0.5rem);
 }
 
 body {
@@ -10,20 +17,48 @@ body {
 }
 
 main {
-  box-sizing: border-box;
-  max-inline-size: 74rem;
-  margin-inline: auto;
-  padding: clamp(0.75rem, 3vw, 2rem);
+  position: fixed;
+  inset: 0;
+}
+
+.viewport {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+canvas {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+canvas:active {
+  cursor: grabbing;
+}
+
+canvas:focus-visible {
+  outline-offset: -3px;
+}
+
+.view-message {
+  max-inline-size: min(36rem, calc(100% - var(--view-left) - var(--view-right)));
+  max-block-size: calc(100% - var(--view-top) - var(--view-bottom));
+  overflow: auto;
+  text-align: center;
 }
 
 header {
-  margin-block-end: 1rem;
   overflow-wrap: anywhere;
 }
 
 h1 {
   margin-block: 0.25rem 0;
-  font-size: clamp(1.5rem, 5vw, 2.5rem);
+  font-size: 1.5rem;
   line-height: 1.15;
 }
 
@@ -44,47 +79,63 @@ h1 {
   white-space: pre-wrap;
 }
 
-.viewport {
-  position: relative;
-  display: grid;
-  place-items: center;
-  block-size: clamp(15rem, 62vh, 44rem);
+#status {
+  margin-block: 1rem 0;
+}
+
+#scene-info-button {
+  position: absolute;
+  inset: var(--view-top) var(--view-right) auto auto;
+  inline-size: var(--info-button-size);
+  block-size: var(--info-button-size);
+  padding: 0;
+  border-radius: 50%;
+}
+
+#scene-info-button svg {
+  display: block;
+  margin-inline: auto;
+}
+
+#scene-info {
+  position: fixed;
+  inset: var(--info-top) var(--view-right) auto auto;
+  box-sizing: border-box;
+  inline-size: min(25rem, calc(100% - var(--view-left) - var(--view-right)));
+  max-block-size: calc(100% - var(--info-top) - var(--view-bottom));
+  margin: 0;
+  padding: 1rem;
+  overflow: auto;
+  overscroll-behavior: contain;
   border: 1px solid #65758a;
   border-radius: 0.75rem;
-  background: #1b2535;
+  color: inherit;
+  background: #101724;
+  box-shadow: 0 0.5rem 2rem #0006;
 }
 
-canvas {
-  position: absolute;
-  inset: 0;
-  inline-size: 100%;
-  block-size: 100%;
-  border-radius: inherit;
-  cursor: grab;
-  touch-action: none;
+@media (prefers-reduced-motion: no-preference) {
+  #scene-info {
+    animation: reveal-info 160ms ease-out;
+  }
 }
 
-canvas:active {
-  cursor: grabbing;
-}
-
-#status {
-  margin: 1rem;
-  text-align: center;
-}
-
-#view-actions {
-  margin-block-start: 1rem;
+@keyframes reveal-info {
+  from {
+    opacity: 0;
+    transform: translateY(-0.25rem);
+  }
 }
 
 .buttons {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
+  margin-block-start: 1rem;
 }
 
 button {
-  min-block-size: 2.75rem;
+  min-block-size: var(--info-button-size);
   padding: 0.375rem 0.875rem;
   border: 1px solid #65758a;
   border-radius: 0.5rem;
@@ -106,10 +157,4 @@ button:hover {
 #view-help {
   margin-block: 0.75rem 0;
   font-size: 0.875rem;
-}
-
-@media (max-width: 36rem) {
-  .viewport {
-    block-size: clamp(15rem, 100vw, 30rem);
-  }
 }
