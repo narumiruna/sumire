@@ -162,7 +162,6 @@ function renderScene(data: ThreeSceneSpec, context: WebGL2RenderingContext) {
   const distance = camera.position.distanceTo(target)
   const controls = new OrbitControls(camera, canvas)
   controls.target.copy(target)
-  controls.enablePan = false
   controls.minDistance = distance / 20
   controls.maxDistance = distance * 10
   camera.near = controls.minDistance / 10
@@ -191,18 +190,23 @@ function renderScene(data: ThreeSceneSpec, context: WebGL2RenderingContext) {
   canvas.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return
     const angle = Math.PI / 18
+    const panStep = 24
     switch (event.key) {
       case "ArrowLeft":
-        controls.rotateLeft(angle)
+        if (event.shiftKey) controls.pan(-panStep, 0)
+        else controls.rotateLeft(angle)
         break
       case "ArrowRight":
-        controls.rotateLeft(-angle)
+        if (event.shiftKey) controls.pan(panStep, 0)
+        else controls.rotateLeft(-angle)
         break
       case "ArrowUp":
-        controls.rotateUp(angle)
+        if (event.shiftKey) controls.pan(0, -panStep)
+        else controls.rotateUp(angle)
         break
       case "ArrowDown":
-        controls.rotateUp(-angle)
+        if (event.shiftKey) controls.pan(0, panStep)
+        else controls.rotateUp(-angle)
         break
       case "+":
       case "=":
