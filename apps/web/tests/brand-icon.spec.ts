@@ -47,10 +47,11 @@ for (const setup of [false, true]) {
       page.getByRole("button", { name: setup ? "Register passkey" : "Sign in with passkey" }),
     ).toBeVisible()
 
-    const icon = page.locator(".session-card > .brand-icon")
+    await expect(page.getByText("/admin", { exact: true })).toHaveCount(setup ? 0 : 1)
+    const icon = page.locator(".session-content .brand-icon")
     await expect(icon).toBeVisible()
-    await expect(icon).toHaveCSS("width", "48px")
-    await expect(icon).toHaveCSS("height", "48px")
+    await expect(icon).toHaveCSS("width", "44px")
+    await expect(icon).toHaveCSS("height", "44px")
     await expect
       .poll(() =>
         icon.evaluate(
