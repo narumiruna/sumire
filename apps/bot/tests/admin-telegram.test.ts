@@ -19,7 +19,7 @@ it("observes full private names, partial updates, renames, callbacks, and short-
   } as unknown as ChatSessionRegistry
   const telegram = createTelegramAgentBot(
     loadSettings(
-      { BOT_ADMIN_ID: "42", BOT_TOKEN: "fixture", ADMIN_ORIGIN: "https://admin.example.test" },
+      { BOT_ADMIN_ID: "42", BOT_TOKEN: "fixture", SUMIRE_ORIGIN: "https://admin.example.test" },
       root,
     ),
     sessions,

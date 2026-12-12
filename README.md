@@ -50,13 +50,13 @@ Production coding tools, including CodeMode calls, use disposable Gondolin micro
 
 ### WebUI
 
-See [WebUI setup, passkey login, permissions, and recovery](docs/webui.md). The backend defaults to loopback port `17465`, selected after checking `listenr`. Use `docker compose up -d --build`, then send `/admin` to get the local passkey setup URL. For remote access, set `ADMIN_ORIGIN` and use an existing HTTPS reverse proxy. By default, `compose.yaml` publishes only loopback port `17465`, not port 443.
+See [WebUI setup, passkey login, permissions, and recovery](docs/webui.md). The backend defaults to loopback port `17465`, selected after checking `listenr`. Use `docker compose up -d --build`, then send `/admin` to get the local passkey setup URL. For remote access, set `SUMIRE_ORIGIN` and use an existing HTTPS reverse proxy. By default, `compose.yaml` publishes only loopback port `17465`, not port 443.
 
 Set the bot model and thinking level once in **Providers & models**. Review **Tool permissions** (including MCP servers) and **Skills** before approving access. All approved, unpaused Telegram chats use these settings. Sessions, histories, workspaces, and MCP connections stay separate. The bot does not choose a model from credentials or old sessions.
 
 Use **Chats** to approve, pause, resume, or revoke access by Telegram ID. Alternatively, send `/allow` in a private chat or group to request access. The administrator opens the returned link, signs in with a Passkey, and explicitly approves the displayed chat. Confirming a paused chat resumes it. Localhost links must open on the Sumire host. The database controls chat access; environment allowlists do not grant access.
 
-For opt-in hosting of interactive Three.js projects, see [Three.js project publishing](docs/webui.md#threejs-project-publishing). It uses a separate display domain and does not change the JSON scene viewer.
+[Interactive Three.js projects](docs/webui.md#threejs-project-publishing) use subdomains of the `SUMIRE_ORIGIN` hostname. Publishing requires wildcard DNS, TLS, and the separate display service. The JSON scene viewer stays at `/three/<id>`.
 
 For coding agents, see [Issues MCP setup](docs/issues-mcp.md) to read feedback and screenshots, or manage issues with OAuth write access.
 

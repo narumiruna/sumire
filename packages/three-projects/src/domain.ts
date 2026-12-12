@@ -9,6 +9,8 @@ export function validateThreeProjectBaseDomain(input: string): string {
     !labels.every((label) => dnsLabel.test(label)) ||
     !/[a-z]/u.test(labels.at(-1) ?? "")
   )
-    throw new Error("THREE_PROJECTS_BASE_DOMAIN must be a DNS name without a wildcard or scheme")
+    throw new Error(
+      "The Three.js project base domain must be a DNS name without a wildcard or scheme",
+    )
   return domain
 }

@@ -81,6 +81,8 @@ describe("loadSettings", () => {
   })
 
   it.each([
+    "ADMIN_ORIGIN",
+    "THREE_PROJECTS_BASE_DOMAIN",
     "BOT_WHITELIST",
     "BOT_WORKDIR",
     "BOT_MCP_CONFIG_PATH",
@@ -114,25 +116,19 @@ describe("loadSettings", () => {
     }
   })
 
-  it("leaves project publishing off until an independent display domain is configured", () => {
-    expect(loadSettings().threeProjectsBaseDomain).toBeUndefined()
-    const ADMIN_ORIGIN = "https://manage.example.com"
-    expect(
-      loadSettings({ ADMIN_ORIGIN, THREE_PROJECTS_BASE_DOMAIN: " SHOWCASE.example.net " })
-        .threeProjectsBaseDomain,
-    ).toBe("showcase.example.net")
-    for (const THREE_PROJECTS_BASE_DOMAIN of [
-      "view.example.com",
-      "*.example.net",
-      "https://example.net",
-      "example.net:443",
-      "example.net.",
-      "example.net/site",
-      "127.0.0.1",
-    ])
-      expect(() => loadSettings({ ADMIN_ORIGIN, THREE_PROJECTS_BASE_DOMAIN })).toThrow(
-        /THREE_PROJECTS_BASE_DOMAIN/,
-      )
+  it("derives the project domain from the public origin without the WebUI port", () => {
+    const settings = loadSettings({ SUMIRE_ORIGIN: " https://sumire.example.test:8443 " })
+    expect(settings.admin.origin).toBe("https://sumire.example.test:8443")
+    expect(settings.threeProjectsBaseDomain).toBe("sumire.example.test")
+  })
+
+  it.each([
+    "https://*.example.test",
+    "https://127.0.0.1",
+    "https://[::1]",
+    "https://example.test.",
+  ])("rejects an origin without a valid project DNS name: %s", (SUMIRE_ORIGIN) => {
+    expect(() => loadSettings({ SUMIRE_ORIGIN })).toThrow(/DNS name/)
   })
 
   it("keeps Docker workdir separate from application-owned resources", () => {
@@ -154,8 +150,7 @@ describe("loadSettings", () => {
       "BOT_TOKEN",
       "BOT_ADMIN_ID",
       "BOT_VM_BACKEND",
-      "ADMIN_ORIGIN",
-      "THREE_PROJECTS_BASE_DOMAIN",
+      "SUMIRE_ORIGIN",
       "ADMIN_HOST",
       "ADMIN_PORT",
       "ENCRYPTION_KEY",
@@ -180,7 +175,8 @@ describe("loadSettings", () => {
 
   it("uses localhost for WebUI setup when only BOT_ADMIN_ID is set", () => {
     for (const origin of [undefined, "", "   "]) {
-      const settings = loadSettings({ BOT_ADMIN_ID: "42", ADMIN_ORIGIN: origin })
+      const settings = loadSettings({ BOT_ADMIN_ID: "42", SUMIRE_ORIGIN: origin })
+      expect(settings.threeProjectsBaseDomain).toBeUndefined()
       expect(settings.admin).toMatchObject({
         host: "127.0.0.1",
         port: 17465,
@@ -197,12 +193,12 @@ describe("loadSettings", () => {
   it("accepts an explicit HTTPS origin with Telegram bootstrap settings", () => {
     const bootstrap = {
       BOT_ADMIN_ID: "42",
-      ADMIN_ORIGIN: "https://admin.example.test",
+      SUMIRE_ORIGIN: "https://admin.example.test",
     }
     expect(loadSettings(bootstrap).admin).toMatchObject({
       host: "127.0.0.1",
       port: 17465,
-      origin: bootstrap.ADMIN_ORIGIN,
+      origin: bootstrap.SUMIRE_ORIGIN,
     })
     for (const host of [undefined, "", "   "])
       expect(loadSettings({ ...bootstrap, ADMIN_HOST: host }).admin?.host).toBe("127.0.0.1")
@@ -213,8 +209,12 @@ describe("loadSettings", () => {
       "http://admin.example.test",
       "https://admin.example.test/",
       "https://user:pass@admin.example.test",
+      "https://admin.example.test/path",
+      "https://admin.example.test?query",
+      "https://admin.example.test#fragment",
+      "invalid",
     ])
-      expect(() => loadSettings({ ...bootstrap, ADMIN_ORIGIN: origin })).toThrow()
+      expect(() => loadSettings({ ...bootstrap, SUMIRE_ORIGIN: origin })).toThrow()
     expect(() => loadSettings({ ...bootstrap, BOT_ADMIN_ID: "" })).toThrow()
     expect(() => loadSettings({ ...bootstrap, ADMIN_PORT: "0" })).toThrow()
   })

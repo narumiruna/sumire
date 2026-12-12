@@ -31,7 +31,7 @@ async function setup(enabled = true, administrator = true) {
         ...(administrator ? { BOT_ADMIN_ID: "42" } : {}),
         ...(enabled
           ? {
-              ADMIN_ORIGIN: "https://admin.example.test",
+              SUMIRE_ORIGIN: "https://admin.example.test",
             }
           : {}),
       },
@@ -156,7 +156,7 @@ it("returns only the ordinary WebUI link after passkey registration", async () =
   })
   expect(store.db.prepare("SELECT * FROM passkey_setup").all()).toEqual([])
 })
-it("sends a local setup URL when ADMIN_ORIGIN is missing without starting a model turn", async () => {
+it("sends a local setup URL when SUMIRE_ORIGIN is missing without starting a model turn", async () => {
   const { telegram, calls, sessions } = await setup(false)
   await telegram.bot.handleUpdate(command())
   expect(calls).toEqual([

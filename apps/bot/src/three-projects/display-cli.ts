@@ -1,10 +1,11 @@
 import { createThreeProjectDisplay } from "@narumitw/sumire-three-projects/display"
+import { sumireOriginSchema } from "../config/settings.js"
 import { threeProjectPublicPath } from "./types.js"
 
-const baseDomain = process.env.THREE_PROJECTS_BASE_DOMAIN
-if (baseDomain) {
+const origin = sumireOriginSchema.parse(process.env.SUMIRE_ORIGIN)
+if (origin) {
   createThreeProjectDisplay({
-    baseDomain,
+    baseDomain: origin.baseDomain,
     publicPath: threeProjectPublicPath,
   }).listen(17467, "0.0.0.0")
 }

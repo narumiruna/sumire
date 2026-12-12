@@ -64,7 +64,7 @@ only clients you trust with these data.
 
 ## Hosting and compatibility
 
-- Set the existing `ADMIN_ORIGIN` to the public HTTPS origin. At the reverse proxy, route
+- Set the existing `SUMIRE_ORIGIN` to the public HTTPS origin. At the reverse proxy, route
   `/mcp/issues`, `/oauth/issues/*`, and the OAuth metadata paths to Sumire alongside the
   existing WebUI. Preserve `Host` and `Authorization`. Keep the backend private. Do not
   log authentication headers, cookies, OAuth request queries, or OAuth response bodies.
