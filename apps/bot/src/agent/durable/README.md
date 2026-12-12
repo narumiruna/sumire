@@ -90,7 +90,9 @@ flowchart TD
 
 ### 3D scene binding
 
-The Telegram adapter records the authenticated sender and topic on the pending delivery. A scene tool requires its own live tool slot and one placed input with that request ID; a model-supplied actor, a queued steer, or a saved link alone cannot select a scene. Store committed scene references with the exact native answer before transport delivery (including recovery). A reply fork uses that answer binding, not the source conversation's current scene. A private continuation can select one unambiguous scene in its own conversation and topic.
+The Telegram adapter records the authenticated sender and topic on the pending delivery. A scene tool requires its own live tool slot and one placed input with that request ID; a model-supplied actor, a queued steer, or a saved link alone cannot select a scene. Store committed scene references with the exact native answer before transport delivery (including recovery). A reply inherits the exact target's scene when it uses no scene itself. A request that uses a different scene binds its own answer to that scene. A request that uses multiple scenes has no answer binding. Never select the latest scene in the chat. A private continuation can select one unambiguous scene in its own conversation and topic.
+
+When an unanswered delivery leaves the outbox, keep its single scene reference under the sender, topic, and Telegram status ID in the chat session. This reference is not a history checkpoint. A new authorized reply can use the scene without replaying the interrupted task or restoring revoked work. The scene store checks ownership on every access. Reset removes these references.
 
 Scene data and visibility live in the separate `three-scenes.sqlite` state file. A create receipt keyed by the admitted request recovers an already committed publication without giving it another ID. Mutations are unsafe to replay. Delivery acknowledgement does not change the public scene.
 
