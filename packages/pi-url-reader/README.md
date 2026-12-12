@@ -32,7 +32,7 @@ This package was previously `@narumitw/sumire-url-tool` in `packages/url-tool`. 
 
 ## Tool name migration
 
-`read_url_content` replaces `load_public_url`; the old tool name is not registered as an alias. Update direct calls, codemode scripts, and host tool allowlists to the new name. In the bot Web UI, check `read_url_content` in **Tool permissions**, enable it if needed, and remove the old entry. This permission applies to every approved, unpaused chat. Stored permissions are not transferred automatically. Input fields, result fields, and URL safety checks are unchanged. The bundled skill remains named `load-public-url`.
+`read_url_content` replaces `load_public_url`; the old tool name is not registered as an alias. Update direct calls, codemode scripts, and host tool allowlists to the new name. In the bot WebUI, check `read_url_content` in **Tool permissions**, enable it if needed, and remove the old entry. This permission applies to every approved, unpaused chat. Stored permissions are not transferred automatically. Input fields, result fields, and URL safety checks are unchanged. The bundled skill remains named `load-public-url`.
 
 ## Tool contract
 

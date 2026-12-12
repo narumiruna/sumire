@@ -21,4 +21,4 @@ The fix was published as `fix(admin): preserve inspected conversation across tab
 The linked review thread recorded the fix commit and platform resolution. The
 review left no deferred items or clarification requests.
 
-Remote CI status must be checked separately; an in-progress check is not a successful check. See [Inspector API and limits](admin-webui.md#inspection-api-and-limits) for the current read contract.
+Remote CI status must be checked separately; an in-progress check is not a successful check. See [Inspector API and limits](webui.md#inspection-api-and-limits) for the current read contract.

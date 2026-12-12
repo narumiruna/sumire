@@ -5,7 +5,7 @@ and a single bot policy. Interface text supports English,
 Traditional Chinese, and Japanese. Labels and accessible names follow the selected
 language. URL identifiers and policy values stay stable. External data stays
 literal.
-See [interface language selection](../admin-webui.md#interface-language).
+See [interface language selection](../webui.md#interface-language).
 
 ## Shared presentation
 

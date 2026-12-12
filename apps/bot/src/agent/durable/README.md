@@ -157,7 +157,7 @@ Non-failing diagnostics came from unchanged code: a Biome informational template
 
 ## Operations and Verification Limits
 
-The [admin schema v6 migration](../../../../../docs/admin-webui.md#upgrade-to-admin-schema-v6) changes the authorization epoch. Drain work and pending deliveries before upgrading; old work must not resume under new permissions. The per-chat storage layout is unchanged, but session routing upgrades `sumire.session` to version 2. Follow the [native Pi Durable upgrade and recovery procedure](../../../../../docs/pi-durable-native-upgrade.md), including its session-routing operator handoff and metadata-only comparisons. Keep one storage owner, retain the state volume, and never use `docker compose down -v`.
+The [admin schema v6 migration](../../../../../docs/webui.md#upgrade-to-admin-schema-v6) changes the authorization epoch. Drain work and pending deliveries before upgrading; old work must not resume under new permissions. The per-chat storage layout is unchanged, but session routing upgrades `sumire.session` to version 2. Follow the [native Pi Durable upgrade and recovery procedure](../../../../../docs/pi-durable-native-upgrade.md), including its session-routing operator handoff and metadata-only comparisons. Keep one storage owner, retain the state volume, and never use `docker compose down -v`.
 
 Current routing root gates passed as recorded above; historical results are separate. Deployment, live article/main/reply checks, and a controlled restart require separate authorization and remain unverified. Offline fixtures do not establish live provider acceptance, Telegram/Morsel delivery, production-image recovery, or performance.
 

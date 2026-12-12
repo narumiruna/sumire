@@ -91,5 +91,5 @@ coding agent. Use a read grant first.
 To roll back, revoke the grants before downgrading if the same database could later run this
 feature again. A schema-compatible older build ignores the grant tables without deleting
 them. Do not restore an old database just to remove this endpoint. To downgrade across
-[admin schema v6](admin-webui.md#failed-upgrade-or-rollback), restore the older image and
+[admin schema v6](webui.md#failed-upgrade-or-rollback), restore the older image and
 its matching pre-upgrade state together.

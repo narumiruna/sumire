@@ -31,7 +31,7 @@ a match beyond the first 20 rows, and keyboard use in all three languages.
   before resuming a paused chat.
 - Route old chat settings links to this table. Keep message inspection in
   **Conversation logs** and administrative records in **Audit log**. See the
-  [operator guide](../admin-webui.md#manage-chat-access).
+  [operator guide](../webui.md#manage-chat-access).
 
 ## Verification
 

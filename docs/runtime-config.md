@@ -1,13 +1,13 @@
 # Runtime secrets and variables
 
-Sign in to the administration Web UI with a Passkey. Use the **Secrets** tab for service credentials and the **Variables** tab for non-confidential values. Both tabs are under **Secrets & variables** (`?section=Secrets%20%26%20variables` on the configured administration origin).
+Sign in to the WebUI with a Passkey. Use the **Secrets** tab for service credentials and the **Variables** tab for non-confidential values. Both tabs are under **Secrets & variables** (`?section=Secrets%20%26%20variables` on the configured administration origin).
 
 ## Storage and access
 
 - Secrets are encrypted in `.telegramagent/admin.sqlite`. Keep the encryption key in trusted host bootstrap configuration, outside the database.
   - The browser receives names, configured state, update times, and revisions, never saved secret values, hashes, or partial values.
   - A replacement field starts empty. There is no saved-secret reveal, copy, or export action.
-- Variables are literal, non-confidential strings. They are displayed in the Web UI.
+- Variables are literal, non-confidential strings. They are displayed in the WebUI.
   - If you enable `read_variable` in **Tool permissions**, every approved, unpaused chat can read every variable in this installation. Returned values can remain in durable conversation history.
   - Values are untrusted data, not instructions or executable configuration. They do not change `process.env`, shell configuration, or bot runtime limits.
 - Names must not contain sensitive values.
@@ -57,7 +57,7 @@ An existing stored entry named `ENCRYPTION_KEY` remains visible and can be delet
    - Already started operations can complete. Replacing a key does not revoke it at the provider or roll back a publication.
 5. For deletion, remove every saved MCP reference first, including references in disabled entries. Confirm **Delete and apply**. Built-in Morsel/Firecrawl consumers become unavailable when their key is deleted.
 
-After a stale-revision conflict or a lost response, Sumire does not resubmit the write. A lost response or a failed related-data refresh does not prove that the write failed. Select **Reload safe metadata**, discard the draft when prompted, and decide whether to submit a new replacement. The Web UI does not return saved secret values for comparison.
+After a stale-revision conflict or a lost response, Sumire does not resubmit the write. A lost response or a failed related-data refresh does not prove that the write failed. Select **Reload safe metadata**, discard the draft when prompted, and decide whether to submit a new replacement. The WebUI does not return saved secret values for comparison.
 
 Secret drafts stay in component memory, not in browser storage, URLs, the shared policy draft, or review JSON. A successful write, Cancel, confirmed navigation or tab changes, sign-out, and session expiry clear them. Keep request-body logging disabled at ingress.
 
@@ -95,7 +95,7 @@ The production image includes `gh`. The Secrets tab supports **Connect GitHub** 
 
 A settings revision change invalidates an unfinished login. Cancellation, logout, session expiry, and shutdown stop the local flow. Pending authorizations do not resume after restart. Only the administrator session that started the flow can inspect or cancel it. Device codes expire within 15 minutes.
 
-If a response is lost, select **Reload GitHub status**. Completed receipts keep their saved revision for five minutes, subject to a 16-state limit. The Web UI shows a later settings revision separately. If a restart or receipt eviction leaves the result unknown, inspect current safe metadata before taking another action. For **Saved; application failed**, select **Retry application** instead of repeating login or save. Page loads and local status checks never start authorization.
+If a response is lost, select **Reload GitHub status**. Completed receipts keep their saved revision for five minutes, subject to a 16-state limit. The WebUI shows a later settings revision separately. If a restart or receipt eviction leaves the result unknown, inspect current safe metadata before taking another action. For **Saved; application failed**, select **Retry application** instead of repeating login or save. Page loads and local status checks never start authorization.
 
 ### Expiry, refresh, and reset
 
@@ -140,7 +140,7 @@ Production handoff remains external to automated verification:
 
 ## Upgrade and import
 
-Runtime secret storage was added in schema v4, preserving existing policies, Passkeys, administrator sessions, imports, and audit history. The v5 [GitHub mention migration](#migration-and-trust-limits) clears legacy Telegram recipient lists. The [current admin schema, v6](admin-webui.md#upgrade-to-admin-schema-v6), uses one bot policy, can pause approved chats, and invalidates work under the previous authorization epoch. It does not merge Telegram durable databases.
+Runtime secret storage was added in schema v4, preserving existing policies, Passkeys, administrator sessions, imports, and audit history. The v5 [GitHub mention migration](#migration-and-trust-limits) clears legacy Telegram recipient lists. The [current admin schema, v6](webui.md#upgrade-to-admin-schema-v6), uses one bot policy, can pause approved chats, and invalidates work under the previous authorization epoch. It does not merge Telegram durable databases.
 
 1. Stop new work and drain pending tasks and replies before stopping the bot. Prepare the backups described below.
 2. Configure and separately back up `ENCRYPTION_KEY`.
@@ -149,15 +149,15 @@ Runtime secret storage was added in schema v4, preserving existing policies, Pas
    - Existing entries of either kind win. No other environment values are scanned or imported.
    - Restart does not repeat a completed import, even if it imported no values. Deleting a managed value does not restore its legacy environment value.
    - Missing, invalid, or mismatched keys defer import and its marker. Variables created while locked do not prevent later import of absent service-key names.
-4. Review **Audit log → Import reports**, stored entries, shared permissions, and applied status. Complete the [v6 administrator handoff](admin-webui.md#operator-and-administrator-handoff) before resuming traffic.
-5. Add values for other existing MCP references explicitly. Entries skipped by an older completed MCP import are not automatically resurrected; recreate the intended connection through the Web UI.
+4. Review **Audit log → Import reports**, stored entries, shared permissions, and applied status. Complete the [v6 administrator handoff](webui.md#operator-and-administrator-handoff) before resuming traffic.
+5. Add values for other existing MCP references explicitly. Entries skipped by an older completed MCP import are not automatically resurrected; recreate the intended connection through the WebUI.
 6. After explicit live verification by the service account owner, remove legacy service keys from deployment environment settings. They are not runtime fallback sources after upgrade. Revoke obsolete keys at the service when appropriate.
 
 Import source MCP files remain administrator-owned and read-only. Inline MCP credentials remain compatible and masked, but are not automatically moved into the encrypted store. Replace them with stored references manually. This feature does not encrypt the complete database or Pi credential files.
 
 ## Backup, recovery, and rollback
 
-- Before an upgrade, [drain work and deliveries, stop the service, and back up all state together](admin-webui.md#backup-and-recovery). Include the admin database, durable state, pending artifacts, and provider credentials.
+- Before an upgrade, [drain work and deliveries, stop the service, and back up all state together](webui.md#backup-and-recovery). Include the admin database, durable state, pending artifacts, and provider credentials.
 - Keep the master key and bootstrap configuration under restricted access, separately from state backup bundles. A stolen database alone must not include the decryption key.
 - Retain a matched database/key pair and image reference. Test restore with temporary copies before production activation.
 - If the key is wrong or unavailable, keep the store locked and restore the matching key. Never repair this by deleting the complete administration database, bypassing authentication, or restoring environment fallback.
@@ -177,7 +177,7 @@ COMMIT;
 
 Retain variables, policies, Passkeys, administrator sessions, audit history, import markers, and transcripts. The import marker prevents legacy credentials from returning. Provision a new master key through trusted host configuration, restart, and enter replacement service credentials in the authenticated UI.
 
-For rollback, stop ingress and the bot. [Reconcile deliveries and external actions](admin-webui.md#failed-upgrade-or-rollback) before restoring the old image with its matching pre-upgrade state/bootstrap snapshot. Older binaries reject databases newer than their supported schema. Review access and revoke administrator sessions before reopening ingress; old backups can restore revoked permissions or keys. Do not delete volumes or automatically replay interrupted Morsel/MCP side effects.
+For rollback, stop ingress and the bot. [Reconcile deliveries and external actions](webui.md#failed-upgrade-or-rollback) before restoring the old image with its matching pre-upgrade state/bootstrap snapshot. Older binaries reject databases newer than their supported schema. Review access and revoke administrator sessions before reopening ingress; old backups can restore revoked permissions or keys. Do not delete volumes or automatically replay interrupted Morsel/MCP side effects.
 
 ## Verification and deployment handoff
 

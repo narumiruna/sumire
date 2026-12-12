@@ -16,6 +16,6 @@ The tests start a local read-only display server and check that it serves only v
 ## Documentation
 
 - [Worker packaging and offline WebGL smoke test](./resources/README.md)
-- [Enable and operate Sumire project publishing](../../docs/admin-webui.md#threejs-project-publishing)
+- [Enable and operate Sumire project publishing](../../docs/webui.md#threejs-project-publishing)
 
 The bot owns Telegram approvals, the publication database, and the Compose entry point. This package owns the common artifact and public-state formats. Build and render run in separate offline Gondolin guests; the public server reads artifacts but does not execute project code.
