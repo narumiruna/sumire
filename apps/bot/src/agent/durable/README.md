@@ -13,6 +13,7 @@ Start with `../pi-session-factory.ts` for runtime construction and `session.ts` 
 | `codemode.ts` | Host authorization, tool selection, and execution deadlines around native codemode. |
 | `progress.ts` | Durable progress document updates and model-facing progress context. |
 | `three-scenes.ts` | Scene tools scoped to one live Telegram input and its authorized scene binding. |
+| `three-projects.ts` | Build one preview for an identified Telegram sender. Only the Telegram callback can publish it. |
 | `migration.ts` | Legacy codemode store migration, fork restoration, and interrupted-call compatibility. |
 
 ## Ownership and Ordering
@@ -95,6 +96,10 @@ The Telegram adapter records the authenticated sender and topic on the pending d
 When an unanswered delivery leaves the outbox, keep its single scene reference under the sender, topic, and Telegram status ID in the chat session. This reference is not a history checkpoint. A new authorized reply can use the scene without replaying the interrupted task or restoring revoked work. The scene store checks ownership on every access. Reset removes these references.
 
 Scene data and visibility live in the separate `three-scenes.sqlite` state file. A create receipt keyed by the admitted request recovers an already committed publication without giving it another ID. Mutations are unsafe to replay. Delivery acknowledgement does not change the public scene.
+
+### Three.js project replies
+
+The project store binds previews and publication notices to the creator, chat, and forum topic. The durable session links the project ID to the creator's answer checkpoint or interrupted status message. A follow-up can carry that ID through a reply chain without another build. Reset clears these session links, not published projects. The store rechecks ownership and the current revision before a build. Recovery delivers the saved preview in the original topic and never treats a reply as permission to publish.
 
 ### Reasons and Alternatives
 

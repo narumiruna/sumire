@@ -6,6 +6,7 @@ import type { Logger } from "../src/logging.js"
 import {
   deliverThreeProjectPreview,
   registerThreeProjectCallbacks,
+  threeProjectAdmission,
 } from "../src/telegram/three-projects.js"
 import type { ThreeProjectStore } from "../src/three-projects/store.js"
 import type { ProjectOwner } from "../src/three-projects/types.js"
@@ -171,6 +172,26 @@ function fixture() {
   }
 }
 
+it("admits identified group members, not senders hidden behind a chat, bots, or channels", () => {
+  const group = { id: -100, type: "supergroup", title: "Fixture" } as const
+  const message = { message_id: 1, date: 1, chat: group, from: user, text: "Build" }
+  const store = { boundProjectId: vi.fn() }
+  const admit = (data: Parameters<typeof threeProjectAdmission>[0]) =>
+    threeProjectAdmission(data, botInfo.id, store)
+  expect(admit({ ...message, message_thread_id: 44 })).toEqual({ userId: user.id })
+  expect(admit({ ...message, is_topic_message: true, message_thread_id: 44 })).toEqual({
+    userId: user.id,
+    topicId: 44,
+  })
+  expect(admit({ ...message, is_topic_message: true })).toBeUndefined()
+  expect(admit({ ...message, sender_chat: group })).toBeUndefined()
+  expect(admit({ ...message, from: botInfo })).toBeUndefined()
+  expect(admit({ ...message, from: undefined })).toBeUndefined()
+  expect(admit({ ...message, chat: { ...group, type: "channel" } })).toBeUndefined()
+  expect(admit({ ...message, chat: { ...group, id: user.id } })).toBeUndefined()
+  expect(store.boundProjectId).not.toHaveBeenCalled()
+})
+
 describe("Telegram Three.js project preview", () => {
   it("sends two private local PNGs and a fixed disclosure before binding and attaching a button", async () => {
     const f = fixture()
@@ -208,7 +229,7 @@ describe("Telegram Three.js project preview", () => {
     expect(disclosure?.payload.text).not.toContain(untrusted)
     expect(desktop?.payload.caption).toBe("桌面預覽")
     expect(mobile?.payload.caption).toBe("手機預覽")
-    expect(f.store.bindPreview).toHaveBeenCalledExactlyOnceWith(owner, buildId, 102)
+    expect(f.store.bindPreview).toHaveBeenCalledExactlyOnceWith(owner, buildId, 102, [100, 101])
     expect(f.button()).toEqual({ data: previewButton.data, messageId: 102 })
   })
 
@@ -265,7 +286,9 @@ describe("Telegram Three.js project preview", () => {
         f.bot.api,
         botInfo,
       )
-      await expect(f.deliver(foreign)).rejects.toThrow("requires the owner's private chat")
+      await expect(f.deliver(foreign)).rejects.toThrow(
+        "requires the owner's original chat and topic",
+      )
     }
     expect(f.store.preview).not.toHaveBeenCalled()
     expect(f.events).toEqual([])
@@ -287,9 +310,9 @@ describe("Telegram Three.js project preview", () => {
 })
 
 describe("Telegram Three.js project callbacks", () => {
-  it("rejects group, inline, foreign sender, non-owner, bot, and oversized callback updates before reaching the store", async () => {
+  it("rejects channel, inline, foreign sender, non-owner, bot, and oversized callback updates before reaching the store", async () => {
     const f = fixture()
-    await f.click(previewButton, { chat: { id: -100, type: "supergroup", title: "Group" } })
+    await f.click(previewButton, { chat: { id: -100, type: "channel", title: "Channel" } })
     await f.click(previewButton, { inline: true })
     await f.click(previewButton, { author: { ...botInfo, id: botInfo.id + 1 } })
     await f.click(previewButton, { from: { ...user, id: owner.userId + 1 } })

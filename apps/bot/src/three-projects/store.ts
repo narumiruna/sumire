@@ -22,7 +22,7 @@ import {
   threeProjectIdPattern,
   threeProjectLimits,
 } from "@narumitw/sumire-three-projects/types"
-import type { ProjectOwner, ProjectTarget } from "./types.js"
+import { type ProjectOwner, type ProjectTarget, validProjectOwner } from "./types.js"
 
 const draftLifetime = 24 * 60 * 60 * 1000
 const approvalLifetime = 30 * 60 * 1000
@@ -40,6 +40,7 @@ type ProjectRow = {
   id: string
   user_id: number
   chat_id: number
+  topic_id: number
   state: string | null
   latest: string | null
   previous: string | null
@@ -77,6 +78,7 @@ const schema = `
     id TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL,
     chat_id INTEGER NOT NULL,
+    topic_id INTEGER NOT NULL DEFAULT 0,
     state TEXT,
     latest TEXT,
     previous TEXT
@@ -127,8 +129,7 @@ const requireMessage = (value: number) => {
   if (!positiveId(value)) throw new ApprovalError("Invalid Telegram project message")
 }
 const requireOwner = (owner: ProjectOwner) => {
-  if (!positiveId(owner.userId) || owner.chatId !== owner.userId)
-    throw new ApprovalError("Three.js projects require a private Telegram chat")
+  if (!validProjectOwner(owner)) throw new ApprovalError("Invalid Telegram project owner")
 }
 const unavailable = () => new ApprovalError("Three.js project approval is unavailable")
 const savedDraft = ({ id, project_id, revision }: DraftRow) => ({
@@ -152,7 +153,11 @@ export class ThreeProjectStore {
       chmodSync(options.database, 0o600)
       // Intents and receipts must survive loss of the bot process or machine.
       this.#db.exec("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")
-      this.#transaction(() => this.#db.exec(schema))
+      this.#transaction(() => {
+        this.#db.exec(schema)
+        if (!this.#get("SELECT 1 FROM pragma_table_info('projects') WHERE name='topic_id'"))
+          this.#db.exec("ALTER TABLE projects ADD COLUMN topic_id INTEGER NOT NULL DEFAULT 0")
+      })
     } catch (error) {
       this.#db.close()
       throw error
@@ -163,17 +168,24 @@ export class ThreeProjectStore {
     this.#db.close()
   }
 
-  target(owner: ProjectOwner, replyTo?: number): ProjectTarget | undefined {
+  boundProjectId(owner: ProjectOwner, messageId: number): string | undefined {
     requireOwner(owner)
-    if (replyTo === undefined || !positiveId(replyTo)) return undefined
-    const project = this.#get<ProjectRow>(
-      `SELECT p.* FROM bindings b JOIN projects p ON p.id=b.project_id
-       WHERE b.chat_id=? AND b.message_id=? AND p.user_id=?`,
+    if (!positiveId(messageId)) return undefined
+    return this.#get<{ id: string }>(
+      `SELECT p.id FROM bindings b JOIN projects p ON p.id=b.project_id AND p.chat_id=b.chat_id
+       WHERE b.chat_id=? AND b.message_id=? AND p.user_id=? AND p.topic_id=?`,
       owner.chatId,
-      replyTo,
+      messageId,
       owner.userId,
-    )
-    if (!project) return undefined
+      owner.topicId ?? 0,
+    )?.id
+  }
+
+  target(owner: ProjectOwner, reference?: number | string): ProjectTarget | undefined {
+    requireOwner(owner)
+    const id = typeof reference === "number" ? this.boundProjectId(owner, reference) : reference
+    if (!id) return undefined
+    const project = this.#owned(owner, id)
     this.#checkState(project.id, project.state)
     return { projectId: project.id, revision: revision(project.state) }
   }
@@ -192,10 +204,11 @@ export class ThreeProjectStore {
       return this.#transaction(() => {
         const existing = this.#get<DraftRow & { was_new: number }>(
           `SELECT d.* FROM drafts d JOIN projects p ON p.id=d.project_id
-           WHERE d.request=? AND p.user_id=? AND p.chat_id=?`,
+           WHERE d.request=? AND p.user_id=? AND p.chat_id=? AND p.topic_id=?`,
           request,
           owner.userId,
           owner.chatId,
+          owner.topicId ?? 0,
         )
         if (existing) {
           if (
@@ -223,10 +236,11 @@ export class ThreeProjectStore {
           )
             throw new Error("Three.js project limit reached")
           this.#run(
-            "INSERT INTO projects (id,user_id,chat_id) VALUES (?,?,?)",
+            "INSERT INTO projects (id,user_id,chat_id,topic_id) VALUES (?,?,?,?)",
             projectId,
             owner.userId,
             owner.chatId,
+            owner.topicId ?? 0,
           )
         }
         this.#makeDraftRoom(owner, projectId)
@@ -290,7 +304,12 @@ export class ThreeProjectStore {
     }
   }
 
-  bindPreview(owner: ProjectOwner, id: string, messageId: number): string {
+  bindPreview(
+    owner: ProjectOwner,
+    id: string,
+    messageId: number,
+    screenshots: readonly number[] = [],
+  ): string {
     requireOwner(owner)
     requireMessage(messageId)
     return this.#transaction(() => {
@@ -299,6 +318,10 @@ export class ThreeProjectStore {
       if (draft.token) {
         if (draft.message_id !== messageId) throw unavailable()
         return draft.token
+      }
+      for (const screenshot of screenshots) {
+        requireMessage(screenshot)
+        this.#bind(owner, draft.project_id, screenshot, id)
       }
       this.#bind(owner, draft.project_id, messageId, id)
       const token = this.#newToken()
@@ -384,11 +407,12 @@ export class ThreeProjectStore {
     }
     const publication = this.#get<OperationRow>(
       `SELECT o.* FROM operations o JOIN projects p ON p.id=o.project_id
-       WHERE o.withdraw_token=? AND o.bound_message_id=? AND o.done=1 AND p.user_id=? AND p.chat_id=?`,
+       WHERE o.withdraw_token=? AND o.bound_message_id=? AND o.done=1 AND p.user_id=? AND p.chat_id=? AND p.topic_id=?`,
       token,
       messageId,
       owner.userId,
       owner.chatId,
+      owner.topicId ?? 0,
     )
     if (!publication) throw unavailable()
     authorize()
@@ -401,12 +425,10 @@ export class ThreeProjectStore {
     return { url: this.#url(op.project_id) }
   }
 
-  invalidate(owner: ProjectOwner): void {
-    requireOwner(owner)
+  invalidateChat(chatId: number): void {
     this.#run(
-      "UPDATE drafts SET approved=0 WHERE project_id IN (SELECT id FROM projects WHERE user_id=? AND chat_id=?)",
-      owner.userId,
-      owner.chatId,
+      "UPDATE drafts SET approved=0 WHERE project_id IN (SELECT id FROM projects WHERE chat_id=?)",
+      chatId,
     )
   }
 
@@ -430,7 +452,13 @@ export class ThreeProjectStore {
     for (const op of this.#all<OperationRow>("SELECT * FROM operations WHERE done=0")) {
       const project = this.#project(op.project_id)
       try {
-        this.#advance(op, () => authorize({ userId: project.user_id, chatId: project.chat_id }))
+        this.#advance(op, () =>
+          authorize({
+            userId: project.user_id,
+            chatId: project.chat_id,
+            ...(project.topic_id !== 0 ? { topicId: project.topic_id } : {}),
+          }),
+        )
       } catch (error) {
         if (!(error instanceof ApprovalError)) errors.push(error)
       }
@@ -482,10 +510,11 @@ export class ThreeProjectStore {
 
   #owned(owner: ProjectOwner, id: string): ProjectRow {
     const project = this.#get<ProjectRow>(
-      "SELECT * FROM projects WHERE id=? AND user_id=? AND chat_id=?",
+      "SELECT * FROM projects WHERE id=? AND user_id=? AND chat_id=? AND topic_id=?",
       id,
       owner.userId,
       owner.chatId,
+      owner.topicId ?? 0,
     )
     if (!project) throw unavailable()
     return project
@@ -500,10 +529,11 @@ export class ThreeProjectStore {
   #ownedDraft(owner: ProjectOwner, field: "d.id" | "d.token", value: string): DraftRow | undefined {
     if (!threeProjectIdPattern.test(value)) return undefined
     return this.#get<DraftRow>(
-      `SELECT d.* FROM drafts d JOIN projects p ON p.id=d.project_id WHERE ${field}=? AND p.user_id=? AND p.chat_id=?`,
+      `SELECT d.* FROM drafts d JOIN projects p ON p.id=d.project_id WHERE ${field}=? AND p.user_id=? AND p.chat_id=? AND p.topic_id=?`,
       value,
       owner.userId,
       owner.chatId,
+      owner.topicId ?? 0,
     )
   }
 
@@ -516,12 +546,13 @@ export class ThreeProjectStore {
     if (!threeProjectIdPattern.test(token)) throw unavailable()
     const op = this.#get<OperationRow>(
       `SELECT o.* FROM operations o JOIN projects p ON p.id=o.project_id
-       WHERE o.token=? AND o.kind=? AND o.message_id=? AND p.user_id=? AND p.chat_id=?`,
+       WHERE o.token=? AND o.kind=? AND o.message_id=? AND p.user_id=? AND p.chat_id=? AND p.topic_id=?`,
       token,
       kind,
       messageId,
       owner.userId,
       owner.chatId,
+      owner.topicId ?? 0,
     )
     return op
   }

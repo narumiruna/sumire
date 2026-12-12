@@ -211,7 +211,7 @@ export async function createPiSessionFactory(
         [threeProjectToolName]: {
           available: Boolean(control.projects),
           reason: control.projects
-            ? "Three.js project publishing is configured for authorized private chats."
+            ? "Three.js project publishing is configured for authorized private chats and groups."
             : "Requires an HTTPS SUMIRE_ORIGIN with a DNS hostname and isolated workers.",
         },
         ...Object.fromEntries(
@@ -397,7 +397,7 @@ export async function createPiSessionFactory(
           )
         : []
       const projectTools =
-        control.projects && chatId > 0 && control.store.allowsTool(chatId, threeProjectToolName)
+        control.projects && control.store.allowsTool(chatId, threeProjectToolName)
           ? [
               createThreeProjectTool(
                 control.projects.store,

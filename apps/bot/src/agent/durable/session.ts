@@ -741,8 +741,8 @@ export class DurableSession implements SessionHandle {
       context,
     )
     if (entry?.conversationId !== pending.conversationId) return undefined
-    // A status reply can observe settlement before the recovery delivery captures its scene.
-    if (status && pending.sceneAdmission)
+    // A status reply can observe settlement before recovery captures the answer bindings.
+    if (status && (pending.sceneAdmission || pending.projectAdmission))
       await owner.#outbox.captureAnswer(pending.requestId, entryId)
     return checkpointId(entry)
   }

@@ -112,6 +112,15 @@ export const SceneBindingDoc = defineDocFamily({
   initial: (sceneId: string | null) => ({ sceneId }),
 })
 
+export const ProjectBindingDoc = defineDocFamily({
+  checkpointWhen: () => false,
+  kind: "sumire.three-project-answer",
+  version: 1,
+  family: true,
+  scope: "session",
+  initial: (projectId: string) => ({ projectId }),
+})
+
 export const SceneConversationDoc = defineDocFamily({
   checkpointWhen: () => false,
   kind: "sumire.three-scenes",
@@ -160,23 +169,39 @@ async function sceneReferences(tx: Tx, pending: PendingResponse, admission: Scen
   return inherited ? [inherited] : []
 }
 
-// Keep a scene reference, never a synthetic answer checkpoint or a request to replay.
-export async function captureInterruptedScene(tx: Tx, pending: PendingResponse) {
-  const admission = pending.sceneAdmission
+export function projectBindingKey(actor: ProjectAdmission, reference: string | number) {
+  const key = typeof reference === "number" ? `status:${reference}` : reference
+  return `${actor.userId}:${actor.topicId ?? 0}:${key}`
+}
+
+async function captureProjectBinding(tx: Tx, pending: PendingResponse, reference: string | number) {
+  const admission = pending.projectAdmission
+  const projectId = pending.projectPreview?.projectId ?? admission?.projectId
+  if (admission && projectId)
+    await tx.doc(ProjectBindingDoc, projectBindingKey(admission, reference), projectId)
+}
+
+// Keep references, never a synthetic answer checkpoint or a request to replay.
+export async function captureInterruptedBindings(tx: Tx, pending: PendingResponse) {
   const status = pending.delivery.statusMessageId
-  if (!admission || status === undefined || pending.answerEntryId !== undefined) return
+  if (status === undefined || pending.answerEntryId !== undefined) return
+  await captureProjectBinding(tx, pending, status)
+  const admission = pending.sceneAdmission
+  if (!admission) return
   const ids = await sceneReferences(tx, pending, admission)
   if (ids.length === 1 && ids[0])
     (await tx.doc(SceneBindingDoc, sceneStatusKey(admission, status), null)).sceneId = ids[0]
 }
 
-export async function captureSceneAnswer(tx: Tx, pending: PendingResponse, entryId: EntryId) {
+export async function captureAnswerBindings(tx: Tx, pending: PendingResponse, entryId: EntryId) {
+  const key = `${pending.conversationId}:${entryId}`
+  await captureProjectBinding(tx, pending, key)
   const admission = pending.sceneAdmission
   if (!admission) return
   const ids = await sceneReferences(tx, pending, admission)
   if (!ids.length) return
   if (ids.length === 1 && ids[0]) {
-    const scene = await tx.doc(SceneBindingDoc, `${pending.conversationId}:${entryId}`, null)
+    const scene = await tx.doc(SceneBindingDoc, key, null)
     scene.sceneId = ids[0]
   }
   const conversation = await tx.doc(

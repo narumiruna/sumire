@@ -60,6 +60,7 @@ export async function recoverTelegramResponses(
                 return delivered
               }
               try {
+                const topicId = answer.projectPreview?.topicId
                 const recoveryContext = new Context(
                   {
                     update_id: 0,
@@ -71,7 +72,13 @@ export async function recoverTelegramResponses(
                         is_bot: false,
                         first_name: "Recovered sender",
                       },
-                      chat: { id: chatId, type: "private", first_name: "Recovered chat" },
+                      chat:
+                        chatId < 0
+                          ? { id: chatId, type: "supergroup", title: "Recovered group" }
+                          : { id: chatId, type: "private", first_name: "Recovered chat" },
+                      ...(topicId !== undefined
+                        ? { is_topic_message: true, message_thread_id: topicId }
+                        : {}),
                     },
                   },
                   bot.api,
@@ -84,7 +91,7 @@ export async function recoverTelegramResponses(
                   previewMessageId = await deliverThreeProjectPreview(
                     recoveryContext,
                     projects.store,
-                    { userId: answer.projectPreview.userId, chatId },
+                    { userId: answer.projectPreview.userId, chatId, topicId },
                     answer.projectPreview.id,
                     saved.sourceMessageId,
                     isCurrent,

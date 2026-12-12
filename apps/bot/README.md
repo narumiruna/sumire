@@ -326,6 +326,12 @@ Configure an HTTPS `SUMIRE_ORIGIN` and approve `create_three_scene`, `read_three
 
 Links have no automatic expiry. The scene and its visibility persist across restarts and `/reset`; `/reset` removes the conversation's editing context, not the published copy. Sumire validates scene data for its built-in viewer. The viewer does not run generated JavaScript or load external objects, textures, or scripts. It needs WebGL 2 to show the scene. Busy private steering and unattended work without an attributable active input cannot publish or mutate scenes.
 
+## Publish an interactive Three.js project
+
+After [project publishing setup](../../docs/webui.md#threejs-project-publishing), ask Sumire in a private chat or mention it in an approved group. For example: “@your_bot build a Three.js solar system with a speed control.” The bot posts desktop and mobile screenshots in that chat. Group members can see them. Only the creator can confirm publication, edit, or withdraw in the original chat and topic.
+
+Reply to the preview, publication notice, or a later bot answer in the same chain to request a change. Confirm the new preview to keep the same public URL. The group workspace is shared; the publication button uses the saved build, not the current workspace.
+
 ## Telegram message length and Morsel
 
 Short replies and edits use Telegram’s native Rich Message API with sanitized Markdown, including native tables, lists, quotes and code blocks. Telegram performs the rendering; Sumire does not convert Markdown to legacy HTML or split long answers. Sumire includes link targets, nested blocks in expandable quotes, and the inline text of pull quotes in message and reply context. Structured rich mentions can address the bot, but mentions in inline code or preformatted blocks do not. If the bot has no username, rich mentions by user ID and replies to the bot still work. Reply-status comparisons use the same projection of Telegram’s returned and replied blocks.

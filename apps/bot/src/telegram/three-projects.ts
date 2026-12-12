@@ -1,17 +1,65 @@
 import { decodeImage } from "@narumitw/sumire-imagegen"
 import { threeProjectLimits } from "@narumitw/sumire-three-projects/types"
 import { type Bot, type Context, GrammyError, InputFile } from "grammy"
+import type { Message, User } from "grammy/types"
 import type { Logger } from "../logging.js"
 import type { ThreeProjectStore } from "../three-projects/store.js"
-import type { ProjectOwner } from "../three-projects/types.js"
+import {
+  type ProjectAdmission,
+  type ProjectOwner,
+  validProjectOwner,
+} from "../three-projects/types.js"
 import { telegramImageMethod } from "./media-delivery.js"
+import { repliedBotMessageId } from "./messages.js"
 
 type PreviewStore = Pick<ThreeProjectStore, "preview" | "bindPreview">
 type CallbackStore = Pick<ThreeProjectStore, "confirm" | "bindPublication" | "withdraw">
 type Action = "confirm" | "withdraw"
 const callbackPattern = /^three:(confirm|withdraw):([A-Za-z0-9_-]+)$/u
 const noLinkPreview = { link_preview_options: { is_disabled: true } } as const
-const disclosure = "這是私人預覽。確認發布後，作品與所有隨包提供的素材都會公開，任何人都可以存取。"
+const disclosure = "確認發布後，作品與所有隨包提供的素材都會公開，任何人都可以存取。"
+
+function projectOwner(
+  message: Message,
+  sender: User | undefined = message.from,
+): ProjectOwner | undefined {
+  const { chat, sender_chat, is_topic_message, message_thread_id } = message
+  if (!sender || sender.is_bot || sender_chat) return
+  if (chat.type === "private") {
+    if (chat.id !== sender.id) return
+  } else if ((chat.type !== "group" && chat.type !== "supergroup") || chat.id >= 0) return
+  // Ordinary supergroup replies can have a thread ID without belonging to a forum topic.
+  if (is_topic_message && message_thread_id === undefined) return
+  const owner = {
+    chatId: chat.id,
+    userId: sender.id,
+    ...(is_topic_message ? { topicId: message_thread_id } : {}),
+  }
+  return validProjectOwner(owner) ? owner : undefined
+}
+
+export function threeProjectAdmission(
+  message: Message,
+  botId: number,
+  store: Pick<ThreeProjectStore, "boundProjectId">,
+): ProjectAdmission | undefined {
+  const owner = projectOwner(message)
+  if (!owner) return
+  const { userId, topicId } = owner
+  const replyToBotMessageId = repliedBotMessageId(message, botId)
+  const projectId =
+    replyToBotMessageId !== undefined ? store.boundProjectId(owner, replyToBotMessageId) : undefined
+  return {
+    userId,
+    ...(topicId !== undefined ? { topicId } : {}),
+    ...(replyToBotMessageId !== undefined ? { replyToBotMessageId } : {}),
+    ...(projectId ? { projectId } : {}),
+  }
+}
+
+function topicOptions(owner: ProjectOwner) {
+  return owner.topicId === undefined ? {} : { message_thread_id: owner.topicId }
+}
 
 async function attachButton(
   context: Context,
@@ -53,16 +101,15 @@ export async function deliverThreeProjectPreview(
   authorize: (owner: ProjectOwner) => void,
 ): Promise<number | undefined> {
   const chatId = owner.chatId
-  const sender = context.from
+  const actor = context.message && projectOwner(context.message)
   if (
-    context.chat?.type !== "private" ||
-    context.chat.id !== chatId ||
-    owner.userId !== chatId ||
-    sender?.id !== owner.userId ||
-    sender.is_bot ||
-    context.message?.sender_chat
+    !actor ||
+    actor.chatId !== chatId ||
+    actor.userId !== owner.userId ||
+    actor.topicId !== owner.topicId ||
+    context.message?.message_id !== sourceMessageId
   ) {
-    throw new Error("Three.js project preview requires the owner's private chat")
+    throw new Error("Three.js project preview requires the owner's original chat and topic")
   }
   const check = () => {
     if (!isCurrent()) throw new Error("Three.js project preview is no longer current")
@@ -73,6 +120,7 @@ export async function deliverThreeProjectPreview(
   check()
   if (!preview) return
 
+  const screenshots: number[] = []
   let messageId = preview.messageId
   if (messageId === undefined) {
     if (preview.desktop.length + preview.mobile.length > threeProjectLimits.previewBytes)
@@ -89,18 +137,24 @@ export async function deliverThreeProjectPreview(
       return { view, bytes, method: telegramImageMethod({ ...image, byteLength: bytes.length }) }
     })
     const options = {
+      ...topicOptions(owner),
       protect_content: true,
       reply_parameters: { message_id: sourceMessageId, allow_sending_without_reply: true },
     }
     for (const { view, bytes, method } of images) {
       check()
-      await context.api[method](chatId, new InputFile(bytes, `${view}.png`), {
+      const sent = await context.api[method](chatId, new InputFile(bytes, `${view}.png`), {
         ...options,
         caption: view === "desktop" ? "桌面預覽" : "手機預覽",
       })
+      screenshots.push(sent.message_id)
     }
     check()
-    const message = await context.api.sendMessage(chatId, disclosure, {
+    const audience =
+      chatId < 0
+        ? "群組成員都能看到這份預覽。只有建立者可以發布、修改或撤下作品。"
+        : "這是私人預覽。"
+    const message = await context.api.sendMessage(chatId, audience + disclosure, {
       ...options,
       ...noLinkPreview,
     })
@@ -108,7 +162,7 @@ export async function deliverThreeProjectPreview(
   }
 
   check()
-  const token = await store.bindPreview(owner, buildId, messageId)
+  const token = await store.bindPreview(owner, buildId, messageId, screenshots)
   check()
   await attachButton(context, chatId, messageId, "confirm", token)
   check()
@@ -134,22 +188,19 @@ export function registerThreeProjectCallbacks(
         logger.warn("Could not acknowledge Telegram Three.js project callback")
       }
     }
+    const owner = message?.from?.id === context.me.id && projectOwner(message, from)
     if (
       !action ||
       !token ||
       Buffer.byteLength(data) > 64 ||
       !message?.from?.is_bot ||
       message.date === 0 ||
-      message.from.id !== context.me.id ||
-      message.chat.type !== "private" ||
-      from.is_bot ||
-      from.id !== message.chat.id
+      !owner
     ) {
       await answer("此按鈕無效或已過期。", true)
       return
     }
 
-    const owner = { chatId: message.chat.id, userId: from.id }
     const check = () => authorize(owner)
     if (processing.has(owner.chatId)) {
       await answer("正在處理，請稍後再試。")
@@ -171,6 +222,7 @@ export function registerThreeProjectCallbacks(
             `作品已發布：\n${receipt.url}`,
             {
               ...noLinkPreview,
+              ...topicOptions(owner),
               reply_parameters: { message_id: messageId, allow_sending_without_reply: true },
             },
           )
