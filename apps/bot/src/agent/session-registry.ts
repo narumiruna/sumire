@@ -354,16 +354,23 @@ export class ChatSessionRegistry {
     assertCurrent()
     const restoredBranch = restoredCheckpoint !== undefined
     const actor = options.sceneActor
+    const replyId =
+      options.routing === "reply" ? options.replyToMessageId : options.replyToBotMessageId
     const sceneAdmission: SceneAdmission | undefined =
       actor && options.delivery && options.routing !== "article"
         ? {
             userId: actor.userId,
             topicId: actor.topicId,
-            selection: restoredCheckpoint
-              ? { kind: "reply", checkpoint: restoredCheckpoint }
-              : !options.routing && !actor.hasReply
-                ? { kind: "private" }
-                : { kind: "none" },
+            selection:
+              this.#replyTreeEnabled && replyId !== undefined
+                ? {
+                    kind: "reply",
+                    messageId: replyId,
+                    ...(restoredCheckpoint ? { checkpoint: restoredCheckpoint } : {}),
+                  }
+                : !options.routing && !actor.hasReply
+                  ? { kind: "private" }
+                  : { kind: "none" },
           }
         : undefined
     this.logger.info("Pi submission", {

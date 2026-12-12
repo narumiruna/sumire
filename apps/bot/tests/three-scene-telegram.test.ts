@@ -245,9 +245,17 @@ it("publishes from real Telegram routing, updates the same link by reply, surviv
   })
   expect(JSON.parse((await f.call(`${resource}/data`)).body)).toEqual(house)
 
+  f.pi.enqueueAnswer("Which part should I change?")
+  await telegram.bot.handleUpdate(message(11, "Can we change the house?", first?.id))
+  const followUp = delivered.findLast((item) => item.text.includes("Which part"))
+  expect(followUp).toBeDefined()
+  f.pi.enqueueAnswer("What color should the roof be?")
+  await telegram.bot.handleUpdate(message(12, "The roof", followUp?.id))
+  const tail = delivered.findLast((item) => item.text.includes("What color"))
+  expect(tail).toBeDefined()
   f.pi.enqueue("read_three_scene", {}, false)
   f.tool("update_three_scene", { scene: blueHouse, expectedRevision: 1 })
-  await telegram.bot.handleUpdate(message(11, "Make the roof blue", first?.id))
+  await telegram.bot.handleUpdate(message(13, "Make the roof blue", tail?.id))
   expect(f.lastOutput()).toContain(`${origin}${resource}`)
   expect(JSON.parse((await f.call(`${resource}/data`)).body)).toEqual(blueHouse)
   expect(f.scenes.list({}).items).toHaveLength(1)
@@ -334,6 +342,38 @@ it("binds only authorized forks or a single private scene; fails closed without 
     { ...reply, replyToMessageId: 99_999, sceneActor: actor },
     "Reply to the intended",
   )
+  const branch = { ...reply, sceneActor: { ...actor, hasReply: true } }
+  const alternate = await turn(
+    -100,
+    "create_three_scene",
+    { scene: blueHouse },
+    branch,
+    "Anyone with the permanent URL",
+  )
+  await turn(
+    -100,
+    "read_three_scene",
+    {},
+    { ...branch, replyToMessageId: alternate },
+    "blue gable roof",
+  )
+  await turn(-100, "read_three_scene", {}, branch, "red gable roof")
+
+  f.pi.enqueue("read_three_scene", {}, false)
+  const ambiguous = await turn(
+    -100,
+    "create_three_scene",
+    { scene: blueHouse },
+    branch,
+    "Anyone with the permanent URL",
+  )
+  await turn(
+    -100,
+    "read_three_scene",
+    {},
+    { ...branch, replyToMessageId: ambiguous },
+    "Reply to the intended",
+  )
   const privateActor = { userId: 123, topicId: null, hasReply: false }
   const privateOptions = { sceneActor: privateActor }
   await turn(
@@ -371,6 +411,68 @@ it("binds only authorized forks or a single private scene; fails closed without 
     "This scene is not public",
   )
   expect(f.scenes.readOwned(scope, groupScene.id)?.status).toBe("unpublished")
+})
+
+it("keeps the scene on an interrupted progress reply without resuming work under a new policy", async () => {
+  const f = await setup()
+  const submit = (id: number, reply?: number, userId = 7, topicId = 20) =>
+    f.registry.submit(-100, `Scene request ${id}`, {
+      routing: reply ? "reply" : "main",
+      replyToMessageId: reply,
+      sceneActor: { userId, topicId, hasReply: reply !== undefined },
+      delivery: { sourceMessageId: id, statusMessageId: 500 + id, mode: "default" },
+    })
+  f.tool("create_three_scene", { scene: house })
+  const original = await submit(1)
+  if (original.kind !== "completed") throw new Error("Scene missing")
+  await f.registry.recordDelivery(-100, original.checkpoint, [501])
+  const [saved] = f.scenes.list({}).items
+  if (!saved) throw new Error("Scene was not saved")
+
+  const release = f.pi.pauseNextRequest()
+  const before = f.pi.requests.length
+  const interrupted = submit(2, 501).catch(() => undefined)
+  try {
+    await vi.waitFor(() => expect(f.pi.requests).toHaveLength(before + 1))
+    await f.registry.dispose()
+    await interrupted
+    await vi.waitFor(() => expect(f.pi.disconnectedRequests).toBeGreaterThan(0))
+  } finally {
+    release()
+  }
+  const { policy, revision } = f.control.snapshot()
+  f.control.save(policy, revision, "7")
+  f.control.applied(revision + 1, true)
+  await f.restart()
+  const deliver = vi.fn(async () => true)
+  await f.registry.recover([-100], deliver)
+  expect(f.pi.requests).toHaveLength(before + 1)
+  expect(deliver).not.toHaveBeenCalled()
+
+  for (const [id, user, topic] of [
+    [3, 8, 20],
+    [4, 7, 21],
+  ] as const) {
+    f.tool("read_three_scene", {})
+    await submit(id, 502, user, topic)
+    expect(f.lastOutput()).toContain("Reply to the intended")
+  }
+  f.pi.enqueueAnswer("Ready to continue.")
+  const tail = await submit(5, 502)
+  if (tail.kind !== "completed") throw new Error("Follow-up missing")
+  await f.registry.recordDelivery(-100, tail.checkpoint, [505])
+  await f.restart()
+  f.tool("update_three_scene", { expectedRevision: 1, scene: blueHouse })
+  await submit(6, 505)
+  expect(f.lastOutput()).toContain(saved.id)
+  expect(f.scenes.readOwned({ userId: 7, chatId: -100, topicId: 20 }, saved.id)?.spec).toEqual(
+    blueHouse,
+  )
+  expect(deliver).not.toHaveBeenCalled()
+  await f.registry.reset(-100)
+  f.tool("read_three_scene", {})
+  await submit(7, 502)
+  expect(f.lastOutput()).toContain("Reply to the intended")
 })
 
 it("keeps one publication through a repeated create and recovery of an unacknowledged answer", async () => {

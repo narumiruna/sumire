@@ -3,12 +3,7 @@ import { threeSceneSpecSchema, threeSceneUrl } from "@narumitw/sumire-contracts/
 import { z } from "zod"
 import { type SceneRecord, type SceneStore, SceneStoreError } from "../../scenes/store.js"
 import { livePendingRequest } from "./live-pending.js"
-import {
-  type PendingResponse,
-  SceneAnswerDoc,
-  SceneConversationDoc,
-  sceneTopicKey,
-} from "./state.js"
+import { type PendingResponse, replySceneId, SceneConversationDoc, sceneTopicKey } from "./state.js"
 
 const create = "create_three_scene"
 const read = "read_three_scene"
@@ -25,8 +20,6 @@ async function selectedScene(tx: Tx, pending: PendingResponse) {
   const admission = pending.sceneAdmission
   if (!admission) return undefined
   const selection = admission.selection
-  if (selection.kind === "reply")
-    return (await tx.doc(SceneAnswerDoc, selection.checkpoint, null)).sceneId ?? undefined
   if (selection.kind === "private") {
     const { sceneIds } = await tx.doc(
       SceneConversationDoc,
@@ -36,7 +29,7 @@ async function selectedScene(tx: Tx, pending: PendingResponse) {
     )
     return sceneIds.length === 1 ? sceneIds[0] : undefined
   }
-  return undefined
+  return replySceneId(tx, admission)
 }
 
 function shareId(origin: string, link: string) {
@@ -70,7 +63,7 @@ const actions = [
     name: read,
     input: readArgs,
     description:
-      "Get the latest saved scene and revision before changing it. Uses the authorized scene on the exact Telegram reply or a single scene in the current private continuation. A pasted link cannot select a scene to edit.",
+      "Get the latest saved scene and revision before changing it. For follow-ups, try this first: a reply to a later answer or interrupted progress message in the same Telegram thread can still select the original scene. A private continuation can select a single scene. A pasted link cannot select a scene to edit.",
   },
   {
     name: update,
@@ -86,7 +79,9 @@ const actions = [
 ] as const
 
 const unavailable = () =>
-  failure("Reply to the intended Sumire scene message in its original chat and topic.")
+  failure(
+    "Reply to the intended Sumire scene or a linked follow-up in its original chat and topic.",
+  )
 
 function failure(text: string) {
   return { output: [{ type: "text" as const, text }], isError: true as const }

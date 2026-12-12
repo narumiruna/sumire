@@ -143,9 +143,7 @@ export class DurableSession implements SessionHandle {
           await (await options.harness.conversation(record.id, context))?.abort(context)
         cursor = page.next
       } while (cursor)
-      await options.harness.commit(async (tx) => {
-        ;(await tx.doc(OutboxDoc)).pending = []
-      }, context)
+      await new DurableOutbox(options.harness).clear()
       options.logger.warn("Durable pending work cancelled because authorization changed", {
         "event.name": "pi.authorization.pending_cancelled",
         ...(options.chatId === undefined ? {} : { "telegram.chat_id": options.chatId }),
@@ -737,8 +735,16 @@ export class DurableSession implements SessionHandle {
           ? settled.answer
           : undefined
     if (entryId === undefined) return undefined
-    const entry = await this.harness.commit((tx) => tx.entry(entryId), context)
-    return entry?.conversationId === pending.conversationId ? checkpointId(entry) : undefined
+    const status = pending.delivery.statusMessageId === messageId
+    const entry = await this.harness.commit(
+      (tx) => (status ? tx.entry(AssistantEntry, entryId) : tx.entry(entryId)),
+      context,
+    )
+    if (entry?.conversationId !== pending.conversationId) return undefined
+    // A status reply can observe settlement before the recovery delivery captures its scene.
+    if (status && pending.sceneAdmission)
+      await owner.#outbox.captureAnswer(pending.requestId, entryId)
+    return checkpointId(entry)
   }
 
   private resumePendingAdmissions(): void {
