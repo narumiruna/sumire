@@ -101,7 +101,6 @@ for (const width of [1448, 768, 390, 320]) {
     await expect(navigation.getByRole("link")).toHaveText([
       "Chats",
       "Conversation logs",
-      "Shared defaults",
       "Providers & models",
       "Tool permissions",
       "Skills",
@@ -110,6 +109,7 @@ for (const width of [1448, 768, 390, 320]) {
       "GitHub mentions",
       "Schedule",
       "Issues",
+      "3D scenes",
       "Audit log",
     ])
     await expect(navigation.locator("a > svg")).toHaveCount(12)

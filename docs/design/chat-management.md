@@ -1,19 +1,37 @@
-# Chat management mobile redesign
+# Chat access table
 
-The chat directory follows the supplied mobile reference.
+**Chats** manages access only. Use one semantic table on desktop and narrow
+screens. Its columns are name with full Telegram ID, type, access status, and
+actions. Identify headers with `scope`, allow horizontal scrolling when needed,
+and keep IDs and actions readable. Do not substitute cards or a detail editor.
+
+Build the rows from approved private users, groups, and channels, including
+paused chats and pending access changes. Deduplicate and sort by numeric ID.
+The directory supplies names and types, never authorization. Fetch up to ten
+100-record pages. Keep ID-only rows usable when metadata is missing or a read
+fails, and offer retry. Search by name or complete ID before paging the
+filtered rows in groups of 20.
 
 ## Visual validation
 
-Responsive layouts were checked in Chromium using synthetic, intercepted API
-responses. No production chat data, screenshots or image attachments are included
-in this pull request.
+Check narrow and wide layouts with synthetic API responses, never production
+chat data. Test the empty list, an unnamed ID, a failed metadata page and retry,
+a match beyond the first 20 rows, and keyboard use in all three languages.
 
 ## Interaction and safety
 
-- An enabled badge reports saved access, not a verified model response.
-- Compact action surfaces retain 44px button hit boxes; keyboard menus, native
-  modified-link navigation, directory focus/scroll restoration and hidden-section
-  cleanup remain covered by browser tests.
+- Put a labelled ID input above the table. **Review approval** stages one ID
+  and opens policy review. Each row has pause or resume, revoke, and undo
+  actions as applicable. Include the full ID in each action's accessible name.
+- Keep keyboard focus visible and announce changes without moving focus
+  unnecessarily. Show saved and draft access separately. Access is not proof
+  of a working model. Changes use **Review and save changes**, not row writes.
+- A saved revocation removes the row and any pause marker, not the directory
+  record or conversation history. A separate `/allow` confirmation must warn
+  before resuming a paused chat.
+- Route old chat settings links to this table. Keep message inspection in
+  **Conversation logs** and administrative records in **Audit log**. See the
+  [operator guide](../admin-webui.md#manage-chat-access).
 
 ## Verification
 
@@ -23,8 +41,10 @@ npm run lint
 npm run typecheck
 npm run build
 npm test --workspaces --if-present -- --maxWorkers=2 --testTimeout=20000
-npm run test:browser --workspace @narumitw/sumire-admin -- tests/chat-cards.spec.ts --workers=2
+npm run test:browser --workspace @narumitw/sumire-admin -- --workers=2
 ```
+
+The results below predate the access table and do not verify the current UI.
 
 All 3,270 workspace unit tests passed with bounded concurrency and a 20s per-test
 limit. The default 5s test limit timed out on unrelated filesystem-heavy bot tests

@@ -1,65 +1,55 @@
-import { describe, expect, expectTypeOf, it } from "vitest"
-import type { z } from "zod"
+import { describe, expect, it } from "vitest"
 import {
   effectivePolicy,
-  inherited,
   initialPolicy,
+  isChatAllowed,
+  isChatApproved,
   POLICY_MAX_NAMES,
   policySchema,
-  selectionSchema,
   validateReferences,
 } from "../src/index.js"
 
 describe("shared policy", () => {
-  it("starts with a valid deny-all policy and independent defaults", () => {
+  it("starts denied with independent lists and no model fallback", () => {
     const policy = initialPolicy()
     expect(policySchema.parse(policy)).toEqual(policy)
-    expect(effectivePolicy(policy, 42).enabled).toBe(false)
-    expect(effectivePolicy(policy, -100).enabled).toBe(false)
-    policy.defaults.tools?.push("read")
-    expect(initialPolicy().defaults.tools).toEqual([])
-    expect(inherited.tools).toBeNull()
-    expect(policy.skills).toEqual([])
-    expect(policy.defaults.skills).toEqual([])
+    expect(isChatAllowed(policy, 42)).toBe(false)
+    expect(isChatAllowed(policy, -100)).toBe(false)
+    policy.tools.push("read")
     policy.skills.push("review")
-    policy.defaults.skills?.push("review")
-    expect(initialPolicy().skills).toEqual([])
-    expect(initialPolicy().defaults.skills).toEqual([])
-    expect(inherited.skills).toBeNull()
-    expect(policy.githubNotifications).toEqual({ allowedUsernames: [] })
+    policy.models.push("fixture/test")
     policy.githubNotifications.allowedUsernames.push("octocat")
-    expect(initialPolicy().githubNotifications.allowedUsernames).toEqual([])
+    expect(effectivePolicy(policy)).toEqual({
+      tools: ["read"],
+      skills: ["review"],
+      servers: [],
+      models: ["fixture/test"],
+      model: null,
+      thinking: "off",
+    })
+    expect(initialPolicy()).toMatchObject({
+      tools: [],
+      skills: [],
+      models: [],
+      githubNotifications: { allowedUsernames: [] },
+    })
   })
 
-  it("parses old policies and literal selections with safe skills defaults", () => {
-    const oldSelection = {
-      tools: null,
-      servers: null,
-      models: null,
-      model: null,
-      thinking: null,
-    } satisfies z.input<typeof selectionSchema>
-    expect(selectionSchema.parse(oldSelection)).toEqual(inherited)
-    expectTypeOf<z.output<typeof selectionSchema>["skills"]>().toEqualTypeOf<string[] | null>()
-    const oldPolicy = {
-      tools: [],
-      servers: [],
-      models: [],
-      defaults: oldSelection,
-      privateUsers: [42],
-      groups: [],
-      chats: { "42": { ...oldSelection, enabled: true } },
-      providers: [],
-    } satisfies z.input<typeof policySchema>
-    const parsed = policySchema.parse(oldPolicy)
-    expect(parsed.skills).toEqual([])
-    expect(parsed.githubNotifications).toEqual({ allowedUsernames: [] })
-    parsed.githubNotifications.allowedUsernames.push("octocat")
-    expect(policySchema.parse(oldPolicy).githubNotifications.allowedUsernames).toEqual([])
-    expect(parsed.defaults.skills).toBeNull()
-    expect(parsed.chats["42"]?.skills).toBeNull()
-    expect(effectivePolicy(parsed, 42).skills).toEqual([])
-    expect(() => validateReferences(parsed)).not.toThrow()
+  it("rejects legacy settings and malformed access state", () => {
+    for (const patch of [
+      { defaults: {} },
+      { chats: {} },
+      { chats: { "42": { enabled: false } } },
+      { thinking: null },
+      { pausedChatIds: [43] },
+      { pausedChatIds: [42, 42] },
+      { pausedChatIds: [0] },
+      { pausedChatIds: undefined },
+    ]) {
+      expect(
+        policySchema.safeParse({ ...initialPolicy(), privateUsers: [42], ...patch }).success,
+      ).toBe(false)
+    }
   })
 
   it("validates and normalizes GitHub mention authors without accepting legacy Telegram IDs", () => {
@@ -112,36 +102,6 @@ describe("shared policy", () => {
     ).toEqual(["octocat", "a-1", "9", "a".repeat(39)])
   })
 
-  it("intersects skills with global availability and distinguishes inheritance from empty", () => {
-    const policy = initialPolicy()
-    policy.skills = ["review", "release"]
-    policy.defaults.skills = ["review"]
-    policy.chats["42"] = { ...inherited, enabled: true }
-    expect(effectivePolicy(policy, 42)).toMatchObject({
-      skills: ["review"],
-      sources: { skills: "default" },
-    })
-    policy.chats["42"].skills = []
-    expect(effectivePolicy(policy, 42)).toMatchObject({
-      skills: [],
-      sources: { skills: "chat" },
-    })
-    policy.chats["42"].skills = ["release", "unknown"]
-    expect(effectivePolicy(policy, 42).skills).toEqual(["release"])
-    expect(() => validateReferences(policy)).toThrow(
-      "Chats → 42: skills selection exceeds global availability: unknown",
-    )
-    policy.chats["42"].skills = null
-    policy.defaults.skills = ["unknown"]
-    expect(effectivePolicy(policy, 42).skills).toEqual([])
-    expect(() => validateReferences(policy)).toThrow(
-      "Defaults: skills selection exceeds global availability: unknown",
-    )
-    policy.defaults.skills = null
-    expect(effectivePolicy(policy, 42).skills).toEqual([])
-    expect(() => validateReferences(policy)).not.toThrow()
-  })
-
   it("validates skill names, duplicates, and list capacity", () => {
     for (const skills of [
       [""],
@@ -150,44 +110,34 @@ describe("shared policy", () => {
       Array.from({ length: POLICY_MAX_NAMES + 1 }, (_, i) => `skill-${i}`),
     ]) {
       expect(policySchema.safeParse({ ...initialPolicy(), skills }).success).toBe(false)
-      expect(selectionSchema.safeParse({ ...inherited, skills }).success).toBe(false)
     }
   })
 
-  it("preserves inheritance, explicit empty lists, global ceilings, and sources", () => {
-    const policy = initialPolicy()
-    policy.privateUsers = [42]
-    policy.tools = ["read"]
-    policy.defaults.tools = ["read"]
-    expect(effectivePolicy(policy, 42)).toMatchObject({
-      enabled: true,
+  it("keeps approvals and pauses separate from shared capabilities", () => {
+    const policy = policySchema.parse({
+      ...initialPolicy(),
+      privateUsers: [42],
+      groups: [-100],
       tools: ["read"],
-      sources: { tools: "default" },
+      skills: ["review"],
     })
-    policy.chats["42"] = { ...inherited, enabled: true, tools: [] }
-    expect(effectivePolicy(policy, 42)).toMatchObject({ tools: [], sources: { tools: "chat" } })
-    policy.chats["42"].tools = ["bash"]
-    expect(effectivePolicy(policy, 42).tools).toEqual([])
-    expect(() => validateReferences(policy)).toThrow("global availability")
-  })
-
-  it("requires access grants and honors disabled chat overrides", () => {
-    const policy = initialPolicy()
-    policy.chats["42"] = { ...inherited, enabled: true }
-    expect(effectivePolicy(policy, 42).enabled).toBe(false)
-    policy.groups = [-100]
-    expect(effectivePolicy(policy, -100).enabled).toBe(true)
-    policy.chats["-100"] = { ...inherited, enabled: false }
-    expect(effectivePolicy(policy, -100).enabled).toBe(false)
+    const shared = effectivePolicy(policy)
+    expect(isChatAllowed(policy, 42)).toBe(true)
+    expect(isChatAllowed(policy, -100)).toBe(true)
+    policy.pausedChatIds.push(-100)
+    expect(isChatApproved(policy, -100)).toBe(true)
+    expect(isChatAllowed(policy, -100)).toBe(false)
+    expect(isChatAllowed(policy, 42)).toBe(true)
+    expect(isChatApproved(policy, 43)).toBe(false)
+    expect(effectivePolicy(policy)).toEqual(shared)
   })
 
   it("filters disabled providers and rejects referenced disabled providers", () => {
     const policy = initialPolicy()
     policy.models = ["fixture/model"]
-    policy.defaults.models = ["fixture/model"]
-    policy.defaults.model = "fixture/model"
+    policy.model = "fixture/model"
     policy.providers = [{ id: "fixture", enabled: false, models: [] }]
-    expect(effectivePolicy(policy, 42)).toMatchObject({ models: [], model: null })
+    expect(effectivePolicy(policy)).toMatchObject({ models: [], model: null })
     expect(() => validateReferences(policy)).toThrow("Provider is still referenced")
   })
 
@@ -198,8 +148,8 @@ describe("shared policy", () => {
       false,
     )
     const policy = initialPolicy()
-    policy.defaults.model = "fixture/unknown"
+    policy.model = "fixture/unknown"
     expect(() => validateReferences(policy)).toThrow("Allowed models")
-    expect(() => validateReferences(policy)).toThrow("default model in Shared defaults")
+    expect(effectivePolicy(policy).model).toBeNull()
   })
 })

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { setLocale } from "./i18n.js"
 import {
+  focusEditor,
   navigationHref,
   type Page,
   pageLabel,
@@ -19,7 +20,6 @@ afterEach(() => setLocale("en"))
 const taskLabels = {
   Chats: "Chats",
   Durable: "Conversation logs",
-  Defaults: "Shared defaults",
   "Tool permissions": "Tool permissions",
   Skills: "Skills",
   "MCP connections": "MCP servers",
@@ -63,22 +63,22 @@ describe("admin navigation", () => {
   it("has a distinct localized title for every stable page identifier", () => {
     expect(Object.keys(pageTitles)).toEqual([...pages])
     expect(new Set(Object.values(pageTitles)).size).toBe(pages.length)
-    expect(pageTitle("Defaults")).toBe("Shared defaults")
     expect(pageTitle("Model Providers")).toBe("Providers & models")
     expect(pageTitle("Tool permissions")).toBe("Tool permissions")
   })
 
   it.each([
-    ["en", "Chats", "Shared defaults"],
-    ["zh-TW", "聊天管理", "共用設定"],
-    ["ja", "チャット", "共通の既定値"],
-  ] as const)("translates labels without changing routes in %s", (locale, chats, defaults) => {
+    ["en", "Chats", "Providers & models"],
+    ["zh-TW", "聊天管理", "模型供應商"],
+    ["ja", "チャット", "プロバイダーとモデル"],
+  ] as const)("translates labels without changing routes in %s", (locale, chats, providers) => {
     setLocale(locale)
     const html = renderNavigation()
     expect(pageTitle("Chats")).toBe(chats)
-    expect(pageTitle("Defaults")).toBe(defaults)
+    expect(pageTitle("Model Providers")).toBe(providers)
     expect(html).toContain(`<span>${chats}</span>`)
-    expect(html).toContain("section=Defaults")
+    expect(html).not.toContain("section=Defaults")
+    expect(html).toContain("section=Model+Providers")
     expect(html).toContain("section=Durable")
   })
 
@@ -89,7 +89,6 @@ describe("admin navigation", () => {
     const orderedPages: Page[] = [
       "Chats",
       "Durable",
-      "Defaults",
       "Model Providers",
       "Tool permissions",
       "Skills",
@@ -153,6 +152,32 @@ describe("admin navigation", () => {
       expect(navigationHref("Chats", chat, url)).toBe("/?section=Chats")
     }
   })
+  it("keeps the chat ID for access management on legacy chat settings links", () => {
+    expect(
+      readNavigation(
+        new URL("https://example.com/admin?section=Chats&chat=-100#chat-policy-enabled"),
+      ),
+    ).toEqual({ page: "Chats", chat: "-100" })
+  })
+  it("keeps keyboard focus on the model section when a review picker is disabled", () => {
+    const section = { focus: vi.fn(), scrollIntoView: vi.fn() }
+    const picker = {
+      checkVisibility: () => true,
+      matches: (selector: string) => selector === ":disabled",
+      parentElement: { closest: () => section },
+      focus: vi.fn(),
+    }
+    vi.stubGlobal("HTMLDetailsElement", class {})
+    vi.stubGlobal("document", { querySelector: () => picker })
+    try {
+      focusEditor("#bot-thinking-selection")
+      expect(section.focus).toHaveBeenCalledWith({ preventScroll: true })
+      expect(section.scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "instant" })
+      expect(picker.focus).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
   it("merges legacy Access links into Chats while preserving the selected chat", () => {
     const url = new URL("https://example.com/admin?section=Access&chat=-100&existing=1")
     expect(readNavigation(url)).toEqual({ page: "Chats", chat: "-100" })
@@ -165,7 +190,7 @@ describe("admin navigation", () => {
     expect(pendingEditors.access.target).toEqual({ page: "Chats", selector: "#access-id-input" })
     const source = new URL("https://example.com/admin?section=Chats&chat=42#chat-access-management")
     expect(navigationHref("Chats", "42", new URL(source))).toContain("#chat-access-management")
-    expect(navigationHref("Defaults", "42", new URL(source))).not.toContain("#")
+    expect(navigationHref("Model Providers", "42", new URL(source))).not.toContain("#")
   })
   it("maps legacy Tools / MCP links to tool permissions", () => {
     expect(readNavigation(new URL("https://example.com/?section=Tools+%2F+MCP&chat=42"))).toEqual({
@@ -190,6 +215,11 @@ describe("admin navigation", () => {
     })
   })
   it("accepts the normalized provider label while retaining old links", () => {
+    expect(
+      readNavigation(
+        new URL("https://example.com/?section=Defaults&chat=42#default-model-selection"),
+      ),
+    ).toEqual({ page: "Model Providers", chat: "42" })
     expect(readNavigation(new URL("https://example.com/?section=Model+providers"))).toEqual({
       page: "Model Providers",
       chat: "",
@@ -233,6 +263,8 @@ describe("admin navigation", () => {
   it("removes known section targets only when their destination changes", () => {
     for (const [page, anchor] of [
       ["Model Providers", "model-availability"],
+      ["Model Providers", "bot-model-settings"],
+      ["Chats", "access-id-input"],
       ["Tool permissions", "default-tool-permissions"],
     ] as const) {
       const source = new URL(
@@ -240,7 +272,7 @@ describe("admin navigation", () => {
       )
       const same = new URL(navigationHref(page, "42", new URL(source)), source)
       expect(same.hash).toBe(`#${anchor}`)
-      const changed = new URL(navigationHref("Defaults", "42", new URL(source)), source)
+      const changed = new URL(navigationHref("Skills", "42", new URL(source)), source)
       expect(changed.hash).toBe("")
       expect(changed.searchParams.get("existing")).toBe("1")
       expect(changed.searchParams.get("chat")).toBe("42")

@@ -6,19 +6,22 @@ import {
   SpeakerLoudIcon,
 } from "@radix-ui/react-icons"
 import { Button, Code, Flex, Heading, Text, TextField } from "@radix-ui/themes"
-import { type ReactNode, type Ref, useEffect, useId, useState } from "react"
-import { ApiError, request } from "./api.js"
+import { useEffect, useId, useState } from "react"
+import { ApiError, type Policy, request } from "./api.js"
 import { t } from "./i18n.js"
 import { countText } from "./status-text.js"
 import { Prose } from "./surfaces.js"
 
+export function observedName(chat?: Chat) {
+  const name = chat?.name?.trim()
+  return name && name !== String(chat?.id) ? name : ""
+}
+
 export function chatName(chat: Chat) {
-  const name = chat.name?.trim()
-  return name && name !== String(chat.id)
-    ? name
-    : chat.type
-      ? t("chat.unnamedType", { type: chat.type })
-      : t("chat.unnamed")
+  return (
+    observedName(chat) ||
+    (chat.type ? t("chat.unnamedType", { type: chat.type }) : t("chat.unnamed"))
+  )
 }
 
 export type SelectedChatMetadata = { chat?: Chat; loading: boolean; error: string }
@@ -36,6 +39,57 @@ function readError(error: unknown) {
 }
 
 type MetadataError = ReturnType<typeof readError> | ""
+
+/** Access is defined by policy. The directory can only supply display metadata. */
+export function useChatMetadata(
+  active: boolean,
+  revision: number,
+  saved: Policy,
+  onExpired: () => void,
+) {
+  const [attempt, setAttempt] = useState(0)
+  const [result, setResult] = useState<{
+    metadata: Map<number, Chat>
+    error: MetadataError
+  }>()
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A manual refresh replaces saved even when revision is unchanged. Retry also starts a new read.
+  useEffect(() => {
+    setResult(undefined)
+    if (!active) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const metadata = new Map<number, Chat>()
+    async function load() {
+      try {
+        for (let offset = 0; offset < 1000; offset += 100) {
+          const page = await request<Chat[]>(
+            directoryPath(offset),
+            undefined,
+            undefined,
+            "GET",
+            signal,
+          )
+          if (signal.aborted) return
+          for (const chat of page) metadata.set(chat.id, chat)
+          if (page.length < 100) break
+        }
+        setResult({ metadata, error: "" })
+      } catch (error) {
+        if (signal.aborted) return
+        if (error instanceof ApiError && error.status === 401) return onExpired()
+        setResult({ metadata, error: readError(error) })
+      }
+    }
+    void load()
+    return () => controller.abort()
+  }, [active, revision, saved, attempt, onExpired])
+  return {
+    metadata: result?.metadata,
+    loading: active && !result,
+    error: result?.error ? t(result.error) : "",
+    retry: () => setAttempt((value) => value + 1),
+  }
+}
 
 export function useChatDirectory(enabled: boolean, chat: string, onExpired: () => void) {
   const [page, setPage] = useState({ offset: 0, query: "" })
@@ -127,36 +181,14 @@ export function ChatSelector({
   directory,
   chat,
   onSelect,
-  searchRef,
-  filters,
-  visibleChats = directory.chats,
-  badge,
-  actions,
-  footer,
   title = t("chat.find"),
-  summary,
-  columns,
 }: {
   directory: ChatDirectory
   chat: string
   onSelect(chat: string): void
-  searchRef?: Ref<HTMLInputElement>
-  filters?: ReactNode
-  visibleChats?: Chat[]
-  badge?(chat: Chat): ReactNode
-  actions?(chat: Chat): ReactNode
-  footer?: ReactNode
   title?: string | null
-  summary?: ReactNode
-  columns?: {
-    model(chat: Chat): ReactNode
-    issues(chat: Chat): ReactNode
-    copyId(chat: Chat): ReactNode
-    href(chat: Chat): string
-  }
 }) {
   const searchId = useId()
-  const ChatControl = columns ? "a" : "button"
   return (
     <>
       <div className="directory-header">
@@ -173,7 +205,6 @@ export function ChatSelector({
             </Text>
             <TextField.Root
               id={searchId}
-              ref={searchRef}
               value={directory.query}
               maxLength={128}
               onChange={(event) => directory.setQuery(event.target.value)}
@@ -186,8 +217,7 @@ export function ChatSelector({
           </label>
         </div>
         <details className="directory-options">
-          <summary>{filters ? t("chat.filtersSearchScope") : t("chat.searchScope")}</summary>
-          {filters}
+          <summary>{t("chat.searchScope")}</summary>
           <Prose size="1" color="gray">
             {t("chat.directoryScope")}
           </Prose>
@@ -206,117 +236,49 @@ export function ChatSelector({
             </>
           ) : !directory.chats.length ? (
             <Text as="p">{directory.query ? t("chat.noSearchMatches") : t("chat.noObserved")}</Text>
-          ) : !visibleChats.length ? (
-            <Text as="p">{t("chat.noFilterMatches")}</Text>
           ) : (
             <Text as="p" size="1" color="gray">
               {t("chat.visibleCount", {
-                visible: visibleChats.length,
+                visible: directory.chats.length,
                 total: countText(directory.chats.length, "chat"),
               })}
             </Text>
           )}
         </div>
-        {summary}
       </div>
       <div className="directory-list-region">
         {!directory.loading && !directory.error && (
-          <>
-            {actions && visibleChats.length > 0 && (
-              <div
-                className="directory-columns"
-                data-management={Boolean(columns)}
-                aria-hidden="true"
-              >
-                <span>{columns ? t("chat.chat") : t("chat.chatId")}</span>
-                <span>{columns ? t("chat.access") : t("chat.accessStatus")}</span>
-                {columns && <span>{t("chat.effectiveModel")}</span>}
-                {columns && <span>{t("chat.configurationIssues")}</span>}
-                <span>{columns ? t("chat.actions") : ""}</span>
-              </div>
-            )}
-            <ul className="chat-list" aria-label={t("chat.onPage")}>
-              {visibleChats.map((value) => (
-                <li
-                  key={value.id}
-                  className={actions ? "directory-row" : undefined}
-                  data-management={Boolean(columns)}
+          <ul className="chat-list" aria-label={t("chat.onPage")}>
+            {directory.chats.map((value) => (
+              <li key={value.id}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="directory-chat"
+                  aria-current={chat === String(value.id) ? "true" : undefined}
+                  aria-label={t("chat.identity", { name: chatName(value), id: value.id })}
+                  onClick={() => onSelect(String(value.id))}
                 >
-                  <div
-                    className={columns ? "directory-identity-cell" : undefined}
-                    style={columns ? undefined : { display: "contents" }}
-                  >
-                    <Button asChild variant="ghost" className="directory-chat">
-                      <ChatControl
-                        type={columns ? undefined : "button"}
-                        href={columns?.href(value)}
-                        aria-current={chat === String(value.id) ? "true" : undefined}
-                        aria-label={t("chat.identity", { name: chatName(value), id: value.id })}
-                        aria-describedby={badge ? `directory-state-${value.id}` : undefined}
-                        onClick={(event) => {
-                          if (
-                            columns &&
-                            (event.button !== 0 ||
-                              event.metaKey ||
-                              event.ctrlKey ||
-                              event.shiftKey ||
-                              event.altKey)
-                          )
-                            return
-                          event.preventDefault()
-                          onSelect(String(value.id))
-                        }}
-                      >
-                        <Flex asChild className="directory-chat-identity" align="start" gap="2">
-                          <span>
-                            {value.type === "private" ? (
-                              <PersonIcon aria-hidden="true" />
-                            ) : value.type === "channel" ? (
-                              <SpeakerLoudIcon aria-hidden="true" />
-                            ) : (
-                              <ChatBubbleIcon aria-hidden="true" />
-                            )}
-                            <strong title={chatName(value)}>{chatName(value)}</strong>
-                          </span>
-                        </Flex>
-                        <Text as="span" size="1" color="gray" className="directory-chat-meta">
-                          <span>{value.type || t("chat.typeUnknown")}</span>
-                          <Code variant="ghost">{value.id}</Code>
-                        </Text>
-                        {badge && !actions && (
-                          <span id={`directory-state-${value.id}`} className="directory-chat-state">
-                            {badge(value)}
-                          </span>
-                        )}
-                      </ChatControl>
-                    </Button>
-                    {columns?.copyId(value)}
-                  </div>
-                  {actions && (
-                    <>
-                      <div id={`directory-state-${value.id}`} className="directory-row-state">
-                        {badge?.(value)}
-                      </div>
-                      {columns && (
-                        <section className="directory-model" aria-label={t("chat.effectiveModel")}>
-                          {columns.model(value)}
-                        </section>
+                  <Flex asChild className="directory-chat-identity" align="start" gap="2">
+                    <span>
+                      {value.type === "private" ? (
+                        <PersonIcon aria-hidden="true" />
+                      ) : value.type === "channel" ? (
+                        <SpeakerLoudIcon aria-hidden="true" />
+                      ) : (
+                        <ChatBubbleIcon aria-hidden="true" />
                       )}
-                      {columns && (
-                        <section
-                          className="directory-issues"
-                          aria-label={t("chat.configurationIssues")}
-                        >
-                          {columns.issues(value)}
-                        </section>
-                      )}
-                      <div className="directory-row-actions">{actions(value)}</div>
-                    </>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </>
+                      <strong title={chatName(value)}>{chatName(value)}</strong>
+                    </span>
+                  </Flex>
+                  <Text as="span" size="1" color="gray" className="directory-chat-meta">
+                    <span>{value.type || t("chat.typeUnknown")}</span>
+                    <Code variant="ghost">{value.id}</Code>
+                  </Text>
+                </Button>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
       <footer className="directory-footer">
@@ -356,7 +318,6 @@ export function ChatSelector({
             {t("chat.refresh")}
           </Button>
         </Flex>
-        {footer}
       </footer>
     </>
   )

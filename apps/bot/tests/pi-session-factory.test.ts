@@ -6,11 +6,11 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context"
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai"
 import { SessionManager } from "@earendil-works/pi-coding-agent"
 import { Harness } from "@earendil-works/pi-durable"
 import { createPolymarketTools, publicPolymarketToolNames } from "@narumitw/sumire-pi-polymarket"
 import { createPublicUrlLoader } from "@narumitw/sumire-pi-url-reader"
-import { inherited } from "@narumitw/sumire-policy"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { McpAdmin } from "../src/admin/mcp.js"
 import { ProviderAdmin } from "../src/admin/providers.js"
@@ -117,9 +117,13 @@ describe("createPiSessionFactory", () => {
     const factory = await createPiSessionFactory(settings, logger)
     await expect(factory.create(7)).rejects.toThrow("請管理員在 Web UI 設定 provider")
     const state = factory.control.snapshot()
-    const selected = state.policy.models.find((ref) => ref.startsWith("anthropic/"))
-    if (!selected) throw new Error("Missing fixture Anthropic model")
-    state.policy.defaults.model = selected
+    const available = factory.modelRuntime?.getModels("anthropic")[0]
+    if (!available) throw new Error("Missing fixture Anthropic model")
+    const selected = `anthropic/${available.id}`
+    state.policy.model = selected
+    const level = getSupportedThinkingLevels(available)[0]
+    if (!level) throw new Error("Missing fixture thinking level")
+    state.policy.thinking = level
     factory.control.save(state.policy, state.revision, "7")
     factory.control.applied(state.revision + 1, true)
     const registry = new ChatSessionRegistry(
@@ -139,7 +143,8 @@ describe("createPiSessionFactory", () => {
         }
       }
       const updated = factory.control.snapshot()
-      updated.policy.chats["7"] = { ...inherited, enabled: true, model: "openai/gpt-6.1-sol" }
+      updated.policy.model = "openai/gpt-6.1-sol"
+      updated.policy.thinking = "low"
       factory.control.save(updated.policy, updated.revision, "7")
       await registry.invalidatePolicies()
       factory.control.applied(updated.revision + 1, true)
@@ -153,6 +158,24 @@ describe("createPiSessionFactory", () => {
     } finally {
       await registry.dispose()
     }
+  })
+
+  it("does not restore an old model or use available credentials when the bot model is unset", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "sumire-missing-model-"))
+    await installInstructions(root)
+    const settings = loadSettings({ BOT_ADMIN_ID: "7" }, root)
+    const factory = await createPiSessionFactory(settings, logger)
+    const session = await factory.create(7)
+    await session.dispose()
+    const { policy, revision } = factory.control.snapshot()
+    policy.model = null
+    factory.control.save(policy, revision, "7")
+    factory.control.applied(revision + 1, true)
+    if (!factory.modelRuntime) throw new Error("Missing fixture runtime")
+    const checkAuth = vi.spyOn(factory.modelRuntime, "checkAuth")
+    for (const chatId of [7, 8])
+      await expect(factory.create(chatId)).rejects.toThrow("請管理員在 Web UI 選擇模型")
+    expect(checkAuth).not.toHaveBeenCalled()
   })
 
   it("uses Pi-owned credentials before login and switches existing sessions to shared OAuth after login", async () => {
@@ -207,7 +230,7 @@ describe("createPiSessionFactory", () => {
     }
   })
 
-  it("restores a chat's model and thinking after restart without changing defaults in other chats", async () => {
+  it("applies the shared model and thinking to restored, new and reset sessions without sharing history", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sumire-pi-model-persistence-"))
     await installInstructions(root)
     const settings = loadSettings({ BOT_ADMIN_ID: "7" }, root)
@@ -225,12 +248,8 @@ describe("createPiSessionFactory", () => {
         timestamp: Date.now(),
       })
       const state = factory.control.snapshot()
-      state.policy.chats["7"] = {
-        ...inherited,
-        enabled: true,
-        model: `${alternative.provider}/${alternative.id}`,
-        thinking: "high",
-      }
+      state.policy.model = `${alternative.provider}/${alternative.id}`
+      state.policy.thinking = "high"
       factory.control.save(state.policy, state.revision, "7")
       factory.control.applied(state.revision + 1, true)
     } finally {
@@ -245,8 +264,10 @@ describe("createPiSessionFactory", () => {
       expect(resumed.messages).toContainEqual(
         expect.objectContaining({ role: "user", content: "fixture conversation" }),
       )
-      expect(other.model).toMatchObject({ provider: defaultModel?.provider, id: defaultModel?.id })
-      expect(other.thinkingLevel).toBe("low")
+      expect(other.model).toEqual(resumed.model)
+      expect(other.thinkingLevel).toBe("high")
+      expect(other.sessionFile).not.toBe(resumed.sessionFile)
+      expect(other.harness).not.toBe(resumed.harness)
       expect(other.messages).toEqual([])
     } finally {
       await resumed.dispose()
@@ -273,7 +294,7 @@ describe("createPiSessionFactory", () => {
     }
   })
 
-  it("falls back to the initial model when a saved model is no longer available", async () => {
+  it("ignores unavailable session metadata instead of trying to restore the old model", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "sumire-pi-model-fallback-"))
     await installInstructions(root)
     const settings = loadSettings({ BOT_ADMIN_ID: "7" }, root)
@@ -292,8 +313,11 @@ describe("createPiSessionFactory", () => {
     } finally {
       await first.dispose()
     }
+    if (!factory.modelRuntime) throw new Error("Missing fixture runtime")
+    const getModel = vi.spyOn(factory.modelRuntime, "getModel")
     const resumed = await factory.create(7)
     try {
+      expect(getModel).not.toHaveBeenCalledWith("unavailable", "missing")
       expect(resumed.model).toMatchObject({ provider: "openai", id: "gpt-6.1-sol" })
       expect(resumed.messages).toContainEqual(expect.objectContaining({ role: "user" }))
     } finally {
@@ -478,18 +502,17 @@ describe("createPiSessionFactory", () => {
       for (const name of attachmentToolNames) {
         expect(factory.toolNames).toContain(name)
         expect(policy.tools).not.toContain(name)
-        expect(policy.defaults.tools).not.toContain(name)
       }
 
       policy.privateUsers = [7, 8]
       policy.tools.push(...attachmentToolNames)
-      policy.chats["7"] = { ...inherited, enabled: true, tools: attachmentToolNames }
       const saved = store.save(policy, revision, "7")
       store.applied(saved.revision, true)
       expect(store.allows(8)).toBe(true)
       for (const name of attachmentToolNames) {
         expect(store.allowsTool(7, name)).toBe(true)
-        expect(store.allowsTool(8, name)).toBe(false)
+        expect(store.allowsTool(8, name)).toBe(true)
+        expect(store.allowsTool(9, name)).toBe(false)
       }
     } finally {
       store.close()

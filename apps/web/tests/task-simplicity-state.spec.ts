@@ -19,20 +19,16 @@ for (const width of [390, 1440]) {
       const original = structuredClone(state.policy())
       await page.reload()
       await navigate(page, "Access")
-      await page
-        .getByRole("button", { name: "Next private-message access page", exact: true })
-        .click()
-      await expect(page.getByText("21–40 of 100", { exact: true })).toBeVisible()
-      const search = page.getByRole("textbox", {
-        name: "Search private-message access",
-        exact: true,
-      })
+      await page.getByRole("button", { name: /^Next/ }).click()
+      await expect(page.getByRole("table").locator("tbody tr")).toHaveCount(20)
+      await expect(page.getByRole("button", { name: "Pause ID 1017", exact: true })).toBeVisible()
+      const search = page.getByRole("searchbox", { name: "Search chats", exact: true })
       await search.fill("1098")
-      await expect(page.locator("#access-users-list tbody tr")).toHaveCount(1)
+      await expect(page.getByRole("table").locator("tbody tr")).toHaveCount(1)
       await page.getByRole("button", { name: "Revoke access for ID 1098", exact: true }).click()
-      await expect(page.locator("#access-users-list tbody tr")).toContainText("Pending revocation")
+      await expect(page.getByRole("table").locator("tbody tr")).toContainText("Draft: Revoked")
       await search.fill("")
-      await expect(page.locator("#access-users-list tbody tr")).toHaveCount(20)
+      await expect(page.getByRole("table").locator("tbody tr")).toHaveCount(20)
       const input = page.getByRole("textbox", { name: "Telegram ID to approve", exact: true })
       await input.fill("-246")
       await input.press("Enter")
@@ -115,8 +111,8 @@ for (const width of [390, 1440]) {
       await navigate(page, "Model Providers")
       await expect(page.getByRole("button", { name: /^Model: / })).toContainText("Other")
       await expect(
-        page.getByRole("button", { name: "Save model availability", exact: true }),
-      ).toBeDisabled()
+        page.getByRole("button", { name: "Add to allowed models", exact: true }),
+      ).toBeEnabled()
       expect(state.writes.map((write) => write.path)).toEqual(["/api/settings"])
     })
 
@@ -184,25 +180,24 @@ for (const width of [390, 1440]) {
       if (!server) throw new Error("Missing fixture MCP server")
       server.tools = ["mcp__fixture__read"]
       state.policy().tools.push("mcp__fixture__read")
-      state.policy().defaults.tools?.push("mcp__fixture__read")
       const original = structuredClone(state.policy())
       await page.reload()
       await navigate(page, "Tool permissions")
-      const defaults = page.getByRole("checkbox", {
-        name: "Default chat permission for tool read_url_content",
+      const allowTool = page.getByRole("checkbox", {
+        name: "Allow tool read_url_content",
         exact: true,
       })
-      await defaults.uncheck()
+      await allowTool.uncheck()
       await page.getByRole("button", { name: "Collapse all", exact: true }).click()
       const search = page.getByRole("textbox", { name: "Search tools and servers", exact: true })
       await search.fill("FIXTURE")
       const row = page
         .getByRole("listitem")
         .filter({ has: page.getByText("mcp__fixture__read", { exact: true }) })
-      await expect(row).toContainText("Blocked by server permission")
+      await expect(row).toContainText("Server gate blocked")
       await expect(
         row.getByRole("checkbox", {
-          name: "Default chat permission for tool mcp__fixture__read",
+          name: "Allow tool mcp__fixture__read",
           exact: true,
         }),
       ).toBeChecked()
@@ -212,12 +207,12 @@ for (const width of [390, 1440]) {
       await search.fill("no-such-tool")
       await expect(page.locator(".permission-row:visible")).toHaveCount(0)
       await search.fill("")
-      await expect(defaults).toBeHidden()
+      await expect(allowTool).toBeHidden()
       await expect(
         page.getByRole("button", { name: "MCP: fixture · 1 tool", exact: true }),
       ).toHaveAttribute("aria-expanded", "false")
       await search.fill("read_url_content")
-      await expect(defaults).not.toBeChecked()
+      await expect(allowTool).not.toBeChecked()
       await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
       await expect(
         page

@@ -12,7 +12,7 @@ it.each(["allowed", "denied", "uncertain-post"])(
     const f = await createPiFixture()
     const policy = f.factory.control.snapshot().policy
     policy.githubNotifications.allowedUsernames = ["trusted-author"]
-    policy.defaults.thinking = "off"
+    policy.thinking = "off"
     policy.providers = [{ id: "openai", enabled: true, models: [] }]
     const snapshot: Snapshot = { revision: 1, applied: 1, status: "applied", epoch: 1, policy }
     const token = "synthetic-github-token"

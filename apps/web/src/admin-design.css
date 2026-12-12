@@ -328,22 +328,16 @@ body {
 .admin-shell .settings-section__intro > p {
   margin-top: 4px;
 }
-.admin-shell :is(.defaults-layout, .audit-workspace, .data-list) {
+.admin-shell :is(.audit-workspace, .data-list) {
   display: grid;
   gap: 14px;
   margin-block: 0;
-}
-.admin-shell .defaults-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
 }
 .admin-shell .provider-readiness {
   border-radius: 10px;
 }
 .admin-shell .disclosure > summary,
-.admin-shell :is(.defaults-advanced, .permission-manual, .audit-filter-disclosure) > summary {
+.admin-shell :is(.permission-manual, .audit-filter-disclosure) > summary {
   min-height: 44px;
   padding-block: 10px;
   font-size: 16px;
@@ -361,23 +355,6 @@ body {
   padding: 12px;
   border-radius: 12px;
   background: var(--surface-main);
-}
-.admin-shell .permission-scope > .rt-Flex {
-  gap: 4px;
-  padding: 3px;
-  border: 1px solid var(--surface-line);
-  border-radius: 10px;
-  background: #fff;
-}
-.admin-shell .permission-scope button {
-  flex: 1 1 0;
-  padding: 8px;
-  border: 0;
-  font-size: 16px;
-}
-.admin-shell .permission-scope button[aria-pressed="true"] {
-  color: #fff;
-  background: var(--forest);
 }
 .admin-shell .tool-permissions .permission-group {
   padding: 0 14px 8px;
@@ -535,9 +512,6 @@ body {
   .admin-shell .runtime-values-row {
     padding: 14px;
   }
-  .admin-shell .tool-search {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
   .admin-shell .permission-scope {
     padding: 8px;
   }
@@ -549,9 +523,6 @@ body {
   }
   .admin-shell .permission-scope .rt-Heading {
     font-size: 16px;
-  }
-  .admin-shell .permission-scope button {
-    font-size: 14px;
   }
   .admin-shell .permission-group-toggle {
     font-size: 18px;

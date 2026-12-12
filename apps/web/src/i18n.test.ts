@@ -188,9 +188,7 @@ describe("admin message catalogs", () => {
 
   it("keeps interpolation data separate from i18next options and string counts", () => {
     expect(translate("ja", "app.actor", { actor: "Alice", lng: "en" })).toBe("管理者: Alice")
-    expect(translate("en", "app.resetHelp", { count: "1 chat has" })).toMatch(
-      /^1 chat has explicit overrides/,
-    )
+    expect(translate("en", "audit.failedCount", { count: "1 chat" })).toBe("1 chat failed. ")
     expect(getLocale()).toBe("en")
   })
 
@@ -220,11 +218,11 @@ describe("admin message catalogs", () => {
     setLocale("en")
     expect(countText(1, "chat")).toBe("1 chat")
     expect(countText(2, "chat")).toBe("2 chats")
-    expect(translate("en", "app.resetHelp", { count: countText(1, "chat has") })).toMatch(
-      /^1 chat has explicit overrides/,
+    expect(translate("en", "audit.failedCount", { count: countText(1, "chat") })).toBe(
+      "1 chat failed. ",
     )
-    expect(translate("en", "app.resetHelp", { count: countText(3, "chat has") })).toMatch(
-      /^3 chats have explicit overrides/,
+    expect(translate("en", "audit.failedCount", { count: countText(3, "chat") })).toBe(
+      "3 chats failed. ",
     )
   })
 })

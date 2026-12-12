@@ -94,7 +94,7 @@ test("invalid and unfinished usernames cannot be saved, and unfinished input rem
   await expect(
     page.getByRole("button", { name: "Review and save changes", exact: true }),
   ).toBeDisabled()
-  await navigate(page, "Defaults")
+  await navigate(page, "Model Providers")
   await page
     .getByRole("button", {
       name: "Continue editing: GitHub mentions — GitHub username to add",

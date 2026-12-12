@@ -20,7 +20,7 @@ async function expectAvailability(page: Page) {
   if (!targetBox) throw new Error("Missing availability geometry")
   const visibleBottom = statusBox?.y ?? (await page.evaluate(() => innerHeight))
   expect(targetBox.y + targetBox.height).toBeLessThanOrEqual(visibleBottom)
-  await expect(page).toHaveURL(/#model-availability$/)
+  expect(new URL(page.url()).searchParams.get("section")).toBe("Model Providers")
   expect(new URL(page.url()).searchParams.get("chat")).toBe("42")
 }
 
@@ -31,19 +31,22 @@ for (const width of [1440, 390, 320]) {
     }) => {
       await page.setViewportSize({ width, height: 900 })
       const state = await remediationFixture(page)
-      await page
-        .getByRole("list", { name: "Chats on this page" })
-        .locator(".directory-chat")
-        .click()
-      await navigate(page, "Access")
+      const tools = Array.from({ length: 20 }, (_, index) => `fixture_${index}`)
+      state.inventory.tools.push(...tools)
+      state.inventory.builtInTools?.push(...tools)
+      await page.goto("/?section=Chats&chat=42")
       await page.getByRole("button", { name: "Revoke access for ID 42", exact: true }).click()
-      await page.getByLabel("Telegram ID to approve", { exact: true }).fill("8001")
+      await expect(page.getByRole("searchbox", { name: "Search chats" })).toHaveValue("42")
       await navigate(page, "MCP connections")
       await page.getByRole("button", { name: "Add connection", exact: true }).click()
       await page.getByLabel("MCP server name", { exact: true }).fill("navigation-draft")
       await page.getByLabel("Connection command", { exact: true }).fill("npx")
-      await navigate(page, "Defaults")
-      await openDisclosure(page, "Allowed models · 1 effective")
+      await navigate(page, "Model providers")
+      await page.getByRole("button", { name: "Manage provider fixture", exact: true }).click()
+      await page.getByRole("button", { name: /^Model: / }).click()
+      await page.getByRole("option", { name: /Other/ }).click()
+      await page.getByRole("button", { name: "Add to allowed models", exact: true }).click()
+      await navigate(page, "Tool permissions")
       await page.evaluate(() => {
         const url = new URL(window.location.href)
         url.searchParams.set("existing", "retained")
@@ -51,31 +54,32 @@ for (const width of [1440, 390, 320]) {
         window.scrollTo(0, document.documentElement.scrollHeight)
       })
       expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
-      const manage = page.getByRole("button", { name: "Manage model availability", exact: true })
+      const openReview = page.getByRole("button", { name: "Review and save changes", exact: true })
+      await activate(openReview, method)
+      const manage = page.getByRole("button", { name: "Review Providers & models", exact: true })
       await activate(manage, method)
       await expectAvailability(page)
       expect(new URL(page.url()).searchParams.get("existing")).toBe("retained")
 
-      // Sections stay mounted to retain drafts. Invoke the retained source again to exercise
-      // an explicit same-page request without adding a test-only route or UI control.
+      // Repeated review of the same change must not create redundant history entries.
       const historyLength = await page.evaluate(() => window.history.length)
       await page.getByRole("heading", { name: "Providers & models", exact: true }).focus()
       await page.evaluate(() => window.scrollTo(0, 0))
-      await page
-        .locator("button")
-        .filter({ hasText: /^Manage model availability$/ })
-        .evaluate((element) => (element as HTMLButtonElement).click())
+      await activate(openReview, method)
+      await activate(manage, method)
       await expectAvailability(page)
       expect(await page.evaluate(() => window.history.length)).toBe(historyLength)
 
       await page.goBack()
-      await expect(page.locator('.admin-page[aria-label="Shared defaults"]')).toBeVisible()
+      await expect(
+        page.getByRole("heading", { name: "Tool permissions", exact: true }),
+      ).toBeVisible()
       await page.goForward()
       await expect(page.locator("#model-availability")).toBeVisible()
       await navigate(page, "Access")
-      await expect(page.getByLabel("Telegram ID to approve", { exact: true })).toHaveValue("8001")
+      await expect(page.getByRole("searchbox", { name: "Search chats" })).toHaveValue("42")
       await expect(
-        page.getByRole("button", { name: "Undo revocation for 42", exact: true }),
+        page.getByRole("button", { name: "Undo changes for ID 42", exact: true }),
       ).toBeVisible()
       expect(new URL(page.url()).hash).toBe("")
       expect(new URL(page.url()).searchParams.get("chat")).toBe("42")
@@ -85,11 +89,7 @@ for (const width of [1440, 390, 320]) {
       )
       await expect(page.getByLabel("Connection command", { exact: true })).toHaveValue("npx")
       await navigate(page, "Chats")
-      await expect(
-        page
-          .getByRole("list", { name: "Chats on this page", includeHidden: true })
-          .locator(".directory-chat"),
-      ).toHaveAttribute("aria-current", "true")
+      await expect(page.getByRole("table")).toContainText("Draft: Revoked")
       expect(state.writes).toEqual([])
     })
   }
@@ -101,11 +101,11 @@ for (const width of [1440, 390, 320]) {
     const state = await remediationFixture(page)
     await navigate(page, "Access")
     await page.getByLabel("Telegram ID to approve", { exact: true }).fill("8001")
-    await navigate(page, "Defaults")
+    await navigate(page, "Model providers")
     const destination =
       width === 1440
-        ? page.getByRole("heading", { name: "Shared defaults", exact: true })
-        : page.getByRole("button", { name: "Sections · Shared defaults", exact: true })
+        ? page.getByRole("heading", { name: "Providers & models", exact: true })
+        : page.getByRole("button", { name: "Sections · Providers & models", exact: true })
     await expect(destination).toBeFocused()
     if (width === 1440) expect(await page.evaluate(() => window.scrollY)).toBe(0)
     else await expect(destination).toHaveAttribute("aria-expanded", "false")
@@ -113,10 +113,12 @@ for (const width of [1440, 390, 320]) {
     await expect(page.getByLabel("Telegram ID to approve", { exact: true })).toHaveValue("8001")
     await page.getByLabel("Telegram ID to approve", { exact: true }).focus()
     await page.goForward()
-    await expect(page.getByRole("heading", { name: "Shared defaults", exact: true })).toBeVisible()
+    await expect(
+      page.getByRole("heading", { name: "Providers & models", exact: true }),
+    ).toBeVisible()
     await expect(page.locator("#model-availability")).not.toBeFocused()
     await expect(
-      page.getByRole("heading", { name: "Shared defaults", exact: true }),
+      page.getByRole("heading", { name: "Providers & models", exact: true }),
     ).not.toBeFocused()
     expect(state.writes).toEqual([])
   })
@@ -202,12 +204,21 @@ test("later navigation and history cancel explicit target focus before its frame
   page,
 }) => {
   const state = await remediationFixture(page)
-  await navigate(page, "Defaults")
-  await holdFocusFrames(page)
-  await page
-    .getByRole("button", { name: "Manage model availability", exact: true })
-    .evaluate((element) => (element as HTMLButtonElement).click())
-  await expect(page.locator("#model-availability")).toBeVisible()
+  await navigate(page, "Model providers")
+  await page.getByRole("button", { name: "Manage provider fixture", exact: true }).click()
+  await page.getByRole("button", { name: /^Model: / }).click()
+  await page.getByRole("option", { name: /Other/ }).click()
+  await page.getByRole("button", { name: "Add to allowed models", exact: true }).click()
+  const requestFocus = async () => {
+    await navigate(page, "Skills")
+    await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
+    await holdFocusFrames(page)
+    await page
+      .getByRole("button", { name: "Review Providers & models", exact: true })
+      .evaluate((el) => (el as HTMLButtonElement).click())
+    await expect(page.locator("#model-availability")).toBeVisible()
+  }
+  await requestFocus()
   await page
     .getByRole("link", { name: "Audit log", exact: true })
     .evaluate((element) => (element as HTMLAnchorElement).click())
@@ -216,18 +227,13 @@ test("later navigation and history cancel explicit target focus before its frame
   await expect(page.getByRole("heading", { name: "Audit log", exact: true })).toBeFocused()
   await expect(page.locator("#model-availability")).not.toBeFocused()
 
-  await navigate(page, "Defaults")
-  await holdFocusFrames(page)
-  await page
-    .getByRole("button", { name: "Manage model availability", exact: true })
-    .evaluate((element) => (element as HTMLButtonElement).click())
-  await expect(page.locator("#model-availability")).toBeVisible()
+  await requestFocus()
   await page.goBack()
-  await expect(page.getByRole("heading", { name: "Shared defaults", exact: true })).toBeVisible()
-  const model = page.getByRole("combobox", { name: "Shared default model", exact: true })
-  await model.focus()
+  await expect(page.getByRole("heading", { name: "Skills", exact: true })).toBeVisible()
+  const search = page.getByRole("textbox", { name: "Search skills", exact: true })
+  await search.focus()
   await releaseFocusFrames(page)
-  await expect(model).toBeFocused()
+  await expect(search).toBeFocused()
   await page.goForward()
   await expect(page.locator("#model-availability")).toBeVisible()
   await expect(page.locator("#model-availability")).not.toBeFocused()
@@ -328,6 +334,7 @@ for (const cancelBeforeReady of [false, true]) {
       expect(new URL(page.url()).hash).toBe("")
     } else {
       await expectAvailability(page)
+      await expect(page).toHaveURL(/#model-availability$/)
     }
     expect(new URL(page.url()).searchParams.get("existing")).toBe("retained")
     expect(state.writes).toEqual([])
@@ -336,12 +343,13 @@ for (const cancelBeforeReady of [false, true]) {
 
 test("session expiry cancels an explicit target frame", async ({ page }) => {
   const state = await remediationFixture(page)
-  await navigate(page, "Defaults")
+  await navigate(page, "Model providers")
   await holdFocusFrames(page)
-  await page
-    .getByRole("button", { name: "Manage model availability", exact: true })
-    .evaluate((element) => (element as HTMLButtonElement).click())
-  await expect(page.locator("#model-availability")).toBeVisible()
+  await page.evaluate(() => {
+    window.history.pushState(null, "", "?section=Access")
+    window.dispatchEvent(new PopStateEvent("popstate"))
+  })
+  await expect(page.locator("#access-id-input")).toBeVisible()
   await page.route("**/api/settings", (route) =>
     route.fulfill({ status: 401, json: { error: "Session expired" } }),
   )
@@ -353,7 +361,7 @@ test("session expiry cancels an explicit target frame", async ({ page }) => {
   await signIn.focus()
   await releaseFocusFrames(page)
   await expect(signIn).toBeFocused()
-  await expect(page.locator("#model-availability")).toHaveCount(0)
+  await expect(page.locator("#access-id-input")).toHaveCount(0)
   expect(state.writes).toEqual([])
 })
 
@@ -366,7 +374,7 @@ test("later navigation and history do not revive a cancelled explicit editor req
   await page
     .getByLabel("Additional approved tool name", { exact: true })
     .fill("retained-tool-draft")
-  await navigate(page, "Defaults")
+  await navigate(page, "Model providers")
   const resume = page.getByRole("button", {
     name: "Continue editing: Tool permissions — Additional approved tool name",
     exact: true,

@@ -1,6 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { inherited } from "@narumitw/sumire-policy"
 import { afterEach, expect, it, vi } from "vitest"
 import { createPolicyApplier } from "../src/admin/application.js"
 import { McpAdmin } from "../src/admin/mcp.js"
@@ -8,6 +7,7 @@ import { AdminStore } from "../src/admin/store.js"
 import type { DurableSession } from "../src/agent/durable/session.js"
 import { createPiSessionFactory } from "../src/agent/pi-session-factory.js"
 import { ChatSessionRegistry } from "../src/agent/session-registry.js"
+import { legacyPolicy } from "./helpers/legacy-policy.js"
 import { createPiFixture } from "./helpers/pi-fixture.js"
 
 const cleanups: (() => Promise<void>)[] = []
@@ -63,10 +63,11 @@ it("starts the production factory after retiring persisted status settings and l
   const previous = fixture.factory.control
   const before = previous.snapshot()
   const raw = JSON.stringify({
-    ...before.policy,
+    ...legacyPolicy(before.policy),
     statusNotifications: { enabled: true, chatIds: [123] },
   })
   previous.db.prepare("UPDATE settings SET policy=? WHERE id=1").run(raw)
+  previous.db.exec("PRAGMA user_version=5")
   const directory = path.join(fixture.settings.botSkillsDir, "retired-status-fixture")
   await mkdir(directory, { recursive: true })
   await writeFile(
@@ -91,8 +92,8 @@ it("starts the production factory after retiring persisted status settings and l
     description: "A startup fixture.",
   })
   expect(store.snapshot()).toMatchObject({
-    revision: before.revision + 2,
-    epoch: before.epoch + 1,
+    revision: before.revision + 3,
+    epoch: before.epoch + 2,
     applied: before.applied,
     status: "pending",
   })
@@ -156,7 +157,7 @@ it.each([256, 257])("keeps startup available with a %i-character skill name", as
     fixture.modelRuntime,
   )
   expect(factory.skills).toContainEqual({ name: "valid", description: "A fixture skill." })
-  expect(store.snapshot().policy.defaults.skills).toContain("valid")
+  expect(store.snapshot().policy.skills).toContain("valid")
   const session = await factory.create(123)
   cleanups.push(() => session.dispose())
   expect(session.systemPrompt).toContain("<name>valid</name>")
@@ -176,7 +177,7 @@ it.each([256, 257])("keeps startup available with a %i-character skill name", as
   }
 })
 
-it("uses per-chat guest skill paths without changing tool permissions", async () => {
+it("shares skill selections across isolated guests without granting tools", async () => {
   const { fixture, factory, create, save } = await setup()
   expect(factory.skills).toEqual(
     expect.arrayContaining([
@@ -188,34 +189,7 @@ it("uses per-chat guest skill paths without changing tool permissions", async ()
   expect(
     factory.skills?.every((skill) => Object.keys(skill).sort().join() === "description,name"),
   ).toBe(true)
-  save((policy) => {
-    policy.skills = ["alpha", "beta", "not-installed"]
-    policy.defaults.skills = ["alpha"]
-    policy.chats["123"] = { ...inherited, enabled: true, skills: ["beta"], tools: ["read"] }
-    policy.chats["7"] = { ...inherited, enabled: true, skills: [] }
-    policy.chats["8"] = { ...inherited, enabled: true, skills: ["not-installed"] }
-  })
-  const defaultSession = await create(42)
-  const selectedSession = await create(123)
-  const emptySession = await create(7)
-  const unavailableSession = await create(8)
-  expect(defaultSession.systemPrompt).toContain("<name>alpha</name>")
-  expect(defaultSession.systemPrompt).not.toContain("<name>beta</name>")
-  expect(selectedSession.systemPrompt).toContain("<name>beta</name>")
-  expect(selectedSession.systemPrompt).not.toContain("<name>alpha</name>")
-  expect(emptySession.systemPrompt).not.toContain("<available_skills>")
-  expect(unavailableSession.systemPrompt).toBe(emptySession.systemPrompt)
-  expect(selectedSession.getActiveToolNames()).toEqual(["read"])
-  expect(emptySession.getActiveToolNames()).toContain("read_url_content")
-  expect(selectedSession.systemPrompt).toContain("<addendum>")
-  expect(selectedSession.systemPrompt).not.toContain("- bash:")
-  expect(emptySession.systemPrompt).toContain("- bash:")
-  expect(selectedSession.systemPrompt).toContain("/skills/beta/SKILL.md")
-  expect(selectedSession.systemPrompt).not.toContain(fixture.settings.botSkillsDir)
-  expect(selectedSession.cwd).toBe("/workspace")
-  // Actual read dispatch and mount confinement are tested in gondolin.test.ts.
-  // Skill selection no longer grants access to arbitrary host skill paths.
-  for (const session of [defaultSession, selectedSession, emptySession]) {
+  const checkPrompt = async (session: DurableSession) => {
     fixture.enqueueAnswer()
     await session.prompt("Report the visible skills.")
     const systemMessages = fixture.requests
@@ -226,12 +200,54 @@ it("uses per-chat guest skill paths without changing tool permissions", async ()
     )
     expect(JSON.stringify(systemMessages)).not.toContain("<name>not-installed</name>")
   }
+  save((policy) => {
+    policy.skills = ["alpha"]
+  })
+  const first = await create(42)
+  expect(first.systemPrompt).toContain("<name>alpha</name>")
+  expect(first.systemPrompt).not.toContain("<name>beta</name>")
+  expect(first.getActiveToolNames()).toContain("read_url_content")
+  expect(first.systemPrompt).toContain("- bash:")
+  await checkPrompt(first)
+
+  save((policy) => {
+    policy.skills = ["beta", "not-installed"]
+    policy.tools = ["read"]
+  })
+  const selected = await create(123)
+  const peer = await create(7)
+  expect(peer.sessionFile).not.toBe(selected.sessionFile)
+  expect(peer.systemPrompt).toBe(selected.systemPrompt)
+  for (const session of [selected, peer]) {
+    expect(session.systemPrompt).toContain("<name>beta</name>")
+    expect(session.systemPrompt).not.toContain("<name>alpha</name>")
+    expect(session.getActiveToolNames()).toEqual(["read"])
+    expect(session.systemPrompt).toContain("<addendum>")
+    expect(session.systemPrompt).not.toContain("- bash:")
+    expect(session.systemPrompt).toContain("/skills/beta/SKILL.md")
+    expect(session.systemPrompt).not.toContain(fixture.settings.botSkillsDir)
+    expect(session.cwd).toBe("/workspace")
+    await checkPrompt(session)
+  }
+  save((policy) => {
+    policy.skills = []
+  })
+  const empty = await create(8)
+  expect(empty.systemPrompt).not.toContain("<available_skills>")
+  expect(empty.getActiveToolNames()).toEqual(["read"])
+  await checkPrompt(empty)
+  save((policy) => {
+    policy.skills = ["not-installed"]
+  })
+  const unavailable = await create(456)
+  expect(unavailable.systemPrompt).toBe(empty.systemPrompt)
+  await checkPrompt(unavailable)
 })
 
 it("applies skill settings changes to restored sessions without registering names again", async () => {
   const { fixture, factory, store, settings, mcp, register, save } = await setup()
   save((policy) => {
-    policy.defaults.skills = ["alpha"]
+    policy.skills = ["alpha"]
   })
   const opened: DurableSession[] = []
   const registry = new ChatSessionRegistry(
@@ -254,7 +270,6 @@ it("applies skill settings changes to restored sessions without registering name
   expect(opened[0]?.systemPrompt).toContain("<name>alpha</name>")
   const state = store.snapshot()
   state.policy.skills = ["beta"]
-  state.policy.defaults.skills = ["beta"]
   store.save(state.policy, state.revision, "7")
   await apply()
   fixture.enqueueAnswer()
@@ -275,6 +290,5 @@ it("applies skill settings changes to restored sessions without registering name
     fixture.modelRuntime,
   )
   expect(store.snapshot().policy.skills).toEqual(["beta"])
-  expect(store.snapshot().policy.defaults.skills).toEqual(["beta"])
   expect(restarted.skills).toEqual(factory.skills)
 })

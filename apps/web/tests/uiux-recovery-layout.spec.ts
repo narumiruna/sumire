@@ -13,8 +13,8 @@ for (const mode of [
   }, testInfo) => {
     await page.setViewportSize({ width: mode.width, height: mode.height })
     const fixture = await policyRecoveryFixture(page)
-    await navigate(page, "Defaults")
-    await page.getByRole("combobox", { name: "Shared default thinking", exact: true }).click()
+    await navigate(page, "Model providers")
+    await page.getByRole("combobox", { name: "Thinking level", exact: true }).click()
     await page.getByRole("option", { name: "high", exact: true }).click()
     await page.evaluate((zoom) => {
       document.documentElement.style.zoom = String(zoom)
@@ -25,7 +25,7 @@ for (const mode of [
       animations: "disabled",
     })
     fixture.advance((policy) => {
-      policy.defaults.thinking = "low"
+      policy.thinking = "low"
     })
     await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
     await page.getByRole("button", { name: "Save changes", exact: true }).click()

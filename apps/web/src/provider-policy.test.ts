@@ -1,4 +1,4 @@
-import { effectivePolicy, inherited, validateReferences } from "@narumitw/sumire-policy"
+import { effectivePolicy, initialPolicy, validateReferences } from "@narumitw/sumire-policy"
 import { describe, expect, it } from "vitest"
 import type { Inventory, Policy } from "./api.js"
 import {
@@ -6,299 +6,127 @@ import {
   loginUrl,
   modelRemovalImpact,
   providerReferences,
-  savedProviderSelection,
+  providerSelection,
   withModelAvailability,
   withProviderModel,
 } from "./provider-policy.js"
 
 const policy: Policy = {
-  githubNotifications: { allowedUsernames: [] },
-  skills: [],
+  ...initialPolicy(),
   tools: ["bash"],
   servers: ["fixture"],
   models: ["old/model"],
-  defaults: {
-    skills: [],
-    tools: ["bash"],
-    servers: [],
-    models: ["old/model"],
-    model: "old/model",
-    thinking: "off",
-  },
+  model: "old/model",
+  thinking: "high",
   privateUsers: [42],
   groups: [-42],
-  chats: {
-    "42": {
-      enabled: true,
-      skills: null,
-      tools: [],
-      servers: null,
-      models: ["old/model"],
-      model: "old/model",
-      thinking: "off",
-    },
-  },
-  providers: [],
+  pausedChatIds: [42],
 }
 
-describe("saved provider selection", () => {
-  it("loads the bot default and thinking level, preserving slashes in model IDs", () => {
-    expect(
-      savedProviderSelection({
-        ...policy,
-        defaults: { ...policy.defaults, model: "vendor/family/model", thinking: "high" },
-      }),
-    ).toEqual({ provider: "vendor", model: "family/model", thinking: "high" })
-  })
-  it("loads a unique existing chat model without promoting it to a shared default", () => {
-    const legacy = { ...policy, defaults: { ...policy.defaults, model: null } }
-    expect(savedProviderSelection(legacy)).toEqual({
-      provider: "old",
-      model: "model",
-      thinking: "off",
+describe("provider selection", () => {
+  it("preserves slashes in model IDs", () => {
+    expect(providerSelection({ ...policy, model: "vendor/family/model" })).toEqual({
+      provider: "vendor",
+      model: "family/model",
     })
-    expect(legacy.defaults.model).toBeNull()
   })
-  it("does not choose a model when chats use different models", () => {
-    const selection = savedProviderSelection({
-      ...policy,
-      defaults: { ...policy.defaults, model: null },
-      chats: { ...policy.chats, "43": { ...policy.defaults, enabled: true, model: "old/other" } },
-    })
-    expect(selection).toEqual({ provider: "old", model: "", thinking: "off" })
-  })
-  it("does not choose a provider when chat providers differ", () => {
-    expect(
-      savedProviderSelection({
-        ...policy,
-        defaults: { ...policy.defaults, model: null },
-        chats: {
-          ...policy.chats,
-          "43": { ...policy.defaults, enabled: true, model: "other/model" },
-        },
-      }).provider,
-    ).toBe("")
-  })
-  it("requires a thinking choice when existing chats use different levels", () => {
-    expect(
-      savedProviderSelection({
-        ...policy,
-        defaults: { ...policy.defaults, model: null },
-        chats: { ...policy.chats, "43": { ...policy.defaults, enabled: true, thinking: "low" } },
-      }).thinking,
-    ).toBeNull()
-  })
-  it("does not invent a model when no saved selection exists", () => {
-    expect(
-      savedProviderSelection({
-        ...policy,
-        defaults: { ...policy.defaults, model: null },
-        chats: {},
-      }),
-    ).toEqual({ provider: "", model: "", thinking: null })
-  })
-})
 
-describe("provider selection policy", () => {
-  it("adds only the selected model and keeps all other policy unchanged", () => {
+  it("does not infer a model from the allowed list or provider configuration", () => {
+    expect(
+      providerSelection({
+        ...policy,
+        model: null,
+        providers: [{ id: "old", enabled: true, models: [] }],
+      }),
+    ).toEqual({ provider: "", model: "" })
+  })
+
+  it("adds only the selected model and preserves the current model, thinking and chat access", () => {
     const result = withProviderModel(policy, "new/vendor/model")
     expect(result).toEqual({ ...policy, models: ["old/model", "new/vendor/model"] })
     expect(policy.models).toEqual(["old/model"])
+    expect(withProviderModel(result, "new/vendor/model")).toEqual(result)
   })
-  it("never changes defaults or explicit chat overrides and is idempotent", () => {
-    const result = withProviderModel(policy, "new/model")
-    expect(result.defaults).toEqual(policy.defaults)
-    expect(result.chats).toEqual(policy.chats)
-    expect(result.privateUsers).toEqual([42])
-    expect(withProviderModel(result, "new/model")).toEqual(result)
+
+  it("does not select the first allowed model automatically", () => {
+    const before = initialPolicy()
+    expect(withProviderModel(before, "old/model")).toEqual({ ...before, models: ["old/model"] })
   })
 })
+
 describe("model availability policy", () => {
-  it("clears removed default and chat selections without changing unrelated settings", () => {
-    const before = structuredClone(policy)
-    before.models.push("new/model")
-    before.defaults.thinking = "high"
-    before.chats["42"] = {
-      ...inherited,
-      ...before.chats["42"],
-      enabled: false,
-      models: ["old/model", "new/model"],
-      thinking: "low",
-    }
-    before.chats["43"] = { ...inherited, enabled: true, thinking: "medium" }
-    before.chats["44"] = { ...inherited, enabled: true, models: [], thinking: "off" }
-    before.chats["45"] = {
-      ...inherited,
-      enabled: false,
-      models: ["new/model"],
-      model: "new/model",
-      thinking: "high",
-    }
+  it("clears a removed selection and resets thinking without falling back to another allowed model", () => {
+    const before = { ...policy, models: ["old/model", "new/model"] }
     const original = structuredClone(before)
     const result = withModelAvailability(before, ["new/model"])
-    expect(result).toEqual({
-      ...before,
-      models: ["new/model"],
-      defaults: { ...before.defaults, models: [], model: null, thinking: null },
-      chats: {
-        ...before.chats,
-        "42": { ...before.chats["42"], models: ["new/model"], model: null, thinking: null },
-      },
-    })
+    expect(result).toEqual({ ...before, models: ["new/model"], model: null, thinking: "off" })
     expect(() => validateReferences(result)).not.toThrow()
-    expect(effectivePolicy(result, 43).model).toBeNull()
+    expect(effectivePolicy(result).model).toBeNull()
     expect(before).toEqual(original)
     expect(withModelAvailability(result, ["new/model"])).toEqual(result)
   })
 
-  it("preserves a surviving shared default and lets a cleared chat override inherit it", () => {
-    const before: Policy = {
-      ...policy,
-      models: ["old/model", "new/model"],
-      defaults: { ...policy.defaults, models: ["old/model", "new/model"], model: "new/model" },
-      chats: {
-        "42": {
-          ...inherited,
-          enabled: true,
-          ...policy.chats["42"],
-          models: null,
-          thinking: "high",
-        },
-      },
-    }
-    const result = withModelAvailability(before, ["new/model"])
-    expect(result.defaults).toEqual({ ...before.defaults, models: ["new/model"] })
-    expect(result.chats["42"]).toEqual({
-      ...before.chats["42"],
-      models: null,
-      model: null,
-      thinking: null,
-    })
-    expect(effectivePolicy(result, 42)).toMatchObject({ model: "new/model", thinking: "off" })
+  it("preserves the surviving model and thinking when other models are removed", () => {
+    const before = { ...policy, models: ["old/model", "new/model", "other/model"] }
+    const result = withModelAvailability(before, ["old/model"])
+    expect(result).toEqual(policy)
+    expect(effectivePolicy(result)).toMatchObject({ model: "old/model", thinking: "high" })
     expect(() => validateReferences(result)).not.toThrow()
   })
 
-  it("removes multiple models while preserving null and empty selections", () => {
-    const before: Policy = {
-      ...policy,
-      models: ["old/model", "new/model"],
-      defaults: { ...policy.defaults, models: null, model: null, thinking: "high" },
-      chats: {
-        "42": { ...inherited, enabled: true, models: [], thinking: "off" },
-        "43": { ...inherited, enabled: true, models: ["old/model", "new/model"] },
-      },
-    }
-    const result = withModelAvailability(before, [])
-    expect(result.defaults).toEqual(before.defaults)
-    expect(result.chats["42"]).toEqual(before.chats["42"])
-    expect(result.chats["43"]).toEqual({ ...before.chats["43"], models: [] })
-    expect(() => validateReferences(result)).not.toThrow()
-  })
-
-  it("does not expand default or chat selections when models are added or restored", () => {
-    expect(withModelAvailability(policy, ["old/model", "new/model"])).toEqual({
-      ...policy,
-      models: ["old/model", "new/model"],
-    })
+  it("keeps an empty list valid and does not restore a removed selection implicitly", () => {
     const removed = withModelAvailability(policy, [])
-    const restored = withModelAvailability(removed, ["old/model"])
-    expect(restored).toEqual({ ...removed, models: ["old/model"] })
-    expect(restored.defaults.model).toBeNull()
-    expect(restored.defaults.models).toEqual([])
+    expect(removed).toEqual({ ...policy, models: [], model: null, thinking: "off" })
+    expect(() => validateReferences(removed)).not.toThrow()
+    expect(withModelAvailability(removed, ["old/model"])).toEqual({
+      ...removed,
+      models: ["old/model"],
+    })
   })
 
   it("retains unrelated invalid drafts for validation instead of silently repairing them", () => {
-    const before: Policy = {
-      ...policy,
-      defaults: {
-        ...policy.defaults,
-        models: ["old/model", "missing/model"],
-        model: "missing/model",
-      },
-    }
+    const before = { ...policy, model: "missing/model" }
     const result = withModelAvailability(before, [])
-    expect(result.defaults).toEqual({ ...before.defaults, models: ["missing/model"] })
+    expect(result).toEqual({ ...before, models: [] })
     expect(() => validateReferences(result)).toThrow("missing/model")
   })
 })
 
-describe("complete model removal impact", () => {
-  it("uses exactly the submitted transform and includes disabled/off-page and inherited entries", () => {
-    const before: Policy = {
-      ...policy,
-      models: ["old/model", "new/model"],
-      defaults: { ...policy.defaults, models: ["old/model", "new/model"], model: "new/model" },
-      chats: {
-        "999999": {
-          ...inherited,
-          enabled: false,
-          models: ["old/model", "new/model"],
-          model: "old/model",
-          thinking: "high",
-        },
-        "43": { ...inherited, enabled: true },
-        "44": { ...inherited, enabled: true, models: [] },
-      },
-    }
+describe("model removal impact", () => {
+  it("compares the cumulative staged policy including restored permissions and reset thinking", () => {
+    const before = { ...policy, models: ["old/model", "other/model"] }
     const original = structuredClone(before)
-    const impact = modelRemovalImpact(before, ["new/model"])
-    expect(impact.after).toEqual(withModelAvailability(before, ["new/model"]))
-    expect(impact.removed).toEqual(["old/model"])
-    expect(impact.shared).toMatchObject({
-      before: { models: ["old/model", "new/model"], model: "new/model", thinking: "off" },
-      after: { models: ["new/model"], model: "new/model", thinking: "off" },
+    const after = withModelAvailability(withModelAvailability(before, ["other/model"]), [])
+    expect(modelRemovalImpact(before, after)).toEqual({
+      saved: effectivePolicy(before),
+      draft: effectivePolicy(after),
+      removed: ["old/model", "other/model"],
     })
-    expect(impact.chats.map((entry) => entry.id)).toEqual(["43", "999999"])
-    expect(impact.chats[0]).toMatchObject({
-      before: { models: null, model: null, thinking: null },
-      after: { models: null, model: null, thinking: null },
-      effectiveAfter: { models: ["new/model"], model: "new/model", thinking: "off" },
-    })
-    expect(impact.chats[1]).toMatchObject({
-      enabled: false,
-      before: { models: ["old/model", "new/model"], model: "old/model", thinking: "high" },
-      after: { models: ["new/model"], model: null, thinking: null },
-      effectiveBefore: { model: "old/model", thinking: "high" },
-      effectiveAfter: { model: "new/model", thinking: "off" },
+    const restored = withModelAvailability(after, before.models)
+    expect(modelRemovalImpact(before, restored)).toMatchObject({
+      removed: [],
+      saved: { model: "old/model", thinking: "high" },
+      draft: { model: null, thinking: "off", models: before.models },
     })
     expect(before).toEqual(original)
+    expect(modelRemovalImpact(before, before)).toBeNull()
   })
 
-  it("reports an absent effective model, shared reset, null and empty lists without inventing restoration", () => {
-    const before: Policy = {
-      ...policy,
-      chats: {
-        "42": { ...inherited, enabled: false, models: [], thinking: "low" },
-        "43": { ...inherited, enabled: true },
-      },
-    }
-    const impact = modelRemovalImpact(before, [])
-    expect(impact.sharedChanged).toBe(true)
-    expect(impact.shared.after).toEqual({ models: [], model: null, thinking: null })
-    expect(impact.shared.effectiveAfter).toEqual({ models: [], model: null, thinking: "off" })
-    expect(impact.chats.find((entry) => entry.id === "42")).toBeUndefined()
-    expect(impact.after.chats["42"]).toEqual(before.chats["42"])
-    expect(effectivePolicy(impact.after, 42)).toMatchObject({ model: null, thinking: "low" })
-    expect(impact.chats.find((entry) => entry.id === "43")).toMatchObject({
-      after: { models: null, model: null, thinking: null },
-      effectiveAfter: { model: null, thinking: "off" },
+  it("shows a blocked provider before save, without substituting another model", () => {
+    const draft = { ...policy, providers: [{ id: "old", enabled: false, models: [] }] }
+    expect(modelRemovalImpact(policy, draft)).toMatchObject({
+      removed: ["old/model"],
+      draft: { models: [], model: null },
     })
-    const restored = withModelAvailability(impact.after, before.models)
-    const restoredImpact = modelRemovalImpact(before, restored)
-    expect(restoredImpact.removed).toEqual([])
-    expect(restoredImpact.sharedChanged).toBe(true)
-    expect(restoredImpact.shared.after.model).toBeNull()
-    expect(restoredImpact.shared.after.models).toEqual([])
-    expect(restoredImpact.after).toEqual(restored)
+    expect(() => validateReferences(draft)).toThrow()
   })
 
-  it("compares the actual cumulative staged policy and does not substitute a fresh transform", () => {
+  it("includes removals that do not change the bot model", () => {
     const before = { ...policy, models: ["old/model", "other/model"] }
-    const after = withModelAvailability(withModelAvailability(before, ["other/model"]), [])
-    expect(modelRemovalImpact(before, after).after).toBe(after)
-    expect(modelRemovalImpact(before, after).removed).toEqual(["old/model", "other/model"])
-    expect(modelRemovalImpact(before, before).chats).toEqual([])
-    expect(modelRemovalImpact(before, before).sharedChanged).toBe(false)
+    expect(modelRemovalImpact(before, policy)).toMatchObject({
+      removed: ["other/model"],
+      draft: { model: "old/model", thinking: "high" },
+    })
   })
 })
 
@@ -330,55 +158,40 @@ describe("provider list and references", () => {
     const before: Policy = {
       ...policy,
       providers: [{ id: "endpoint", enabled: false, models: [] }],
-      defaults: { ...policy.defaults, models: ["allowed/model"], model: "default/model" },
-      chats: {
-        "42": { ...inherited, enabled: false, models: ["offpage/list"], model: "offpage/chosen" },
-      },
+      model: "selected/model",
+      models: ["allowed/model", "old/model"],
     }
     const result = configuredProviders(before, inventory)
     expect(result.map((entry) => entry.id)).toEqual([
       "allowed",
       "configured",
-      "default",
       "endpoint",
-      "offpage",
       "old",
+      "selected",
     ])
-    expect(result.find((entry) => entry.id === "offpage")).toMatchObject({
-      name: "offpage",
+    expect(result.find((entry) => entry.id === "selected")).toMatchObject({
+      name: "selected",
       configured: null,
     })
     expect(result.find((entry) => entry.id === "old")?.configured).toBe(false)
-    expect(
-      configuredProviders(
-        { ...before, models: [], providers: [], defaults: inherited, chats: {} },
-        { providers: [], tools: [], mcp: [] },
-      ),
-    ).toEqual([])
+    expect(configuredProviders(initialPolicy(), { providers: [], tools: [], mcp: [] })).toEqual([])
   })
-  it("counts explicit policy entries including disabled references only once; no inheriting population", () => {
-    const before: Policy = {
-      ...policy,
-      chats: {
-        ...policy.chats,
-        "43": {
-          ...inherited,
-          enabled: false,
-          models: ["old/model", "old/other"],
-          model: "old/model",
-        },
-        "44": { ...inherited, enabled: true },
-        "45": { ...inherited, enabled: true, model: "oldish/model" },
-      },
-    }
-    expect(providerReferences(before, "old")).toMatchObject({
-      available: ["old/model"],
-      sharedModel: "old/model",
-      sharedAllowed: ["old/model"],
-      chats: [{ id: "42" }, { id: "43", enabled: false }],
+  it("keeps saved providers reachable but shows the draft after removing their last model", () => {
+    const result = configuredProviders(initialPolicy(), inventory, policy)
+    expect(result.find((entry) => entry.id === "old")?.references).toEqual({
+      allowed: [],
+      model: null,
     })
-    expect(providerReferences(before, "catalog").chats).toEqual([])
-    expect(before.chats["44"]?.model).toBeNull()
+  })
+
+  it("uses exact provider IDs for the current model and allowed references", () => {
+    const before = { ...policy, models: ["old/model", "old/other", "oldish/model"] }
+    expect(providerReferences(before, "old")).toEqual({
+      allowed: ["old/model", "old/other"],
+      model: "old/model",
+    })
+    expect(providerReferences(before, "oldish")).toEqual({ allowed: ["oldish/model"], model: null })
+    expect(providerReferences(before, "catalog")).toEqual({ allowed: [], model: null })
   })
 })
 

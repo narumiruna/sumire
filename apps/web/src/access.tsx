@@ -60,6 +60,7 @@ export function AccessApproval({
     const timer = window.setTimeout(clear, Math.max(0, chat.expires - Date.now()))
     return () => window.clearTimeout(timer)
   }, [chat, clear])
+  const stale = chat && chat.revision !== snapshot.revision
   return (
     <Panel className="access-approval" aria-label={t("access.requestLabel")}>
       <Flex gap="3" align="center" justify="between" wrap="wrap" className="section-heading">
@@ -92,10 +93,22 @@ export function AccessApproval({
             <Callout.Icon>
               <InfoCircledIcon />
             </Callout.Icon>
-            <Callout.Text>{t("access.approvalNotice")}</Callout.Text>
+            <Callout.Text id="access-approval-notice">
+              {stale ? (
+                t("access.stale")
+              ) : (
+                <>
+                  {snapshot.policy.pausedChatIds.includes(chat.id) && (
+                    <strong>{t("access.resumeNotice")} </strong>
+                  )}
+                  {t("access.approvalNotice")}
+                </>
+              )}
+            </Callout.Text>
           </Callout.Root>
           <Button
-            disabled={disabled || chat.expires <= Date.now()}
+            aria-describedby="access-approval-notice"
+            disabled={disabled || stale || chat.expires <= Date.now()}
             onClick={() =>
               void run(async () => {
                 try {
@@ -125,7 +138,14 @@ export function AccessApproval({
         </Prose>
       )}
       <Flex gap="2" mt="3" wrap="wrap" className="access-approval__actions">
-        <Button variant="soft" disabled={disabled} onClick={() => setReload((v) => v + 1)}>
+        <Button
+          variant="soft"
+          disabled={disabled}
+          onClick={() => {
+            if (stale) void run(refresh)
+            else setReload((v) => v + 1)
+          }}
+        >
           {t("access.reloadRequest")}
         </Button>
         <Button variant="soft" disabled={disabled} onClick={clear}>

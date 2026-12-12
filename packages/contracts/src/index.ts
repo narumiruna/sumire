@@ -1,4 +1,4 @@
-import type { effectivePolicy, Policy } from "@narumitw/sumire-policy"
+import type { Policy } from "@narumitw/sumire-policy"
 
 export type {
   DurableConversationItem,
@@ -108,7 +108,6 @@ export interface Inventory {
 }
 
 export type Chat = { id: number; name: string; type: string }
-export type ChatResponse = Chat & { effective: ReturnType<typeof effectivePolicy> }
 
 export type AuditEntry = {
   id: number

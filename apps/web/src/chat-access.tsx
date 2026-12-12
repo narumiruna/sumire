@@ -1,181 +1,132 @@
+import type { Chat } from "@narumitw/sumire-contracts"
+import { isChatAllowed, isChatApproved } from "@narumitw/sumire-policy"
 import { MagnifyingGlassIcon } from "@radix-ui/react-icons"
-import * as VisuallyHidden from "@radix-ui/react-visually-hidden"
-import { Badge, Button, Code, Flex, Table, Text, TextField } from "@radix-ui/themes"
-import { useEffect, useId, useState } from "react"
-import { type Policy, parseIds } from "./api.js"
-import { type Chat, chatName } from "./chats.js"
+import { Badge, Button, Code, Flex, Text, TextField } from "@radix-ui/themes"
+import { useEffect, useRef, useState } from "react"
+import type { Policy } from "./api.js"
+import { observedName, useChatMetadata } from "./chat-directory.js"
 import { t } from "./i18n.js"
 import { withChatAccess } from "./policy-changes.js"
-import { Panel, Prose, SettingsSection } from "./surfaces.js"
+import { Prose, SettingsSection } from "./surfaces.js"
 
 const pageSize = 20
 
-function IdList({
-  label,
-  values,
-  savedValues,
-  target,
-  chats,
-  positive,
+function accessIds(saved: Policy, draft: Policy) {
+  return [
+    ...new Set([...saved.groups, ...saved.privateUsers, ...draft.groups, ...draft.privateUsers]),
+  ].sort((a, b) => a - b)
+}
+
+function chatType(id: number, type?: string) {
+  if (id > 0) return t("chat.private")
+  if (type === "channel") return t("chat.channel")
+  if (type === "supergroup") return t("access.supergroup")
+  if (type === "group") return t("access.group")
+  return t("access.groupOrChannel")
+}
+
+function accessState(policy: Policy, id: number) {
+  if (!isChatApproved(policy, id)) return "unapproved"
+  return isChatAllowed(policy, id) ? "enabled" : "paused"
+}
+
+function withAccessState(
+  policy: Policy,
+  id: number,
+  state: ReturnType<typeof accessState>,
+): Policy {
+  if (state === "unapproved") return withChatAccess(policy, id, false)
+  const approved = isChatApproved(policy, id) ? policy : withChatAccess(policy, id, true)
+  const paused = approved.pausedChatIds.filter((value) => value !== id)
+  return { ...approved, pausedChatIds: state === "paused" ? [...paused, id] : paused }
+}
+
+function ChatRow({
+  id,
+  chat,
+  saved,
+  policy,
   onChange,
 }: {
-  label: string
-  values: number[]
-  savedValues: number[]
-  target: string
-  chats: Chat[]
-  positive: boolean
-  onChange(values: number[]): void
+  id: number
+  chat?: Chat
+  saved: Policy
+  policy: Policy
+  onChange(value: Policy): void
 }) {
-  const [query, setQuery] = useState("")
-  const [page, setPage] = useState(0)
-  const searchId = useId()
-  useEffect(() => {
-    setQuery(target && Number(target) > 0 === positive ? target : "")
-    setPage(0)
-  }, [target, positive])
-  const metadata = new Map(chats.map((chat) => [chat.id, chat]))
-  const revoked = savedValues.filter((id) => !values.includes(id))
-  const pending = values.filter((id) => !savedValues.includes(id))
-  const matches = [...values, ...revoked].filter((id) =>
-    `${metadata.get(id)?.name ?? ""} ${id}`.toLowerCase().includes(query.toLowerCase()),
-  )
-  const lastPage = Math.max(0, Math.ceil(matches.length / pageSize) - 1)
-  const currentPage = Math.min(page, lastPage)
-  const offset = currentPage * pageSize
-  const visible = matches.slice(offset, offset + pageSize)
+  const firstAction = useRef<HTMLButtonElement>(null)
+  const before = accessState(saved, id)
+  const after = accessState(policy, id)
+  const added = before === "unapproved"
+  const changed = before !== after
+  const undo = !added && changed
+  const resume = after === "paused"
   return (
-    <Panel
-      as="fieldset"
-      className="access-list"
-      id={positive ? "access-users-list" : "access-groups-list"}
-      tabIndex={-1}
-    >
-      <legend>{label}</legend>
-      <label className="form-field access-list__search" htmlFor={searchId}>
-        {t(positive ? "access.searchPrivate" : "access.searchGroups")}
-        <TextField.Root
-          id={searchId}
-          value={query}
-          autoComplete="off"
-          onChange={(event) => {
-            setQuery(event.target.value)
-            setPage(0)
-          }}
-        >
-          <TextField.Slot>
-            <MagnifyingGlassIcon aria-hidden="true" />
-          </TextField.Slot>
-        </TextField.Root>
-      </label>
-      <Prose size="2" color="gray" className="access-list__summary" aria-live="polite">
-        {t(
-          pending.length > 0
-            ? revoked.length > 0
-              ? "access.summaryBoth"
-              : "access.summaryApproval"
-            : revoked.length > 0
-              ? "access.summaryRevocation"
-              : "access.summary",
-          {
-            range: matches.length
-              ? t("access.range", {
-                  start: offset + 1,
-                  end: offset + visible.length,
-                  count: matches.length,
-                })
-              : t("access.noMatches"),
-            pending: pending.length,
-            revoked: revoked.length,
-          },
-        )}
-      </Prose>
-      <Table.Root size="1" className="access-table">
-        <VisuallyHidden.Root asChild>
-          <caption>{label}</caption>
-        </VisuallyHidden.Root>
-        <Table.Header>
-          <Table.Row>
-            <Table.ColumnHeaderCell scope="col">{t("access.chatId")}</Table.ColumnHeaderCell>
-            <Table.ColumnHeaderCell scope="col">{t("access.access")}</Table.ColumnHeaderCell>
-            <Table.ColumnHeaderCell scope="col">{t("access.action")}</Table.ColumnHeaderCell>
-          </Table.Row>
-        </Table.Header>
-        <Table.Body>
-          {visible.map((id) => {
-            const known = metadata.get(id)
-            const removed = revoked.includes(id)
-            return (
-              <Table.Row key={id} className={removed ? "access-row--revoked" : undefined}>
-                <Table.Cell>
-                  <Prose weight="medium">
-                    {known
-                      ? chatName(known)
-                      : t(id > 0 ? "access.unnamedPrivate" : "access.unnamedGroup")}
-                  </Prose>
-                  <Code size="2" variant="ghost" className="access-id">
-                    {id}
-                  </Code>
-                </Table.Cell>
-                <Table.Cell>
-                  <Badge
-                    color={removed || pending.includes(id) ? "orange" : "green"}
-                    variant="soft"
-                  >
-                    {removed
-                      ? t("access.pendingRevocation")
-                      : pending.includes(id)
-                        ? t("access.pendingApproval")
-                        : t("access.approved")}
-                  </Badge>
-                </Table.Cell>
-                <Table.Cell>
-                  {removed ? (
-                    <Button variant="soft" onClick={() => onChange([...values, id])}>
-                      {t("access.undoRevocation", { id })}
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="ghost"
-                      color="red"
-                      aria-label={t("access.revokeId", { id })}
-                      onClick={() => onChange(values.filter((value) => value !== id))}
-                    >
-                      {t("access.revoke")}
-                    </Button>
-                  )}
-                </Table.Cell>
-              </Table.Row>
-            )
-          })}
-        </Table.Body>
-      </Table.Root>
-      {lastPage > 0 && (
-        <Flex
-          gap="2"
-          mt="3"
-          wrap="wrap"
-          aria-label={t(positive ? "access.privatePages" : "access.groupPages")}
-        >
-          <Button
-            variant="soft"
-            aria-label={t(positive ? "access.previousPrivate" : "access.previousGroups")}
-            disabled={currentPage === 0}
-            onClick={() => setPage(currentPage - 1)}
-          >
-            {t("access.previous")}
-          </Button>
-          <Button
-            variant="soft"
-            aria-label={t(positive ? "access.nextPrivate" : "access.nextGroups")}
-            disabled={currentPage === lastPage}
-            onClick={() => setPage(currentPage + 1)}
-          >
-            {t("access.next")}
-          </Button>
+    <tr data-chat-id={id}>
+      <th scope="row">
+        <bdi>{observedName(chat) || t("chat.unnamed")}</bdi>
+        <Code variant="ghost" size="2">
+          {id}
+        </Code>
+      </th>
+      <td>{chatType(id, chat?.type)}</td>
+      <td>
+        <Flex direction="column" align="start" gap="1">
+          <Badge color={before === "enabled" ? "green" : "gray"}>
+            {t(
+              added
+                ? "access.savedUnapproved"
+                : before === "paused"
+                  ? "access.savedPaused"
+                  : "access.savedEnabled",
+            )}
+          </Badge>
+          {changed && (
+            <Badge color="orange">
+              {t(
+                after === "unapproved"
+                  ? "access.draftRevoked"
+                  : resume
+                    ? "access.draftPaused"
+                    : "access.draftEnabled",
+              )}
+            </Badge>
+          )}
         </Flex>
-      )}
-    </Panel>
+      </td>
+      <td>
+        <Flex gap="2" wrap="wrap">
+          <Button
+            ref={firstAction}
+            type="button"
+            variant="soft"
+            aria-label={t(undo ? "access.undoId" : resume ? "access.resumeId" : "access.pauseId", {
+              id,
+            })}
+            onClick={() =>
+              onChange(withAccessState(policy, id, undo ? before : resume ? "enabled" : "paused"))
+            }
+          >
+            {t(undo ? "access.undo" : resume ? "access.resume" : "access.pause")}
+          </Button>
+          {after !== "unapproved" && (
+            <Button
+              type="button"
+              variant="outline"
+              color={added ? "gray" : "red"}
+              aria-label={t(added ? "access.undoId" : "access.revokeId", { id })}
+              onClick={() => {
+                if (added) document.getElementById("access-id-input")?.focus()
+                else firstAction.current?.focus()
+                onChange(withAccessState(policy, id, "unapproved"))
+              }}
+            >
+              {t(added ? "access.undo" : "access.revoke")}
+            </Button>
+          )}
+        </Flex>
+      </td>
+    </tr>
   )
 }
 
@@ -183,114 +134,230 @@ export function ChatAccess({
   policy,
   saved,
   target,
-  chats,
+  active,
+  revision,
   onChange,
   onPending,
   onReview,
+  onExpired,
 }: {
   policy: Policy
   saved: Policy
   target: string
-  chats: Chat[]
+  active: boolean
+  revision: number
   onChange(value: Policy): void
   onPending(value: boolean): void
   onReview(): void
+  onExpired(): void
 }) {
+  const directory = useChatMetadata(active, revision, saved, onExpired)
+  const input = useRef<HTMLInputElement>(null)
+  const scroll = useRef<HTMLElement>(null)
   const [draft, setDraft] = useState("")
   const [error, setError] = useState<"" | "access.duplicate" | "access.invalidId">("")
+  const [query, setQuery] = useState(target)
+  const [page, setPage] = useState(0)
+  useEffect(() => {
+    setQuery(target)
+    setPage(0)
+  }, [target])
+  const ids = accessIds(saved, policy)
+  const search = query.trim().toLowerCase()
+  const matches = ids.filter(
+    (id) =>
+      !search ||
+      String(id) === search ||
+      observedName(directory.metadata?.get(id)).toLowerCase().includes(search),
+  )
+  const lastPage = Math.max(0, Math.ceil(matches.length / pageSize) - 1)
+  const currentPage = Math.min(page, lastPage)
+  const offset = currentPage * pageSize
+  const visible = matches.slice(offset, offset + pageSize)
+  function goToPage(next: number) {
+    setPage(next)
+    scroll.current?.scrollTo(0, 0)
+    scroll.current?.focus()
+  }
+  function editId(value: string) {
+    setDraft(value)
+    setError("")
+    onPending(Boolean(value))
+  }
   return (
-    <Flex direction="column" gap="4">
-      <SettingsSection
-        title={t("access.approveTitle")}
-        description={t("access.approveDescription")}
+    <SettingsSection
+      id="chat-access-management"
+      className="chat-access"
+      tabIndex={-1}
+      title={t("access.title")}
+      description={t("access.description")}
+    >
+      <form
+        method="post"
+        aria-label={t("access.approveLabel")}
+        onSubmit={(event) => {
+          event.preventDefault()
+          const value = draft.trim()
+          const id = Number(value)
+          if (!/^-?[1-9]\d*$/.test(value) || !Number.isSafeInteger(id)) {
+            setError("access.invalidId")
+            input.current?.focus()
+            return
+          }
+          if (ids.includes(id)) {
+            setError("access.duplicate")
+            input.current?.focus()
+            return
+          }
+          const next = withChatAccess(policy, id, true)
+          setQuery("")
+          setPage(Math.floor(accessIds(saved, next).indexOf(id) / pageSize))
+          editId("")
+          onChange(next)
+          onReview()
+        }}
       >
-        <form
-          className="access-approve-form"
-          aria-label={t("access.approveLabel")}
-          onSubmit={(event) => {
-            event.preventDefault()
-            try {
-              const ids = parseIds(draft, Number(draft.trim()) > 0)
-              const [id] = ids
-              if (ids.length !== 1 || id === undefined) throw new Error(t("access.invalidId"))
-              if ((id > 0 ? policy.privateUsers : policy.groups).includes(id)) {
-                setError("access.duplicate")
-                return
-              }
-              onChange(withChatAccess(policy, id, true))
-              setDraft("")
-              setError("")
-              onPending(false)
-              onReview()
-            } catch {
-              setError("access.invalidId")
-            }
-          }}
-        >
-          <Flex gap="3" align="end" wrap="wrap" className="access-list__add">
-            <label className="form-field" htmlFor="access-id-input">
-              {t("access.idInput")}
-              <TextField.Root
-                id="access-id-input"
-                value={draft}
-                autoComplete="off"
-                aria-invalid={Boolean(error)}
-                aria-describedby={error ? "access-id-error" : undefined}
-                onChange={(event) => {
-                  setDraft(event.target.value)
-                  setError("")
-                  onPending(Boolean(event.target.value))
-                }}
-              />
-            </label>
-            <Button type="submit" disabled={!draft}>
-              {t("access.reviewApproval")}
+        <Prose id="access-id-hint" size="2" color="gray">
+          {t("access.idHint")}
+        </Prose>
+        <Flex align="end" gap="2" wrap="wrap">
+          <label htmlFor="access-id-input">
+            {t("access.idInput")}
+            <TextField.Root
+              id="access-id-input"
+              ref={input}
+              name="chatId"
+              required
+              value={draft}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={Boolean(error)}
+              aria-describedby={error ? "access-id-hint access-id-error" : "access-id-hint"}
+              onChange={(event) => editId(event.target.value)}
+            />
+          </label>
+          <Button type="submit">{t("access.reviewApproval")}</Button>
+          {draft && (
+            <Button
+              type="button"
+              variant="soft"
+              onClick={() => {
+                editId("")
+                input.current?.focus()
+              }}
+            >
+              {t("access.clearInput")}
             </Button>
-            {draft && (
-              <Button
-                type="button"
-                variant="soft"
-                onClick={() => {
-                  setDraft("")
-                  setError("")
-                  onPending(false)
-                }}
-              >
-                {t("access.clearInput")}
-              </Button>
-            )}
-          </Flex>
-          {error && (
-            <Text as="p" id="access-id-error" role="alert" color="red" size="2">
-              {t(error)}
-            </Text>
           )}
-        </form>
-      </SettingsSection>
-      <div className="access-lists">
-        <IdList
-          label={t("access.privateAccess")}
-          positive
-          values={policy.privateUsers}
-          savedValues={saved.privateUsers}
-          target={target}
-          chats={chats}
-          onChange={(values) => onChange({ ...policy, privateUsers: values })}
-        />
-        <IdList
-          label={t("access.groupAccess")}
-          positive={false}
-          values={policy.groups}
-          savedValues={saved.groups}
-          target={target}
-          chats={chats}
-          onChange={(values) => onChange({ ...policy, groups: values })}
-        />
-      </div>
-      <details className="access-search-help">
-        <summary>{t("access.searchHelpTitle")}</summary>
-        <Prose size="2">{t("access.searchHelp")}</Prose>
-      </details>
-    </Flex>
+        </Flex>
+        {error && (
+          <Text as="p" id="access-id-error" role="alert" color="red" size="2">
+            {t(error)}
+          </Text>
+        )}
+      </form>
+      <search>
+        <label htmlFor="access-search">
+          {t("chat.search")}
+          <TextField.Root
+            id="access-search"
+            name="search"
+            type="search"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={t("chat.nameOrId")}
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setPage(0)
+            }}
+          >
+            <TextField.Slot>
+              <MagnifyingGlassIcon aria-hidden="true" />
+            </TextField.Slot>
+          </TextField.Root>
+        </label>
+      </search>
+      {directory.error && (
+        <Flex gap="2" align="center" wrap="wrap">
+          <Text role="alert" color="red">
+            {directory.error}
+          </Text>
+          <Button type="button" variant="soft" onClick={directory.retry}>
+            {t("chat.retryMetadata")}
+          </Button>
+        </Flex>
+      )}
+      <Prose role="status" size="2" color="gray">
+        {!ids.length
+          ? t("access.empty")
+          : matches.length
+            ? t("access.range", {
+                start: offset + 1,
+                end: offset + visible.length,
+                count: matches.length,
+              })
+            : directory.loading
+              ? t("chat.loading")
+              : t("chat.noSearchMatchesShort")}
+        {matches.length > 0 && <span className="chat-access-hint"> {t("access.scrollHint")}</span>}
+      </Prose>
+      <section
+        ref={scroll}
+        className="chat-access-scroll"
+        aria-labelledby="access-caption"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users need to scroll the table on narrow screens.
+        tabIndex={0}
+      >
+        <table>
+          <caption className="visually-hidden" id="access-caption">
+            {t("access.title")}
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">{t("access.nameId")}</th>
+              <th scope="col">{t("access.type")}</th>
+              <th scope="col">{t("chat.accessFilter")}</th>
+              <th scope="col">{t("chat.actions")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visible.map((id) => (
+              <ChatRow
+                key={id}
+                id={id}
+                chat={directory.metadata?.get(id)}
+                saved={saved}
+                policy={policy}
+                onChange={onChange}
+              />
+            ))}
+          </tbody>
+        </table>
+      </section>
+      {lastPage > 0 && (
+        <Flex asChild gap="2" mt="3" align="center" wrap="wrap">
+          <nav aria-label={t("chat.pagination")}>
+            <Button
+              type="button"
+              variant="soft"
+              disabled={currentPage === 0}
+              onClick={() => goToPage(currentPage - 1)}
+            >
+              {t("access.previous")}
+            </Button>
+            <Text size="2">{t("chat.page", { page: currentPage + 1 })}</Text>
+            <Button
+              type="button"
+              variant="soft"
+              disabled={currentPage === lastPage}
+              onClick={() => goToPage(currentPage + 1)}
+            >
+              {t("access.next")}
+            </Button>
+          </nav>
+        </Flex>
+      )}
+    </SettingsSection>
   )
 }

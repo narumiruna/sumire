@@ -6,6 +6,7 @@ import { backup } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { RuntimeConfigAdmin } from "../src/admin/runtime-config.js"
 import { AdminStore } from "../src/admin/store.js"
+import { seedLegacyPolicy } from "./helpers/legacy-policy.js"
 
 const key = randomBytes(32).toString("base64")
 let directory: string
@@ -46,11 +47,12 @@ describe("runtime configuration administration", () => {
       }),
     )
   })
-  it("adds schema v4 without changing v3 settings, sessions, imports or audit", () => {
+  it("preserves v3 settings, sessions, imports and previous audit records", () => {
     const before = store.snapshot()
     const session = store.createSession("42")
     store.db.prepare("INSERT INTO imports VALUES ('fixture',?)").run('{"imported":1}')
     const audits = store.listAudit(0)
+    seedLegacyPolicy(store)
     store.db.exec("DROP TABLE runtime_config; PRAGMA user_version=3")
     chmodSync(directory, 0o755)
     chmodSync(store.file, 0o644)
@@ -58,13 +60,21 @@ describe("runtime configuration administration", () => {
     store.close()
     store = new AdminStore(file, 42)
     runtime = new RuntimeConfigAdmin(store, key)
-    expect(store.snapshot()).toEqual(before)
+    expect(store.snapshot()).toEqual({
+      ...before,
+      revision: before.revision + 1,
+      epoch: before.epoch + 1,
+      status: "pending",
+    })
     expect(store.session(session.value)).toBeDefined()
-    expect(store.listAudit(0)).toEqual(audits)
+    expect(store.listAudit(0)).toEqual([
+      expect.objectContaining({ operation: "settings.shared-policy" }),
+      ...audits,
+    ])
     expect(store.db.prepare("SELECT report FROM imports WHERE name='fixture'").get()?.report).toBe(
       '{"imported":1}',
     )
-    expect(store.db.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 5 })
+    expect(store.db.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 6 })
     expect(statSync(file).mode & 0o777).toBe(0o600)
     expect(statSync(directory).mode & 0o777).toBe(0o700)
     expect(runtime.snapshot().entries).toEqual([])

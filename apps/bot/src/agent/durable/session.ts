@@ -3,14 +3,7 @@ import path from "node:path"
 
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context"
 import type { AgentMessage } from "@earendil-works/pi-agent-core"
-import {
-  type Api,
-  clampThinkingLevel,
-  getSupportedThinkingLevels,
-  type ImageContent,
-  type Model,
-  type ModelThinkingLevel,
-} from "@earendil-works/pi-ai"
+import type { Api, ImageContent, Model, ModelThinkingLevel } from "@earendil-works/pi-ai"
 import type {
   AgentSessionEvent,
   AgentSessionEventListener,
@@ -78,8 +71,6 @@ export class DurableSession implements SessionHandle {
   #epoch = 0
   #lastEntries: readonly EntryRecord[] = []
   sessionId = ""
-  #model: Model<Api>
-  #thinkingLevel: ModelThinkingLevel = "off"
   readonly #children = new Set<DurableSession>()
   readonly #admission = new Semaphore(4)
   readonly #resumedAdmissions = new Map<number, () => void>()
@@ -91,7 +82,8 @@ export class DurableSession implements SessionHandle {
     conversation: Conversation,
     readonly sessionFile: string,
     readonly cwd: string,
-    model: Model<Api>,
+    readonly model: Model<Api>,
+    readonly thinkingLevel: ModelThinkingLevel,
     readonly modelRuntime: ModelRuntime,
     readonly registry: Registry,
     readonly systemPrompt: string,
@@ -106,7 +98,6 @@ export class DurableSession implements SessionHandle {
     private readonly owner?: DurableSession,
   ) {
     this.#conversation = conversation
-    this.#model = model
     this.#outbox = new DurableOutbox(
       harness,
       new GeneratedMediaFiles(path.dirname(sessionFile)),
@@ -124,6 +115,7 @@ export class DurableSession implements SessionHandle {
     sessionFile: string
     cwd: string
     model: Model<Api>
+    thinkingLevel: ModelThinkingLevel
     modelRuntime: ModelRuntime
     registry: Registry
     systemPrompt: string
@@ -171,20 +163,13 @@ export class DurableSession implements SessionHandle {
       !(await options.harness.conversation(saved.mainConversation as ConversationId, context))
     )
       throw new Error("Durable main or active conversation is missing")
-    const agent = await conversation.agent(context)
-    const restored = agent.model
-      ? options.modelRuntime.getModel(agent.model.provider, agent.model.modelId)
-      : undefined
-    const selected =
-      restored && (await options.modelRuntime.checkAuth(restored.provider))
-        ? restored
-        : options.model
     const session = new DurableSession(
       options.harness,
       conversation,
       options.sessionFile,
       options.cwd,
-      selected,
+      options.model,
+      options.thinkingLevel,
       options.modelRuntime,
       options.registry,
       options.systemPrompt,
@@ -196,15 +181,8 @@ export class DurableSession implements SessionHandle {
       options.authorizeMedia,
     )
     session.sessionId = saved.sessionId
-    session.#thinkingLevel = clampThinkingLevel(selected, agent.thinkingLevel ?? "off")
-    await conversation.configure(
-      {
-        model: { provider: selected.provider, modelId: selected.id },
-        thinkingLevel: session.thinkingLevel,
-        cwd: options.cwd,
-      },
-      context,
-    )
+    // Restored agent settings never override the applied policy.
+    await conversation.configure(session.agentSettings, context)
     await session.#outbox.prepareFiles()
     await session.attach()
     const pending = await options.harness.snapshot(OutboxDoc, context)
@@ -244,36 +222,12 @@ export class DurableSession implements SessionHandle {
     return result
   }
 
-  get model(): Model<Api> {
-    return this.#model
-  }
-  get thinkingLevel(): ModelThinkingLevel {
-    return this.#thinkingLevel
-  }
-  getAvailableThinkingLevels(): ModelThinkingLevel[] {
-    return getSupportedThinkingLevels(this.model)
-  }
-
-  async setModel(model: Model<Api>): Promise<void> {
-    if (!(await this.modelRuntime.checkAuth(model.provider)))
-      throw new Error("Model credentials are unavailable")
-    const thinkingLevel = clampThinkingLevel(model, this.thinkingLevel)
-    if (this.messages.length)
-      await this.#conversation.configure(
-        {
-          model: { provider: model.provider, modelId: model.id },
-          thinkingLevel,
-        },
-        context,
-      )
-    this.#model = model
-    this.#thinkingLevel = thinkingLevel
-  }
-
-  async setThinkingLevel(level: ModelThinkingLevel): Promise<void> {
-    const thinkingLevel = clampThinkingLevel(this.model, level)
-    if (this.messages.length) await this.#conversation.configure({ thinkingLevel }, context)
-    this.#thinkingLevel = thinkingLevel
+  private get agentSettings() {
+    return {
+      model: { provider: this.model.provider, modelId: this.model.id },
+      thinkingLevel: this.thinkingLevel,
+      cwd: this.cwd,
+    }
   }
 
   get entries(): readonly EntryRecord[] {
@@ -382,7 +336,6 @@ export class DurableSession implements SessionHandle {
       release = await owner.#admission.acquire()
       if (epoch !== owner.#epoch || this.closing)
         return { text: "", settlement: { status: "unanswered", reason: "aborted" } }
-      await this.configureInput()
       // Write recovery intent first. submit's request ID closes the crash window between the two commits.
       if (pending) await this.#outbox.record(pending)
       if (epoch !== this.rootOwner.#epoch || this.closing) {
@@ -472,7 +425,6 @@ export class DurableSession implements SessionHandle {
     }
     // Writes are durably queued while busy, without starting or steering a turn.
     // Harness places them at the next boundary before subsequent addressed inputs.
-    await this.configureInput()
     const submission = await this.#conversation.submit({ type: "write", entry }, context)
     if (onEntry || onSettled) {
       void submission
@@ -519,14 +471,7 @@ export class DurableSession implements SessionHandle {
     const source = await this.harness.conversation(target.conversationId, context)
     if (!source || !(await this.findEntry(id))) throw new Error("Durable checkpoint is missing")
     const fork = await forkCodemodeConversation(this.harness, source, target.entryId, context)
-    await fork.configure(
-      {
-        model: { provider: this.model.provider, modelId: this.model.id },
-        thinkingLevel: this.thinkingLevel,
-        cwd: this.cwd,
-      },
-      context,
-    )
+    await fork.configure(this.agentSettings, context)
     await this.harness.commit(async (tx) => {
       ;(await tx.doc(BotSessionDoc)).activeConversation = fork.id
     }, context)
@@ -687,23 +632,11 @@ export class DurableSession implements SessionHandle {
       conversation = await this.harness.createConversation(
         {
           ownership: { kind: "ownerless" },
-          agent: {
-            model: { provider: owner.model.provider, modelId: owner.model.id },
-            thinkingLevel: owner.thinkingLevel,
-            cwd: owner.cwd,
-          },
+          agent: owner.agentSettings,
         },
         context,
       )
     }
-    await conversation.configure(
-      {
-        model: { provider: owner.model.provider, modelId: owner.model.id },
-        thinkingLevel: owner.thinkingLevel,
-        cwd: owner.cwd,
-      },
-      context,
-    )
     await conversation.commit(async (tx) => {
       ;(await tx.doc(ConversationPurposeDoc, conversation.id)).purpose = purpose
     }, context)
@@ -716,12 +649,15 @@ export class DurableSession implements SessionHandle {
       (child) => child.#conversation.id === conversation.id,
     )
     if (existing) return existing
+    // Both a fresh fork and an outbox conversation restored after a crash can carry old settings.
+    await conversation.configure(owner.agentSettings, context)
     const child = new DurableSession(
       this.harness,
       conversation,
       this.sessionFile,
       this.cwd,
-      this.model,
+      owner.model,
+      owner.thinkingLevel,
       this.modelRuntime,
       this.registry,
       this.systemPrompt,
@@ -734,7 +670,6 @@ export class DurableSession implements SessionHandle {
       owner,
     )
     child.sessionId = owner.sessionId
-    child.#thinkingLevel = owner.thinkingLevel
     owner.#children.add(child)
     try {
       await child.attach()
@@ -831,22 +766,9 @@ export class DurableSession implements SessionHandle {
     this.#unsentAdmissions.clear()
   }
 
-  private async configureInput(): Promise<void> {
-    if (!this.messages.length)
-      await this.#conversation.configure(
-        {
-          model: { provider: this.model.provider, modelId: this.model.id },
-          thinkingLevel: this.thinkingLevel,
-        },
-        context,
-      )
-  }
-
   private async queue(text: string, images: ImageContent[], whenBusy: "steer" | "followUp") {
     if (this.#closing) return
     const epoch = this.#epoch
-    await this.configureInput()
-    if (epoch !== this.#epoch || this.#closing) return
     const requestId = randomUUID()
     await this.#outbox.relateInput(this.#conversation.id, requestId)
     if (epoch !== this.#epoch || this.#closing) return

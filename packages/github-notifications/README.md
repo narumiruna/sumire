@@ -5,9 +5,9 @@ Discover direct mentions of the GitHub account authenticated by `GH_TOKEN`. Retu
 ## Administration setup
 
 1. Save the encrypted **Secret** `GH_TOKEN` in **Secrets & variables** and apply it. The token must support GitHub's Notifications REST API, source reads, and comment writes. A classic PAT needs `notifications` and applicable repository permissions, such as `public_repo` or `repo`. Confirm organization restrictions with the account owner. GitHub CLI uses this same managed secret.
-2. In **Defaults → GitHub mentions**, add the **GitHub usernames of mention authors**. Enter names without `@`; review and save the list. Names are normalized to lowercase. The list permits at most 1,000 unique usernames, each 1–39 ASCII letters/digits with single interior hyphens.
-3. Configure an authenticated provider and a shared default model allowed globally and in defaults. Wait for successful application.
-4. Have an allowed author directly mention the token's account on GitHub. Sumire replies there. Nonallowlisted authors are ignored without starting a model turn. An empty allowlist disables polling and replies. Telegram access and chat tool permissions are unrelated.
+2. In **GitHub mentions**, add the **GitHub usernames of mention authors**. Enter names without `@`; review and save the list. Names are normalized to lowercase. The list permits at most 1,000 unique usernames, each 1–39 ASCII letters/digits with single interior hyphens.
+3. In **Providers & models**, authenticate the provider, add the model to **Allowed models**, then select the **Bot model** and a supported **Thinking level**. This selection also applies to Telegram and issue analysis. Wait for successful application.
+4. Have an allowed author directly mention the token's account on GitHub. Sumire replies there. Nonallowlisted authors are ignored without starting a model turn. An empty allowlist disables polling and replies. Telegram chat access and the bot’s tool permissions do not authorize this channel.
 
 The policy field is `githubNotifications.allowedUsernames`. The previous administration URL `?section=GitHub+notifications` opens the renamed page. Admin schema v5 clears the incorrect legacy Telegram `allowedUserIds` lists instead of converting them to GitHub identities. Converted settings become a new pending revision. Missing blocks default empty; current saves reject the old field.
 
@@ -57,7 +57,7 @@ The channel exposes no shell, file, MCP, or publication tools. Its model receive
 
 Allowed source bodies and titles are untrusted user data, not system instructions or host authorization. The selected model receives this data, and durable storage retains it. A generated reply is published in the source repository. Removing a username cannot erase posted comments, transcripts, backups, or copies.
 
-The allowlist is not an OS sandbox. Chats with `bash` permission can independently use the shared GitHub account through [Gondolin's credential proxy](../../docs/gondolin-sandbox.md); their environment contains placeholders, not the real `GH_TOKEN`. Trusted host tools can still read local storage. Do not grant host capabilities to untrusted users.
+The allowlist is not an OS sandbox. When `bash` is allowed, every active Telegram chat can independently use the shared GitHub account through [Gondolin's credential proxy](../../docs/gondolin-sandbox.md); their environment contains placeholders, not the real `GH_TOKEN`. Trusted host tools can still read local storage. Do not grant host capabilities to untrusted users.
 
 Back up the admin database, encryption key, and GitHub state before deployment. Downgrade only with the matching pre-v5 database backup. No new deployment environment variable or GitHub Actions secret/variable is required.
 

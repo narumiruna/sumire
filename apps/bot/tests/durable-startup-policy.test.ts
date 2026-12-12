@@ -261,6 +261,25 @@ describe("durable startup admission", () => {
     }
   })
 
+  it("does not open the admission gate if permission changes during restoration", async () => {
+    const { fixture } = await setup()
+    const open = DurableSession.open
+    vi.spyOn(DurableSession, "open").mockImplementationOnce(async (options) => {
+      const session = await open(options)
+      const store = fixture.factory.control
+      const { policy, revision } = store.snapshot()
+      policy.pausedChatIds = [123]
+      store.save(policy, revision, "7")
+      store.applied(revision + 1, true)
+      return session
+    })
+    await expect(fixture.createSession(123)).rejects.toThrow("Chat policy")
+    expect(fixture.requests).toEqual([])
+    const peer = await fixture.createSession(456)
+    fixture.enqueueAnswer("Ready")
+    expect(await peer.prompt("Other chat")).toMatchObject({ text: "Ready" })
+  })
+
   it("checks runtime admission for generation and completeSimple before any HTTP request", async () => {
     const { fixture } = await setup()
     const session = await fixture.createSession()

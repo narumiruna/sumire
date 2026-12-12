@@ -1,6 +1,6 @@
 import type { Chat } from "@narumitw/sumire-contracts"
+import { initialPolicy } from "@narumitw/sumire-policy"
 import { expect, type Page, type Route, test } from "@playwright/test"
-import { openDirectoryFilters } from "./admin-fixture.js"
 
 const stored: Chat[] = [
   ...Array.from({ length: 205 }, (_, index) => ({
@@ -62,16 +62,7 @@ async function fixture(page: Page, href = "/?section=Durable") {
         revision: 1,
         applied: 1,
         status: "applied",
-        policy: {
-          tools: [],
-          servers: [],
-          models: [],
-          providers: [],
-          defaults: { tools: [], servers: [], models: [], model: null, thinking: "off" },
-          privateUsers: [],
-          groups: [-9001],
-          chats: {},
-        },
+        policy: { ...initialPolicy(), groups: [-9001, -9002, -9003] },
       },
       "/api/inventory": { tools: [], builtInTools: [], mcp: [], providers: [] },
       "/api/audit": [],
@@ -184,16 +175,17 @@ test("searches complete IDs, retains duplicate names with separate IDs, and shar
     await expect(row).toHaveAttribute("aria-current", "true")
   }
   await inspector(page).getByText("History and context", { exact: true }).click()
-  await inspector(page).getByRole("button", { name: "Open chat settings", exact: true }).click()
-  await expect(page.locator(".chat-header").getByRole("heading")).toHaveText("Same name")
-  await expect(page.locator(".chat-header code")).toHaveText("-9002")
+  await inspector(page).getByRole("button", { name: "Manage chat access", exact: true }).click()
+  const table = page.getByRole("table", { name: "Chat access" })
+  await expect(table.getByRole("rowheader")).toHaveCount(1)
+  await expect(table.getByRole("rowheader")).toContainText("Same name")
+  await expect(table.locator("code")).toHaveText("-9002")
   state.rows = state.rows.map((row) =>
     row.id === -9002 ? { ...row, name: "Persisted rename" } : row,
   )
   await page.reload()
-  await expect(page.locator(".chat-header").getByRole("heading")).toHaveText("Persisted rename")
-  await page.getByRole("button", { name: "Chat actions", exact: true }).click()
-  await page.getByRole("menuitem", { name: "View conversation records", exact: true }).click()
+  await expect(table.getByRole("rowheader")).toContainText("Persisted rename")
+  await page.goBack()
   await expect(
     inspector(page).getByRole("heading", { name: "Persisted rename", exact: true }),
   ).toBeVisible()
@@ -474,62 +466,48 @@ test("explicitly choosing a different chat clears old inspector scope and object
   await expect(page).toHaveURL(/chat=-9001.*objectId=9/)
 })
 
-test("neutral names keep IDs in accessible labels and Chats filters use saved policy", async ({
+test("duplicate and unnamed rows retain full IDs and distinct actions when filtered", async ({
   page,
 }) => {
-  await fixture(page, "/?section=Chats")
-  const search = page.getByLabel(/Search chats|Search stored chats/, { exact: true })
+  const state = await fixture(page, "/?section=Chats")
+  const search = page.getByRole("searchbox", { name: "Search chats" })
   await search.fill("-9003")
-  const row = rows(page).getByRole("link", { name: "Unnamed group · -9003", exact: true })
-  await expect(row.locator("strong")).toHaveText("Unnamed group")
-  await expect(row.locator(".directory-chat-meta")).toHaveCount(0)
-  await row.click()
-  await expect(page.locator(".chat-header").getByRole("heading")).toHaveText("Unnamed group")
-  await page.getByRole("button", { name: "Back to chat directory", exact: true }).click()
-  await expect(row).toBeFocused()
-  await search.fill("Same name")
-  await openDirectoryFilters(page)
-  await page.getByRole("combobox", { name: "Access status", exact: true }).click()
-  await page.getByRole("option", { name: "Approved and enabled", exact: true }).click()
-  await expect(rows(page).locator(".directory-chat")).toHaveCount(1)
-  await expect(rows(page).getByRole("link")).toHaveAttribute("aria-label", "Same name · -9001")
-  await rows(page).locator(".directory-chat").click()
-  await page.getByRole("tab", { name: "Access", exact: true }).click()
-  await page
-    .getByRole("tabpanel", { name: "Access", exact: true })
-    .getByRole("button", { name: "Revoke access", exact: true })
-    .click()
-  await page.getByRole("button", { name: "Back to chat directory", exact: true }).click()
-  await expect(rows(page).getByRole("link")).toBeFocused()
-  await expect(rows(page).locator(".chat-card-pending")).toHaveText("Revocation not saved")
+  const table = page.getByRole("table", { name: "Chat access" })
+  await expect(table.getByRole("rowheader")).toContainText("Unnamed chat-9003")
+  await expect(table.getByRole("cell", { name: "Group", exact: true })).toBeVisible()
+  await search.fill("same NAME")
+  await expect(table.getByRole("rowheader")).toHaveCount(2)
+  await expect(table.locator("code")).toHaveText(["-9002", "-9001"])
+  await table.getByRole("button", { name: "Revoke access for ID -9001" }).click()
+  await expect(table.getByRole("row").filter({ hasText: "-9001" })).toContainText("Draft: Revoked")
+  await expect(table.getByRole("row").filter({ hasText: "-9002" })).not.toContainText("Draft")
   await expect(page.getByRole("region", { name: "Pending changes", exact: true })).toContainText(
     "1 unsaved change",
   )
+  expect(state.directoryReads.map((url) => url.search)).toEqual([
+    "?offset=0",
+    "?offset=100",
+    "?offset=200",
+  ])
+  expect(state.methods.every((method) => method === "GET")).toBe(true)
 })
 
-test("manual ID input stays a local draft until an explicit chat choice", async ({ page }) => {
+test("manual ID input stays local and never triggers a directory lookup or navigation", async ({
+  page,
+}) => {
   const state = await fixture(page, "/?section=Chats&chat=-9001")
-  await expect(page.locator(".chat-header").getByRole("heading")).toHaveText("Same name")
-  const back = page.getByRole("button", { name: "Back to chat directory", exact: true })
-  await back.click()
-  await openDirectoryFilters(page)
-  await page.locator(".configure-id summary").click()
-  const input = page.getByLabel("Chat ID", { exact: true })
+  const table = page.getByRole("table", { name: "Chat access" })
+  await expect(table.getByRole("rowheader")).toContainText("Same name")
+  const input = page.getByLabel("Telegram ID to approve", { exact: true })
   const previousReads = state.directoryReads.length
-  await input.fill("-9002")
+  await input.fill("-9999")
   await expect(page).toHaveURL(/chat=-9001/)
-  await page.getByRole("button", { name: "Show selected chat", exact: true }).click()
-  await expect(page.locator(".chat-header code")).toHaveText("-9001")
+  await expect(table.getByRole("rowheader")).toHaveCount(1)
+  await expect(table.locator("code")).toHaveText("-9001")
+  await page.getByRole("button", { name: "Clear ID input" }).click()
+  await expect(input).toHaveValue("")
+  await expect(input).toBeFocused()
   expect(state.directoryReads.length).toBe(previousReads)
-  await back.click()
-  await expect(input).toHaveValue("-9002")
-  await page.getByRole("button", { name: "Open details", exact: true }).click()
-  await expect(page).toHaveURL(/chat=-9002/)
-  await expect(page.locator(".chat-header code")).toHaveText("-9002")
-  await page.goBack()
-  await expect(page.locator(".chat-header code")).toHaveText("-9001")
-  await back.click()
-  await expect(input).toHaveValue("-9001")
   expect(state.methods.every((method) => method === "GET")).toBe(true)
 })
 

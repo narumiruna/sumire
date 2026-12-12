@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { effectivePolicy } from "@narumitw/sumire-policy"
+import { isChatAllowed } from "@narumitw/sumire-policy"
 import { AdminError, type AdminStore, digest } from "./store.js"
 
 export const accessTokenPattern = /^[a-f0-9]{64}$/
@@ -26,7 +26,7 @@ export class ChatAccess {
       throw new AdminError(400, "Invalid chat")
     this.store.observe(chat.id, chat.type, chat.name)
     const { policy } = this.store.snapshot()
-    if (effectivePolicy(policy, chat.id).enabled) return { approved: true as const }
+    if (isChatAllowed(policy, chat.id)) return { approved: true as const }
     const db = this.store.db
     db.prepare("DELETE FROM chat_access_requests WHERE expires<=?").run(now)
     const previous = db
@@ -61,8 +61,7 @@ export class ChatAccess {
     const policy = this.store.snapshot().policy
     const list = chat.id > 0 ? policy.privateUsers : policy.groups
     if (!list.includes(chat.id)) list.push(chat.id)
-    const override = policy.chats[String(chat.id)]
-    if (override) override.enabled = true
+    policy.pausedChatIds = policy.pausedChatIds.filter((id) => id !== chat.id)
     return this.store.save(
       policy,
       revision,

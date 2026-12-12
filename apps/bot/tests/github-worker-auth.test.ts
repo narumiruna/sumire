@@ -48,9 +48,8 @@ function fixture(expiresAt = now - 1) {
   const policy = store.snapshot().policy
   policy.githubNotifications.allowedUsernames = ["trusted-author"]
   policy.models = [modelRef]
-  policy.defaults.models = [modelRef]
-  policy.defaults.model = modelRef
-  policy.defaults.thinking = "off"
+  policy.model = modelRef
+  policy.thinking = "off"
   policy.providers = [{ id: "openai", enabled: true, models: [] }]
   store.save(policy, store.snapshot().revision, "42")
   runtime.saveGitHub(

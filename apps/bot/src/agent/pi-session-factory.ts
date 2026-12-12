@@ -20,7 +20,7 @@ import type { ThreeProjectWorker } from "@narumitw/sumire-three-projects/worker"
 import { createDurableInspector } from "../admin/durable-inspector.js"
 import type { GitHubAuth } from "../admin/github-auth.js"
 import type { McpAdmin } from "../admin/mcp.js"
-import { chatModelRuntime } from "../admin/providers.js"
+import { chatModelRuntime, selectChatModel } from "../admin/providers.js"
 import { adminShellEnvironment } from "../admin/shell.js"
 import type { AdminStore } from "../admin/store.js"
 import type { Settings } from "../config/settings.js"
@@ -258,7 +258,7 @@ export async function createPiSessionFactory(
     async create(chatId) {
       const state = control.store.snapshot()
       control.store.assertChat(chatId, state.revision)
-      const policy = effectivePolicy(state.policy, chatId)
+      const policy = effectivePolicy(state.policy)
       const promptTools = coding.filter((tool) => control.store.allowsTool(chatId, tool.name))
       const cwd = executionFactory ? settings.botWorkdir : guestWorkdir
       const selectedSkills = loadedSkills.filter((skill) => policy.skills.includes(skill.name))
@@ -287,36 +287,27 @@ export async function createPiSessionFactory(
       ]
         .filter(Boolean)
         .join("\n\n")
+      const assertEpoch = () => {
+        if (control.store.snapshot().epoch !== state.epoch)
+          throw new Error("Operation is not allowed because the chat policy changed")
+      }
       const assertSessionPolicy = () => {
         control.store.assertChat(chatId)
-        const latest = control.store.snapshot()
-        const current = effectivePolicy(latest.policy, chatId)
-        if (
-          latest.epoch !== state.epoch ||
-          current.model !== policy.model ||
-          current.thinking !== policy.thinking
-        )
-          throw new Error("Chat policy changed before session startup")
+        assertEpoch()
       }
-      const ref = policy.model
-      const requested = ref
-        ? modelRuntime.getModel(ref.slice(0, ref.indexOf("/")), ref.slice(ref.indexOf("/") + 1))
-        : undefined
-      const selectedModel =
-        requested &&
-        policy.models.includes(`${requested.provider}/${requested.id}`) &&
-        (await modelRuntime.checkAuth(requested.provider))
-          ? requested
-          : undefined
+      const selectedModel = selectChatModel(policy, modelRuntime)
+      if (!(await modelRuntime.checkAuth(selectedModel.provider)))
+        throw new Error("尚未設定 Pi 驗證，請管理員在 Web UI 設定 provider。")
+      assertSessionPolicy()
       // Conversation.abort() can resume the whole scheduler while legacy scopes are still pending.
       // Keep model requests and capabilities closed until every scope and restored setting is ready.
       let admissionReady = false
       const assertAdmission = () => {
         if (!admissionReady) throw new Error("Durable session startup admission is not ready")
+        assertEpoch()
       }
       const authorize = (name: string) => {
         assertAdmission()
-        control.store.assertChat(chatId)
         if (!control.store.allowsTool(chatId, name)) throw new Error("Tool is not allowed")
       }
       const runtime = chatModelRuntime(modelRuntime, control.store, chatId, assertAdmission)
@@ -334,7 +325,6 @@ export async function createPiSessionFactory(
         ...chatMcpConfig,
         servers: chatMcpConfig.servers.filter((server) => policy.servers.includes(server.name)),
       }
-      if (!selectedModel) throw new Error("尚未設定 Pi 驗證，請管理員在 Web UI 設定 provider。")
       const directory = path.join(settings.botSessionLogDir, String(chatId), "durable")
       await mkdir(directory, { recursive: true, mode: 0o700 })
       await chmod(directory, 0o700)
@@ -494,9 +484,7 @@ export async function createPiSessionFactory(
                 mcpExtensionNames = new Set(groups.keys())
               },
               (server, cwd, home) => {
-                control.store.assertChat(chatId)
-                if (control.store.snapshot().epoch !== state.epoch)
-                  throw new Error("Chat policy changed before MCP startup")
+                assertSessionPolicy()
                 return createMcpTransport(server, cwd, home)
               },
               (server, tool) => control.store.allowsTool(chatId, tool, server),
@@ -504,6 +492,7 @@ export async function createPiSessionFactory(
             )
           : undefined
       const cleanup = async () => {
+        admissionReady = false
         const results = await Promise.allSettled([
           Promise.resolve().then(() => mcp?.close()),
           Promise.resolve().then(() => polymarket.dispose()),
@@ -538,13 +527,13 @@ export async function createPiSessionFactory(
                 "Use an available tool for the request before claiming it cannot run. Do not ask the user to supply a tool result or infer that the source cannot be read.",
                 permittedMcp.servers.length > 0
                   ? [
-                      "MCP server access is authorized for this chat. A missing MCP tool can mean a discovery or connection failure, an empty server tool list, or a tool policy limit.",
+                      "The shared bot policy permits MCP server access. A missing MCP tool can mean a discovery or connection failure, an empty server tool list, or a tool policy limit.",
                       direct.includes("codemode")
                         ? "For a missing MCP tool, use codemode searchTools/describeNamespace once to retry discovery. Only call tools returned by discovery. If the tool is still absent, report that discovery did not provide it and ask the administrator to check the connection and tool policy."
-                        : "Codemode is not enabled for this chat. Do not use it for discovery. If an MCP tool is absent, report that it is currently unavailable and ask the administrator to check the connection and tool policy.",
+                        : "Codemode is not enabled in the shared bot policy. Do not use it for discovery. If an MCP tool is absent, report that it is currently unavailable and ask the administrator to check the connection and tool policy.",
                       "Do not claim that missing discovery results prove missing authorization.",
                     ].join(" ")
-                  : "If the required tool is absent, explain that it is not enabled for this chat and ask the administrator to authorize it in the Web UI.",
+                  : "If the required tool is absent, report that it is unavailable and ask the administrator to check shared tool permissions in the Web UI.",
               ].join("\n")
             }),
           ],
@@ -652,6 +641,7 @@ export async function createPiSessionFactory(
           sessionFile,
           cwd: execution.cwd,
           model: selectedModel,
+          thinkingLevel: policy.thinking,
           modelRuntime: runtime,
           registry,
           systemPrompt,
@@ -661,8 +651,7 @@ export async function createPiSessionFactory(
           authorizeMedia,
           cleanup,
         })
-        await session.setModel(selectedModel)
-        await session.setThinkingLevel(policy.thinking)
+        assertSessionPolicy()
         admissionReady = true
         logger.info("Pi chat tool access", {
           "event.name": "pi.tools.configured",

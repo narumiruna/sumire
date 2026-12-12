@@ -30,9 +30,8 @@ async function fixture() {
   const policy = initialPolicy()
   policy.githubNotifications.allowedUsernames = ["trusted-author"]
   policy.models = [modelRef]
-  policy.defaults.models = [modelRef]
-  policy.defaults.model = modelRef
-  policy.defaults.thinking = "off"
+  policy.model = modelRef
+  policy.thinking = "off"
   policy.providers = [{ id: "openai", enabled: true, models: [] }]
   const state: Snapshot = { revision: 1, applied: 1, status: "applied", epoch: 1, policy }
   const model = { provider: "openai", id: "gpt-6.1-sol", reasoning: false }

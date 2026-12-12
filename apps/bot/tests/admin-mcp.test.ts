@@ -183,17 +183,11 @@ it("deletes unreferenced MCP entries with revision, probe, and reference checks 
     expect(() => mcp.remove("fixture0", 1, "42")).toThrow("Settings changed")
     expect(() => mcp.remove("missing", 17, "42")).toThrow("not found")
     expect(store.snapshot()).toEqual(before)
-    for (const scope of ["global", "default", "chat"]) {
-      const policy = store.snapshot().policy
-      // Write directly to isolate reference checks, including legacy inconsistent references.
-      if (scope === "global") policy.servers = ["fixture0"]
-      if (scope === "default") policy.defaults.servers = ["fixture0"]
-      if (scope === "chat")
-        policy.chats["42"] = { ...policy.defaults, enabled: true, servers: ["fixture0"] }
-      store.db.prepare("UPDATE settings SET policy=? WHERE id=1").run(JSON.stringify(policy))
-      expect(() => mcp.remove("fixture0", 17, "42")).toThrow("selections first")
-      store.db.prepare("UPDATE settings SET policy=? WHERE id=1").run(JSON.stringify(before.policy))
-    }
+    store.db
+      .prepare("UPDATE settings SET policy=? WHERE id=1")
+      .run(JSON.stringify({ ...before.policy, servers: ["fixture0"] }))
+    expect(() => mcp.remove("fixture0", 17, "42")).toThrow("Tool permissions")
+    store.db.prepare("UPDATE settings SET policy=? WHERE id=1").run(JSON.stringify(before.policy))
     const probe = {} as never
     mcp.probes.add(probe)
     expect(() => mcp.remove("fixture0", 17, "42")).toThrow("connection test")
@@ -290,7 +284,6 @@ it.each([undefined, "subdir"])(
       store.applied(store.snapshot().revision, true)
       expect((await mcp.discover("fixture")).tools).toContain("mcp__fixture__echo")
       expect(store.snapshot().policy.tools).not.toContain("mcp__fixture__echo")
-      expect(store.snapshot().policy.defaults.tools).not.toContain("mcp__fixture__echo")
       expect(store.snapshot().policy.servers).toEqual([])
       const revision = store.snapshot().revision
       await mcp.discover("fixture")

@@ -55,7 +55,6 @@ describe("MCP observations", () => {
       })
       expect(store.snapshot()).toEqual(before)
       expect(store.snapshot().policy.tools).toEqual([])
-      expect(store.snapshot().policy.defaults.tools).toEqual([])
       expect(store.snapshot().policy.servers).toEqual([])
       expect(mcp.probes.size).toBe(0)
       expect(McpCapability.prototype.ready).toHaveBeenCalledTimes(1)

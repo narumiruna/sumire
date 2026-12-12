@@ -58,13 +58,7 @@ export function SaveStatus({
   const pending =
     dirty || localPending || mcpDirty || providerPending || runtimePending || Boolean(recover)
   const scopes = [
-    ...new Set(
-      entries.flatMap((entry) =>
-        entry.targets.map((target) =>
-          target.chat ? t("save.scopeChat", { id: target.chat }) : pageLabel(target.page),
-        ),
-      ),
-    ),
+    ...new Set(entries.flatMap((entry) => entry.targets.map((target) => pageLabel(target.page)))),
   ]
   const navigating = useRef(false)
   useEffect(() => {
@@ -334,11 +328,7 @@ export function SaveStatus({
                       variant="ghost"
                       onClick={() => reviewEditor(target)}
                     >
-                      {t("save.reviewScope", {
-                        scope: target.chat
-                          ? t("save.reviewChat", { id: target.chat })
-                          : pageLabel(target.page),
-                      })}
+                      {t("save.reviewScope", { scope: pageLabel(target.page) })}
                     </Button>
                   ))}
               </Flex>

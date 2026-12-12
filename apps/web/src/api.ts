@@ -3,7 +3,7 @@ import { policySchema } from "@narumitw/sumire-policy"
 import { LocalizedError, type MessageKey } from "./i18n.js"
 
 export type { Inventory, Snapshot } from "@narumitw/sumire-contracts"
-export type { Policy, ProviderSettings, Selection } from "@narumitw/sumire-policy"
+export type { Policy, ProviderSettings } from "@narumitw/sumire-policy"
 
 export class ApiError extends LocalizedError {
   constructor(
@@ -56,14 +56,4 @@ export function parseSnapshot(value: unknown): Snapshot {
   )
     throw new LocalizedError("error.snapshot")
   return { ...snapshot, policy: policySchema.parse(snapshot.policy) }
-}
-
-export function parseIds(value: string, positive: boolean) {
-  const result = value
-    .split(/[\s,]+/)
-    .filter(Boolean)
-    .map(Number)
-  if (result.some((id) => !Number.isSafeInteger(id) || (positive ? id <= 0 : id >= 0)))
-    throw new LocalizedError("error.ids")
-  return [...new Set(result)]
 }

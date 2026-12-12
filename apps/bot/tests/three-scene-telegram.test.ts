@@ -64,10 +64,8 @@ async function setup() {
   )
   const policy = control.snapshot().policy
   policy.tools = [...threeSceneToolNames]
-  policy.defaults.tools = [...policy.tools]
   policy.models = ["openai/gpt-6.1-sol"]
-  policy.defaults.models = [...policy.models]
-  policy.defaults.model = "openai/gpt-6.1-sol"
+  policy.model = "openai/gpt-6.1-sol"
   control.save(policy, 1, "7")
   control.applied(2, true)
   const open = async () => {

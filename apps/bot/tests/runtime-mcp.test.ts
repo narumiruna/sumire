@@ -408,7 +408,6 @@ it("activates a previously unresolved server without automatically granting its 
   )
   const state = store.snapshot()
   state.policy.servers = ["fixture"]
-  state.policy.defaults.servers = ["fixture"]
   store.save(state.policy, state.revision, "42")
   store.applied(store.snapshot().revision, true)
   await expect(mcp.discover("fixture")).rejects.toThrow("disabled or invalid")
@@ -463,9 +462,7 @@ it("retains an explicitly approved runtime tool in a 513-tool discovery director
   )
   const state = store.snapshot()
   state.policy.servers = ["bulk"]
-  state.policy.defaults.servers = ["bulk"]
   state.policy.tools.push("mcp__bulk__tool_0")
-  state.policy.defaults.tools?.push("mcp__bulk__tool_0")
   store.save(state.policy, state.revision, "7")
   store.applied(store.snapshot().revision, true)
   const factory = await createTestSessionFactory(
@@ -519,10 +516,8 @@ it("applies key rotation by closing durable MCP sessions without replaying an in
   )
   const state = store.snapshot()
   state.policy.servers = ["fixture"]
-  state.policy.defaults.servers = ["fixture"]
   const names = ["echo", "hold", "environment"].map((name) => `mcp__fixture__${name}`)
   state.policy.tools.push(...names)
-  state.policy.defaults.tools?.push(...names)
   store.save(state.policy, state.revision, "7")
   store.applied(store.snapshot().revision, true)
   const factory = await createTestSessionFactory(
@@ -583,9 +578,9 @@ it("applies key rotation by closing durable MCP sessions without replaying an in
     expect(store.snapshot().status).toBe("applied")
     expect(store.snapshot().policy).toEqual(policy)
     expect((await readdir(mcpDirectory)).filter((name) => name.startsWith("process-"))).toEqual([])
-    await expect(
+    await expect(async () =>
       retained.execute("stale", {}, undefined, undefined, undefined as never),
-    ).rejects.toThrow()
+    ).rejects.toThrow("admission")
     fixture.enqueue("mcp__fixture__echo", { returnSecret: true })
     await registry.submit(123, "Use the replacement connection")
     expect(created).toHaveLength(2)

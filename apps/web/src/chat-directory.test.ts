@@ -46,7 +46,7 @@ describe("stored chat display names", () => {
   })
 })
 
-describe("optional chat management columns", () => {
+describe("conversation log chat selector", () => {
   const directory: ChatDirectory = {
     chats: [{ id: 42, name: "Long name 👩‍💻 <untrusted>", type: "private" }],
     knownChats: [],
@@ -97,33 +97,22 @@ describe("optional chat management columns", () => {
     expect(html).not.toContain("directory-model")
     expect(html).not.toContain("Copy ID")
   })
-  it("renders five management columns, native detail links and independent ID controls", () => {
+  it("keeps load failures actionable without exposing any cached list", () => {
     const html = renderToStaticMarkup(
       createElement(
         Theme,
         {},
         createElement(ChatSelector, {
-          directory,
+          directory: { ...directory, error: "Lookup failed" },
           chat: "42",
           onSelect: () => {},
-          badge: () => "Approved · Disabled",
-          actions: () => "Manage access",
-          columns: {
-            model: () => "Shared model",
-            issues: () => "Inventory unknown",
-            href: (chat) => `?section=Chats&chat=${chat.id}`,
-            copyId: () => createElement("button", { type: "button" }, "Copy ID"),
-          },
         }),
       ),
     )
-    for (const label of ["Chat", "Access", "Effective model", "Configuration issues", "Actions"])
-      expect(html).toContain(`>${label}<`)
-    expect(html).toContain('href="?section=Chats&amp;chat=42"')
-    expect(html).toContain("Long name 👩‍💻 &lt;untrusted&gt;")
-    expect(html).toContain("Approved · Disabled")
-    expect(html).toContain("Copy ID")
-    expect(html).not.toMatch(/<a[^>]*>[\s\S]*?<button[^>]*>Copy ID[\s\S]*?<\/a>/)
+    expect(html).toContain('role="alert"')
+    expect(html).toContain("Lookup failed")
+    expect(html).toContain("Retry chats")
+    expect(html).not.toContain("Long name")
   })
 })
 

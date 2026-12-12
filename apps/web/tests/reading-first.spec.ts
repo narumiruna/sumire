@@ -6,7 +6,6 @@ import { durableFixture, historyInput, untrusted } from "./durable-fixture.js"
 const pages = [
   "Chats",
   "Durable",
-  "Defaults",
   "Model Providers",
   "Tool permissions",
   "Skills",
@@ -17,7 +16,7 @@ const pages = [
 ]
 
 for (const width of [390, 1440]) {
-  test(`reading-first visual acceptance for all ten pages at ${width}px`, async ({
+  test(`reading-first visual acceptance for settings and logs pages at ${width}px`, async ({
     page,
   }, info) => {
     test.setTimeout(90000)
@@ -110,7 +109,7 @@ test("navigation rail and reading width controls are reversible without data wri
   await page.getByRole("button", { name: "Restore layout", exact: true }).click()
   await page.getByRole("button", { name: "Expand chat list", exact: true }).click()
   await expect(page.locator(".durable-directory-pane")).toBeVisible()
-  await navigate(page, "Defaults")
+  await navigate(page, "Model Providers")
   await expect(sidebar).toHaveAttribute("data-collapsed", "true")
   expect(state.methods.every((method) => method === "GET")).toBe(true)
 })
@@ -124,7 +123,7 @@ test("compact navigation retains localized links and the native language selecto
   await page.getByRole("button", { name: "展開導覽", exact: true }).click()
   await expect(page.locator(".sidebar")).toHaveAttribute("data-collapsed", "false")
   await page.getByLabel("語言", { exact: true }).selectOption("ja")
-  await expect(page.getByRole("link", { name: "共通の既定値", exact: true })).toBeVisible()
+  await expect(page.getByRole("link", { name: "プロバイダーとモデル", exact: true })).toBeVisible()
 })
 
 test("pending save controls follow the rail width and keep review explicit", async ({
@@ -133,9 +132,7 @@ test("pending save controls follow the rail width and keep review explicit", asy
   await page.setViewportSize({ width: 1440, height: 1000 })
   const fixture = await adminDesignFixture(page, "reading")
   await navigate(page, "Tool permissions")
-  await page
-    .getByRole("checkbox", { name: "Default chat permission for tool read", exact: true })
-    .uncheck()
+  await page.getByRole("checkbox", { name: "Allow tool read", exact: true }).uncheck()
   const bar = page.locator(".changes-bar")
   await expect(bar).toBeVisible()
   expect((await bar.boundingBox())?.x).toBe(76)

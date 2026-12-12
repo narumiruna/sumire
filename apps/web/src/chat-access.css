@@ -1,0 +1,93 @@
+.chat-access label {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+.chat-access form {
+  padding-block-end: 1rem;
+  margin-block-end: 1rem;
+  border-block-end: 1px solid var(--surface-line);
+}
+.chat-access form .prose {
+  margin-block: 0 0.5rem;
+}
+.chat-access .rt-TextFieldRoot {
+  box-shadow: inset 0 0 0 1px var(--gray-10);
+}
+.chat-access .rt-TextFieldInput {
+  font-size: 1rem;
+}
+.chat-access .settings-section__body {
+  container-type: inline-size;
+}
+.chat-access .prose[role="status"] {
+  margin-block: 0.5rem;
+}
+.chat-access-hint {
+  display: none;
+}
+@container (width < 44rem) {
+  .chat-access-hint {
+    display: inline;
+  }
+}
+.chat-access-scroll {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: 70vh;
+  border: 1px solid var(--surface-line);
+  border-radius: var(--radius-3);
+  scroll-padding-block-start: 4rem;
+}
+.chat-access-scroll:focus-visible,
+.chat-access:focus-visible {
+  outline: 2px solid var(--teal-11);
+  outline-offset: 3px;
+}
+.chat-access table {
+  border-spacing: 0;
+  border-collapse: separate;
+  inline-size: 100%;
+  min-inline-size: 44rem;
+  text-align: start;
+}
+.chat-access :is(th, td) {
+  padding: 0.75rem;
+  text-align: start;
+}
+.chat-access thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--gray-3);
+}
+.chat-access tbody th {
+  background: var(--color-panel-solid);
+  overflow-wrap: anywhere;
+}
+.chat-access thead th:first-child {
+  inline-size: 30%;
+}
+.chat-access thead th:last-child {
+  inline-size: 32%;
+}
+.chat-access tbody :is(th, td) {
+  border-block-start: 1px solid var(--surface-line);
+}
+.chat-access tbody code {
+  display: block;
+  margin-block-start: 0.25rem;
+  white-space: nowrap;
+}
+.chat-access .rt-Badge {
+  white-space: normal;
+}
+/* Pin names only when the remaining columns still have room to scroll into view. */
+@container (min-width: 32rem) {
+  .chat-access th:first-child {
+    position: sticky;
+    inset-inline-start: 0;
+  }
+  .chat-access thead th:first-child {
+    background: var(--gray-3);
+  }
+}
