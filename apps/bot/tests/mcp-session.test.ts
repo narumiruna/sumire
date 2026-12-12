@@ -168,7 +168,7 @@ describe("MCP through durable sessions", () => {
     expect(text).toContain('"name":"mcp__fake"')
     expect(text).toContain("Use echo for testing")
     const prompt = JSON.stringify(fixture.requests[0]?.messages)
-    expect(prompt).toContain("## mcp__fake_peer")
+    expect(prompt).toContain("- mcp__fake_peer: MCP server")
     expect(prompt).not.toContain("declare const tools: { mcp__fake__echo")
     expect(prompt).not.toContain("Use echo for testing")
     expect(text).toContain("structuredContent")

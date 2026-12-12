@@ -461,7 +461,7 @@ describe("durable view translation", () => {
           run,
           tools: [tool({ status, entry: 3 as EntryId })],
           nestedTools: [nested({ status, summary: { isError: false } })],
-          generation: { attempt: 2, retry: { at: 100, error: "retry" } },
+          generation: { attempt: 2, retry: { from: 50, at: 100, error: "retry" } },
           compactions: [
             {
               taskId: 40 as TaskId<CompactionResult>,
@@ -482,8 +482,10 @@ describe("durable view translation", () => {
 
   it("logs each retry start but not retry updates or removal", () => {
     const { emit, logger, forward } = setup()
-    const first = view({ generation: { attempt: 2, retry: { at: 100, error: "retry" } } })
-    const second = view({ generation: { attempt: 3, retry: { at: 200, error: "retry" } } })
+    const first = view({ generation: { attempt: 2, retry: { from: 50, at: 100, error: "retry" } } })
+    const second = view({
+      generation: { attempt: 3, retry: { from: 150, at: 200, error: "retry" } },
+    })
     forward(view(), first)
     forward(first, structuredClone(first))
     forward(first, view({ generation: { attempt: 2 } }))
