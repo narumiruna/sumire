@@ -7,6 +7,19 @@ The bot image contains two local Gondolin images. The worker starts a new offlin
 
 The source and artifact caps are 128 files and 16 MiB or 24 MiB, respectively. Build and render each have a separate deadline (60 seconds and 270 seconds). The two PNG files together cannot exceed 4 MiB. The desktop viewport is 640×420; the mobile viewport is 320×480. Nothing in these guests can approve or publish a project.
 
+## Build dependencies
+
+The lockfile generator currently requires a flat Vite and Three.js dependency
+tree. Vite 8.4.2 introduces a nested dependency in the root lockfile that the
+generator cannot stage. Before updating Vite, verify the guest dependency
+install from the repository root:
+
+```sh
+docker build --target three-build-dependencies .
+```
+
+CI runs this stage separately from the production application import check.
+
 ## Offline smoke test
 
 From the repo root, build and run the worker fixture on a Linux Docker host with QEMU support. The run uses no Telegram account or production volume. The image build needs access to the package and browser repositories; the fixture does not need network access.
