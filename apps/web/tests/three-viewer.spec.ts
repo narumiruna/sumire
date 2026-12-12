@@ -203,6 +203,35 @@ test("fills the viewport, supports drag and keyboard controls, and reloads edits
   await expect(page.getByRole("button", { name: "Reset view" })).toBeVisible()
 })
 
+test("resets the view with a middle click and still zooms with the wheel", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 })
+  await serveViewer(page, () => cabin)
+  await page.goto(scenePath)
+  const canvas = page.locator("canvas")
+  await expect(canvas).toBeVisible()
+  await expect(canvas).toHaveAccessibleDescription(/middle mouse button to reset the view/)
+  await page.keyboard.press("Tab")
+  await expect(canvas).toBeFocused()
+  const frame = () => sceneFrame(canvas)
+  const initial = await frame()
+
+  await page.mouse.move(400, 300)
+  await page.mouse.down({ button: "middle" })
+  await page.mouse.move(400, 350)
+  expect((await frame()).equals(initial)).toBe(true)
+  await page.mouse.up({ button: "middle" })
+
+  await canvas.press("ArrowLeft")
+  await canvas.press("Shift+ArrowUp")
+  const moved = await frame()
+  expect(moved.equals(initial)).toBe(false)
+  await page.mouse.wheel(0, -150)
+  await expect.poll(async () => (await frame()).equals(moved)).toBe(false)
+
+  await page.mouse.click(400, 300, { button: "middle" })
+  expect((await frame()).equals(initial)).toBe(true)
+})
+
 test("opens and dismisses scene information without native popovers", async ({ page }) => {
   await page.addInitScript(() => {
     Reflect.deleteProperty(HTMLElement.prototype, "popover")

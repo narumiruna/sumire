@@ -161,6 +161,7 @@ function renderScene(data: ThreeSceneSpec, context: WebGL2RenderingContext) {
   camera.position.set(...data.camera.position)
   const distance = camera.position.distanceTo(target)
   const controls = new OrbitControls(camera, canvas)
+  controls.mouseButtons.MIDDLE = null
   controls.target.copy(target)
   controls.minDistance = distance / 20
   controls.maxDistance = distance * 10
@@ -184,9 +185,19 @@ function renderScene(data: ThreeSceneSpec, context: WebGL2RenderingContext) {
 
   const zoomIn = () => controls.dollyIn(0.85)
   const zoomOut = () => controls.dollyOut(0.85)
+  const resetView = () => controls.reset()
   element("zoom-in").addEventListener("click", zoomIn)
   element("zoom-out").addEventListener("click", zoomOut)
-  element("reset-view").addEventListener("click", () => controls.reset())
+  element("reset-view").addEventListener("click", resetView)
+  canvas.addEventListener("pointerdown", (event) => {
+    // Prevent the browser's middle-button autoscroll or paste.
+    if (event.button === 1) event.preventDefault()
+  })
+  canvas.addEventListener("auxclick", (event) => {
+    if (event.button !== 1) return
+    event.preventDefault()
+    resetView()
+  })
   canvas.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return
     const angle = Math.PI / 18
