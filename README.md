@@ -158,7 +158,9 @@ CI runs quality checks and four test jobs concurrently: two complementary Vitest
 shards for the bot, the web tests, and all `packages/` tests. `fail-fast: false`
 lets every shard report its result. The existing `typescript-checks` status is an
 aggregate gate: it fails if quality checks or any test job fails, is cancelled,
-or is skipped. The container application build remains a separate check.
+or is skipped. The separate container check builds `three-build-dependencies`
+to verify the Vite and Three.js install, and `runtime-application` to verify
+production application imports.
 
 Each runner executes `npm run build:packages` once, building shared packages in
 local dependency order without recursively running their `prebuild` hooks. It
