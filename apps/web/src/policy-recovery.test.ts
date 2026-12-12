@@ -1,4 +1,4 @@
-import { inherited, initialPolicy, type Policy } from "@narumitw/sumire-policy"
+import { initialPolicy, type Policy, policySchema } from "@narumitw/sumire-policy"
 import { afterEach, describe, expect, it } from "vitest"
 import { setLocale } from "./i18n.js"
 import { recoverPolicy } from "./policy-recovery.js"
@@ -15,41 +15,31 @@ describe("localized policy recovery", () => {
     {
       locale: "zh-TW",
       labels: [
-        "全域工具可用性",
-        "全域技能可用性",
-        "全域 MCP 可用性",
-        "全域模型可用性",
-        "私人訊息存取權",
-        "群組與頻道存取權",
+        "已授權的工具",
+        "已啟用的技能",
+        "已授權的 MCP 伺服器",
+        "允許的模型",
+        "模型",
+        "思考層級",
         "供應商設定與順序",
         "GitHub 提及作者",
-        "共用預設值：已授權的工具",
-        "共用預設值：已啟用的技能",
-        "共用預設值：已授權的 MCP 伺服器",
-        "共用預設值：允許的模型",
-        "共用預設值：模型",
-        "共用預設值：思考層級",
-        "聊天 42 設定",
+        "私人訊息存取權",
+        "群組／頻道存取權",
       ],
     },
     {
       locale: "ja",
       labels: [
-        "グローバルなツールの利用可否",
-        "グローバルなスキルの利用可否",
-        "グローバルな MCP の利用可否",
-        "グローバルなモデルの利用可否",
-        "ダイレクトメッセージのアクセス権",
-        "グループとチャンネルのアクセス権",
+        "許可されたツール",
+        "有効なスキル",
+        "許可された MCP サーバー",
+        "許可されたモデル",
+        "モデル",
+        "思考レベル",
         "プロバイダーの設定と順序",
         "GitHub メンションの投稿者",
-        "共通の既定値：許可されたツール",
-        "共通の既定値：有効なスキル",
-        "共通の既定値：許可された MCP サーバー",
-        "共通の既定値：許可されたモデル",
-        "共通の既定値：モデル",
-        "共通の既定値：思考レベル",
-        "チャット 42 の設定",
+        "ダイレクトメッセージのアクセス権",
+        "グループ／チャンネルのアクセス権",
       ],
     },
   ] as const)("uses $locale labels without changing recovery values, IDs, or choices", (text) => {
@@ -57,8 +47,6 @@ describe("localized policy recovery", () => {
     for (const key of ["tools", "skills", "servers", "models"] as const) {
       draft[key] = ["local-value"]
       latest[key] = ["saved-value"]
-      draft.defaults[key] = ["local-value"]
-      latest.defaults[key] = ["saved-value"]
     }
     draft.privateUsers = [42]
     latest.privateUsers = [43]
@@ -68,12 +56,12 @@ describe("localized policy recovery", () => {
     latest.providers = [{ id: "saved-provider", enabled: false, models: [] }]
     draft.githubNotifications.allowedUsernames = ["octocat"]
     latest.githubNotifications.allowedUsernames = ["hubot"]
-    draft.defaults.model = "local-provider/model"
-    latest.defaults.model = "saved-provider/model"
-    draft.defaults.thinking = "high"
-    latest.defaults.thinking = "low"
-    draft.chats["42"] = { ...inherited, tools: [], enabled: true }
-    latest.chats["42"] = { ...inherited, enabled: false }
+    draft.model = "local-provider/model"
+    latest.model = "saved-provider/model"
+    draft.thinking = "high"
+    latest.thinking = "low"
+    draft.pausedChatIds = [42]
+    latest.pausedChatIds = [-43]
     const original = structuredClone({ base, draft, latest })
     const english = recoverPolicy(base, draft, latest)
     const choices = Object.fromEntries(english.changes.map(({ id }) => [id, "draft" as const]))
@@ -83,7 +71,7 @@ describe("localized policy recovery", () => {
     const result = recoverPolicy(base, draft, latest)
     expect(result.changes.map(({ label }) => label)).toEqual(text.labels)
     expect(result.policy).toEqual(english.policy)
-    expect(result.unresolved).toBe(15)
+    expect(result.unresolved).toBe(10)
     expect(result.changes.map(({ label: _, ...change }) => change)).toEqual(
       english.changes.map(({ label: _, ...change }) => change),
     )
@@ -123,31 +111,27 @@ describe("policy recovery", () => {
   })
   it("keeps concurrent values outside local edits", () => {
     const { base, draft, latest } = policies()
-    draft.defaults.thinking = "high"
+    draft.thinking = "high"
     latest.privateUsers = [42]
-    latest.chats["42"] = { ...inherited, enabled: false }
+    latest.pausedChatIds = [42]
     const result = recoverPolicy(base, draft, latest)
     expect(result.policy.privateUsers).toEqual([42])
-    expect(result.policy.chats["42"]?.enabled).toBe(false)
-    expect(result.policy.defaults.thinking).toBe("high")
+    expect(result.policy.pausedChatIds).toEqual([42])
+    expect(result.policy.thinking).toBe("high")
     expect(result.unresolved).toBe(0)
-    expect(result.changes.map((change) => change.id)).toEqual(["defaults.thinking"])
+    expect(result.changes.map((change) => change.id)).toEqual(["thinking"])
   })
 
   it("requires an explicit choice for overlapping changes", () => {
     const { base, draft, latest } = policies()
-    draft.defaults.thinking = "high"
-    latest.defaults.thinking = "low"
+    draft.thinking = "high"
+    latest.thinking = "low"
     const unresolved = recoverPolicy(base, draft, latest)
     expect(unresolved.unresolved).toBe(1)
-    expect(unresolved.policy.defaults.thinking).toBe("low")
+    expect(unresolved.policy.thinking).toBe("low")
     expect(unresolved.changes[0]?.state).toBe("conflict")
-    expect(
-      recoverPolicy(base, draft, latest, { "defaults.thinking": "draft" }).policy.defaults.thinking,
-    ).toBe("high")
-    expect(
-      recoverPolicy(base, draft, latest, { "defaults.thinking": "saved" }).policy.defaults.thinking,
-    ).toBe("low")
+    expect(recoverPolicy(base, draft, latest, { thinking: "draft" }).policy.thinking).toBe("high")
+    expect(recoverPolicy(base, draft, latest, { thinking: "saved" }).policy.thinking).toBe("low")
   })
 
   it.each(["tools", "skills", "servers", "models", "privateUsers", "groups"] as const)(
@@ -184,41 +168,65 @@ describe("policy recovery", () => {
     )
   })
 
-  it("keeps deletion, inheritance, and explicit empty overrides distinct", () => {
-    const { base, draft, latest } = policies()
-    base.chats["42"] = { ...inherited, enabled: true }
-    draft.chats["42"] = { ...inherited, tools: [], enabled: true }
-    const conflict = recoverPolicy(base, draft, latest)
-    expect(conflict.unresolved).toBe(1)
-    expect(conflict.policy.chats["42"]).toBeUndefined()
-    expect(
-      recoverPolicy(base, draft, latest, { "chats.42": "draft" }).policy.chats["42"]?.tools,
-    ).toEqual([])
-    expect(
-      recoverPolicy(base, draft, latest, { "chats.42": "saved" }).policy.chats["42"],
-    ).toBeUndefined()
-    draft.defaults.tools = null
-    const result = recoverPolicy(base, draft, latest, { "chats.42": "saved" })
-    expect(result.policy.defaults.tools).toBeNull()
-  })
+  it.each([
+    ["privateUsers", 42],
+    ["groups", -100],
+  ] as const)(
+    "recovers %s pauses and approvals together when a pause conflicts with revocation",
+    (scope, id) => {
+      const { base, draft, latest } = policies()
+      base[scope] = [id]
+      draft[scope] = [id]
+      draft.pausedChatIds = [id]
+      for (const [local, remote] of [
+        [draft, latest],
+        [latest, draft],
+      ] as const) {
+        const conflict = recoverPolicy(base, local, remote)
+        expect(conflict.unresolved).toBe(1)
+        expect(conflict.policy).toEqual(remote)
+        expect(conflict.changes).toEqual([
+          expect.objectContaining({ id: scope, state: "conflict" }),
+        ])
+        const chosen = recoverPolicy(base, local, remote, { [scope]: "draft" })
+        expect(chosen.unresolved).toBe(0)
+        expect(policySchema.parse(chosen.policy)).toEqual(local)
+        expect(recoverPolicy(base, local, remote, { [scope]: "saved" }).policy).toEqual(remote)
+      }
+    },
+  )
 
-  it("handles local record additions and removals without dropping remote records", () => {
+  it("keeps changes to private access independent from newly paused groups", () => {
     const { base, draft, latest } = policies()
-    base.chats["42"] = { ...inherited, enabled: true }
-    latest.chats["42"] = { ...inherited, enabled: true }
-    latest.chats["43"] = { ...inherited, enabled: false }
-    draft.chats["44"] = { ...inherited, enabled: true }
+    base.privateUsers = [42]
+    latest.privateUsers = [42]
+    latest.groups = [-100]
+    latest.pausedChatIds = [-100]
+    draft.privateUsers = [43]
+    draft.pausedChatIds = [43]
     const result = recoverPolicy(base, draft, latest)
     expect(result.unresolved).toBe(0)
-    expect(result.policy.chats["42"]).toBeUndefined()
-    expect(result.policy.chats["43"]?.enabled).toBe(false)
-    expect(result.policy.chats["44"]?.enabled).toBe(true)
+    expect(result.policy.privateUsers).toEqual([43])
+    expect(result.policy.groups).toEqual([-100])
+    expect(result.policy.pausedChatIds).toEqual([43, -100])
+  })
+
+  it("retains an explicit empty list and unconfigured model in a draft", () => {
+    const { base, draft, latest } = policies()
+    base.models = ["fixture/model"]
+    base.model = "fixture/model"
+    base.thinking = "high"
+    Object.assign(latest, structuredClone(base))
+    const result = recoverPolicy(base, draft, latest)
+    expect(result.unresolved).toBe(0)
+    expect(result.policy).toEqual(draft)
+    expect(result.changes.map((change) => change.id)).toEqual(["models", "model", "thinking"])
   })
 
   it("recognizes identical drafts as already saved, independent of object key order", () => {
     const { base, draft, latest } = policies()
-    draft.chats["42"] = { ...inherited, enabled: true }
-    latest.chats["42"] = { enabled: true, ...inherited }
+    draft.providers = [{ id: "fixture", enabled: true, models: [] }]
+    latest.providers = [{ models: [], enabled: true, id: "fixture" }]
     const result = recoverPolicy(base, draft, latest)
     expect(result.unresolved).toBe(0)
     expect(result.policy).toEqual(latest)
@@ -229,21 +237,18 @@ describe("policy recovery", () => {
     const { base, draft, latest } = policies()
     const submitted = structuredClone(base)
     submitted.privateUsers = [42]
-    submitted.defaults.thinking = "high"
-    submitted.chats["42"] = { ...inherited, enabled: true }
+    submitted.thinking = "high"
+    submitted.pausedChatIds = [42]
+    submitted.tools = ["test"]
     Object.assign(latest, structuredClone(submitted))
     const result = recoverPolicy(base, draft, latest, {}, submitted)
     expect(result.unresolved).toBe(3)
-    expect(result.changes.map((change) => change.id)).toEqual([
-      "privateUsers",
-      "defaults.thinking",
-      "chats.42",
-    ])
+    expect(result.changes.map((change) => change.id)).toEqual(["tools", "thinking", "privateUsers"])
     const restored = recoverPolicy(
       base,
       draft,
       latest,
-      { privateUsers: "draft", "defaults.thinking": "draft", "chats.42": "draft" },
+      { privateUsers: "draft", thinking: "draft", tools: "draft" },
       submitted,
     )
     expect(restored.unresolved).toBe(0)
@@ -252,41 +257,36 @@ describe("policy recovery", () => {
 
   it("does not let a supplied choice alter a field that was not edited locally", () => {
     const { base, draft, latest } = policies()
-    latest.defaults.thinking = "high"
-    const result = recoverPolicy(base, draft, latest, { "defaults.thinking": "draft" })
+    latest.thinking = "high"
+    const result = recoverPolicy(base, draft, latest, { thinking: "draft" })
     expect(result.changes).toEqual([])
-    expect(result.policy.defaults.thinking).toBe("high")
+    expect(result.policy.thinking).toBe("high")
   })
 
   it("does not mutate or alias any input policy or change value", () => {
     const { base, draft, latest } = policies()
     draft.privateUsers = [42]
+    draft.pausedChatIds = [42]
     const originals = [base, draft, latest].map((policy) => structuredClone(policy))
     const result = recoverPolicy(base, draft, latest)
     result.policy.privateUsers.push(43)
-    const retainedValue = result.changes[0]?.draft
-    if (!Array.isArray(retainedValue)) throw new Error("Missing retained list")
-    retainedValue.push(44)
+    result.policy.pausedChatIds.push(43)
+    const retained = result.changes[0]?.draft as { approved: number[]; paused: number[] }
+    expect(retained).toEqual({ approved: [42], paused: [42] })
+    retained.approved.push(44)
+    retained.paused.push(44)
     expect([base, draft, latest]).toEqual(originals)
   })
 
   it("is deterministic for all supported recovery units", () => {
     const { base, draft, latest } = policies()
-    draft.defaults = {
-      tools: [],
-      skills: [],
-      servers: [],
-      models: [],
-      model: "fixture/model",
-      thinking: "high",
-    }
+    draft.model = "fixture/model"
+    draft.models = [draft.model]
+    draft.thinking = "high"
     const first = recoverPolicy(base, draft, latest)
     expect(first).toEqual(recoverPolicy(base, draft, latest))
-    expect(first.changes.map((change) => change.id)).toEqual([
-      "defaults.model",
-      "defaults.thinking",
-    ])
+    expect(first.changes.map((change) => change.id)).toEqual(["models", "model", "thinking"])
     const copy: Policy = first.policy
-    expect(copy.defaults.model).toBe("fixture/model")
+    expect(copy.model).toBe("fixture/model")
   })
 })

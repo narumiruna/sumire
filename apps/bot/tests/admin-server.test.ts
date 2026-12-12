@@ -5,7 +5,6 @@ import { type AddressInfo, createConnection } from "node:net"
 import os from "node:os"
 import path from "node:path"
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent"
-import { inherited } from "@narumitw/sumire-policy"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { PNG } from "../../../packages/imagegen/tests/fixtures.js"
 import { ChatAccess } from "../src/admin/access.js"
@@ -15,6 +14,7 @@ import { ProviderAdmin } from "../src/admin/providers.js"
 import { createAdminServer } from "../src/admin/server.js"
 import { IssueAnalysisRuntime } from "../src/issues/runtime.js"
 import { TestAdminStore as AdminStore } from "./helpers/admin-store.js"
+import { legacyPolicy } from "./helpers/legacy-policy.js"
 import { createPasskeyFixture } from "./helpers/passkey-fixture.js"
 
 let directory: string
@@ -165,10 +165,11 @@ it("waits for the issue worker even when another shutdown task rejects", async (
 describe("admin HTTP security", () => {
   it("keeps the retired policy archive private and rejects the retired field on authenticated writes", async () => {
     const legacy = {
-      ...store.snapshot().policy,
+      ...legacyPolicy(store.snapshot().policy),
       statusNotifications: { marker: "private-retired-fixture" },
     }
     store.db.prepare("UPDATE settings SET policy=? WHERE id=1").run(JSON.stringify(legacy))
+    store.db.exec("PRAGMA user_version=5")
     const reopened = new AdminStore(store.file, new Set(), 42)
     reopened.close()
     const before = store.snapshot()
@@ -230,6 +231,21 @@ describe("admin HTTP security", () => {
     expect(runtime.checkAuth).toHaveBeenCalledTimes(2)
     expect(store.snapshot()).toEqual(before)
   })
+  it("rejects pre-upgrade policies and individual overrides before applying changes", async () => {
+    const before = store.snapshot()
+    for (const policy of [
+      legacyPolicy(before.policy),
+      { ...before.policy, defaults: {} },
+      { ...before.policy, chats: { "42": { model: "test/other" } } },
+      { ...before.policy, pausedChatIds: [123456] },
+    ]) {
+      expect(
+        (await call("/api/settings", "PUT", { policy, revision: before.revision }, auth())).status,
+      ).toBe(400)
+    }
+    expect(store.snapshot()).toEqual(before)
+    expect(apply).not.toHaveBeenCalled()
+  })
   it("returns skill metadata only to authenticated administrators", async () => {
     skills.mockClear()
     const denied = await call("/api/inventory")
@@ -254,7 +270,7 @@ describe("admin HTTP security", () => {
     store.observe(-300, "", "Unknown type")
     const policy = store.snapshot().policy
     policy.privateUsers = [42, 201, 202]
-    policy.chats["202"] = { ...inherited, enabled: false }
+    policy.pausedChatIds = [202]
     store.save(policy, store.snapshot().revision, "42")
     const before = store.snapshot()
     const get = async (suffix = "") => {
@@ -263,7 +279,7 @@ describe("admin HTTP security", () => {
       return JSON.parse(response.body) as Array<{
         id: number
         name: string
-        effective: { enabled: boolean }
+        type: string
       }>
     }
     const first = await get()
@@ -284,9 +300,7 @@ describe("admin HTTP security", () => {
     expect((await get("?q=20")).some((chat) => chat.id === 205)).toBe(false)
     expect(await get("?q=absent")).toEqual([])
     expect(await get("?q=%27%20OR%201%3D1--")).toEqual([])
-    expect(await get("?id=201")).toEqual([
-      expect.objectContaining({ id: 201, effective: expect.objectContaining({ enabled: true }) }),
-    ])
+    expect(await get("?id=201")).toEqual([{ id: 201, name: "Duplicate Name", type: "private" }])
     expect(await get("?id=-1001234567890")).toEqual([
       expect.objectContaining({ name: "Named group" }),
     ])
@@ -299,7 +313,7 @@ describe("admin HTTP security", () => {
     expect(await get(`?q=${encodeURIComponent("MÜLLER")}`)).toEqual([
       expect.objectContaining({ id: 204, name: "Müller" }),
     ])
-    expect((await get("?id=202"))[0]?.effective.enabled).toBe(false)
+    expect((await get("?id=202"))[0]).toEqual({ id: 202, name: "Duplicate Name", type: "private" })
     const pages = await Promise.all([get("?offset=100"), get("?q=duplicate"), get("?id=-200")])
     expect(pages[0]).toHaveLength(100)
     expect(pages[1]).toHaveLength(2)

@@ -42,7 +42,7 @@ Streamed JSON is bounded to the canonical Base64 length of a 32 MiB image plus 6
 
 ## Bot integration
 
-The bot owns the `generate_image` tool, auth/policy checks, private artifact files, durable receipts, and Telegram transport. It enables the tool only for compatible Codex OAuth and an explicit chat tool permission. A tool receipt does not itself send an image.
+The bot owns the `generate_image` tool, auth/policy checks, private artifact files, durable receipts, and Telegram transport. It enables the tool only for compatible Codex OAuth and explicit `generate_image` permission in **Tool permissions**. This permission applies to all approved, unpaused chats. A tool receipt does not itself send an image.
 
 ## Verification and recovery
 

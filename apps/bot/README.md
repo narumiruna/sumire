@@ -48,11 +48,13 @@ Available now:
 - Node.js 26 or newer
 - Linux x86_64 with glibc for the production AnyDoc native adapter
 - Telegram bot token
-- Provider credentials configured through `/admin` and the Web UI, or credentials already available to Pi
+- For model requests: a bot model selected in the Web UI and provider credentials configured there or already available to Pi
 - Playwright Chromium for source-aware browser fallbacks
 - Git and OpenSSH client tools (`ssh`, `ssh-keygen`) for repository cloning and SSH key generation outside Docker
 
 ## Install and run
+
+**Before upgrading**, follow the [admin schema v6 procedure](../../docs/admin-webui.md#upgrade-to-admin-schema-v6). Stop new work, drain tasks and replies, then stop the bot and back up all state together. The policy migration invalidates pending work under the old authorization epoch. It keeps approved chats paused if already disabled and pauses others that would gain permissions or change models. Check the migration count in **Audit log**, review the shared settings, and resume only the intended chats. Never open v6 with an older image.
 
 Before the first start outside Docker, set `enabled: false` on the `chrome-devtools` entry in the root `mcp.json`, or set its `command` to `npx` and its `args` to `["-y", "chrome-devtools-mcp@latest"]` and remove its `env` field. The `npx` command requires an installed Chrome. The bundled launcher uses paths that only exist in the container.
 
@@ -66,7 +68,7 @@ npm run build --workspace @narumitw/sumire
 npm start --workspace @narumitw/sumire
 ```
 
-The scripts run from the repository root and load its `.env`; workspace-local `.env` overrides are not loaded. Paths such as `instructions`, `skills`, and `.telegramagent` resolve against the application root. Coding tools use Gondolin's per-chat `/workspace`. For local runs outside Compose, install the [VM dependencies and guest image](../../docs/gondolin-sandbox.md#image-and-deployment) before using the coding tools. Pi's default system prompt is preserved. The bot renders `instructions/APPEND_SYSTEM.md` and appends it as an addendum; it does not replace Pi's default instructions. This file must contain exactly one `{{SOUL_SECTION}}` placeholder for `instructions/SOUL.md`. The Durable integration reuses the prompt builder shipped with the pinned Pi Coding Agent package without creating an AgentSession. Skills are discovered from `./skills` and the bundled URL-reader package. The administration WebUI manages global, shared-default, and per-chat skill selections. Only selected loaded skills appear in each chat’s model prompt; skills do not grant tool access. Restart the bot after changing skill files.
+The scripts run from the repository root and load its `.env`; workspace-local `.env` overrides are not loaded. Paths such as `instructions`, `skills`, and `.telegramagent` resolve against the application root. Coding tools use Gondolin's per-chat `/workspace`. For local runs outside Compose, install the [VM dependencies and guest image](../../docs/gondolin-sandbox.md#image-and-deployment) before using the coding tools. Pi's default system prompt is preserved. The bot renders `instructions/APPEND_SYSTEM.md` and appends it as an addendum; it does not replace Pi's default instructions. This file must contain exactly one `{{SOUL_SECTION}}` placeholder for `instructions/SOUL.md`. The Durable integration reuses the prompt builder shipped with the pinned Pi Coding Agent package without creating an AgentSession. Skills are discovered from `./skills` and the bundled URL-reader package. The **Skills** page has one switch per skill for all allowed chats. Only selected loaded skills appear in each chat’s model prompt; skills do not grant tool access. Restart the bot after changing skill files.
 
 For development:
 
@@ -75,7 +77,7 @@ npm run dev --workspace @narumitw/sumire -- --verbose
 ```
 
 To use the `otter-manage-expenses` skill, set `OTTER_TOKEN` through the ignored `.env` or another deployment secret mechanism.
-The upstream skill runs the bundled `otter` CLI through Pi's shell tool, so approve only trusted chats and their required tools in the administration WebUI before exposing the bot.
+The upstream skill runs the bundled `otter` CLI through Pi's shell tool, so enable `bash` only if you trust every active chat to use the configured account.
 Do not commit the token.
 
 ## Cancelling running tasks
@@ -192,11 +194,11 @@ Use **Secrets & variables** in the administration Web UI to manage `FIRECRAWL_AP
 
 ## Model configuration
 
-`.env.example` lists Sumire's supported environment configuration. Sumire does not parse or apply `OPENAI_BASE_URL`, `OPENAI_API_KEY`, or `OPENAI_MODEL`, and does not register an environment-configured OpenAI-compatible provider. Use the administration Web UI to configure providers, credentials, and each chat's model. Chats use only the explicit model selected by their effective database policy. Missing or unavailable selections fail closed; available credentials do not select a fallback model.
+`.env.example` lists Sumire's supported environment configuration. Sumire does not parse or apply `OPENAI_BASE_URL`, `OPENAI_API_KEY`, or `OPENAI_MODEL`, and does not register an environment-configured OpenAI-compatible provider. Use **Providers & models** to configure providers, credentials, one allowed-model list, and the bot model. If no model is selected or the selection is unavailable, model calls are blocked. Credentials and old chat sessions never select a fallback.
 
 The required `BOT_ADMIN_ID` configures the Web UI at `http://localhost:17465`, even without `ADMIN_ORIGIN` or model credentials. Send `/admin` in a private chat and open the setup URL on the computer that runs Sumire. Use `ADMIN_ORIGIN` for remote HTTPS access. Pi owns credential discovery, precedence, and refresh. Sumire neither overrides nor removes process environment values: credentials or provider environment settings independently consumed by Pi remain Pi's responsibility. Pi's stored OAuth credentials take priority over ambient API keys, and refresh failure does not silently fall back to a key.
 
-The bounded public URL loader and structured progress tool are bundled capabilities; policy must approve their use. The `read`, `bash`, `edit`, and `write` coding tools and the progress/URL tools are available only within the database policy's global and per-chat capability limits. Set the required `BOT_ADMIN_ID=<Telegram user ID>` in the ignored root `.env`, then restart the bot (`docker compose up -d --build sumire` for Compose). New SQLite databases deny all chats until `/allow` and authenticated WebUI approval. Approving a group allows anyone who can address the bot there to use its approved capabilities. In an approved chat, `/id` then reports `is_admin`, and Pi receives a per-message sender role based on Telegram's `from.id`, not the chat ID or user-supplied text. Anonymous group messages are not treated as admin. This is identity context, **not** an access-control boundary: the database policy controls chat admission and tool access. Role text in the prompt cannot authorize actions. Approve `bash` only for trusted chats. Morsel is enabled when `MORSEL_API_KEY` is configured and is required for `/f` article publication and general replies over 1,000 characters; `/t` market-data replies never require or use Morsel.
+The bounded public URL loader and structured progress tool are bundled capabilities; policy must approve their use. The `read`, `bash`, `edit`, and `write` coding tools and the progress/URL tools use one **Tool permissions** list for all approved, unpaused chats. Set the required `BOT_ADMIN_ID=<Telegram user ID>` in the ignored root `.env`, then restart the bot (`docker compose up -d --build sumire` for Compose). New SQLite databases deny all chats until an administrator approves them in **Chats** or confirms a `/allow` request. Enabling a group lets anyone who can address the bot there use the shared capabilities available in groups. In an allowed chat, `/id` then reports `is_admin`, and Pi receives a per-message sender role based on Telegram's `from.id`, not the chat ID or user-supplied text. Anonymous group messages are not treated as admin. This is identity context, **not** an access-control boundary: the database policy controls chat admission and tool access. Role text in the prompt cannot authorize actions. Allow `bash` only if all active chats are trusted. Morsel is enabled when `MORSEL_API_KEY` is configured and is required for `/f` article publication and general replies over 1,000 characters; `/t` market-data replies never require or use Morsel.
 
 After input preparation, the bot sends a `處理中…` reply before submitting to Pi. The `/f` URL preload creates its status before fetching and reuses it for the model turn. Pi activity appears in a native footer with the tool name in literal code and no arguments. Activity edits are limited to one every two seconds and retain the latest state.
 
@@ -210,19 +212,23 @@ After input preparation, the bot sends a `處理中…` reply before submitting 
 
 Input validation, downloads, and transcription happen before the model pending reply. Article-source loading has its own early status.
 
-Production coding tools run in [Gondolin micro-VMs](../../docs/gondolin-sandbox.md). Use the chat's `/workspace` for files that must persist. The guest does not mount the bot's `/app` or `/workdir`. MCP and other trusted host tools run outside the VM; approve only the capabilities each trusted chat needs.
+Production coding tools run in [Gondolin micro-VMs](../../docs/gondolin-sandbox.md). Use the chat's `/workspace` for files that must persist. The guest does not mount the bot's `/app` or `/workdir`. MCP and other trusted host tools run outside the VM; allow only capabilities appropriate for every active chat.
 
 The repository vendors the reviewed `otter-manage-expenses` skill from [narumiruna/otter](https://github.com/narumiruna/otter) and installs `@narumitw/otter-cli` as a pinned runtime dependency. The production image adds its npm binary directory to `PATH`; Compose passes `OTTER_TOKEN` from the ignored root `.env` without copying it into the image.
 
 ## Model and thinking settings
 
-Use the administration Web UI to configure providers, credentials, chat models, and thinking levels. Telegram does not provide `/model`, `/provider`, `/login`, or `/thinking` commands. Old model and thinking picker buttons cannot change settings.
+In **Providers & models**, authenticate the provider. Select a model and choose **Add to allowed models**, then **Edit bot model**. Select **Bot model** and a supported **Thinking level** (initially `off`). Use **Review and save changes → Save changes** and check application status. Removing the current model clears the selection and resets thinking to `off`; it never selects another model.
 
-The bot updates its Telegram command menu at startup. Menu-registration failures are logged without stopping polling. `/reset` removes conversation state but preserves administrator-owned chat settings.
+New, restored, forked, and scheduled Telegram work uses the applied bot model and thinking level. Session history, files, workspaces, tool instances, and MCP connections stay separate by chat. The bot rechecks access and permissions at execution; private-only, article, and scheduled-run restrictions still apply. GitHub mention replies and issue analysis use the same model settings under their own authorization rules.
+
+Telegram does not provide `/model`, `/provider`, `/login`, or `/thinking` commands. Old model and thinking picker buttons cannot change settings.
+
+The bot updates its Telegram command menu at startup. Menu-registration failures are logged without stopping polling. `/reset` removes conversation state but preserves the shared policy and chat access.
 
 ## Polymarket
 
-Sumire bundles the public tools from [`@narumitw/sumire-pi-polymarket`](../../packages/pi-polymarket/README.md). Each chat has an isolated client and handle registry. First-seen `polymarket_*` tool names are automatically enabled in global and default chat permissions, like other built-in tools. Manual removals and explicit chat overrides are preserved. Tools already registered as disabled must be enabled manually through **Tool permissions**. Approved tools are available directly and through codemode; saved tool references still check current policy before execution.
+Sumire bundles the public tools from [`@narumitw/sumire-pi-polymarket`](../../packages/pi-polymarket/README.md). Each chat has an isolated client and handle registry. First-seen `polymarket_*` tool names are automatically enabled in the shared policy, like other ordinary built-in tools. Manual removals are preserved. Tools already registered as disabled must be enabled manually through **Tool permissions**. Approved tools are available directly and through codemode; saved tool references still check current policy before execution.
 
 The bot exposes API discovery, market/event search, prices, order books, trades, public account data, rewards, analytics, Perps market data, subscriptions, and bounded handle access. It does not configure a wallet, authenticated client, private keys, or trading tools. Sessions close their handles and subscriptions on shutdown and failed startup. Network calls remain replay-unsafe in Pi Durable. No keyword routing, additional agent loop, or Polymarket environment variables are required.
 
@@ -230,7 +236,7 @@ Use `polymarket_api` to inspect an action before calling it. Handles are local t
 
 ## Codemode
 
-Pi's native `codemode` tool is available when the chat's database policy permits it, with or without MCP servers. No enable environment variable is required. Sumire uses `mode: "on"`, so existing tools remain directly available. Codemode does not enable `tool_search`, classifier models, or image generation. The script's `models` namespace is unavailable.
+Pi's native `codemode` tool is available to allowed chats when the shared tool list permits it, with or without MCP servers. No enable environment variable is required. Sumire uses `mode: "on"`, so existing tools remain directly available. Codemode does not enable `tool_search`, classifier models, or image generation. The script's `models` namespace is unavailable.
 
 Scripts run in Pi's QuickJS sandbox with no Node APIs, filesystem, network, or timers. They can reach registered callable tools through `tools.<name>(args)`, use `Promise.allSettled()` for independent calls, and filter results before returning them to the model. Only output explicitly returned or emitted by the script reaches the model; nested results are not independent transcript messages. Do not run dependent writes or publication operations in parallel. `store()` holds small JSON values on the current Pi branch and survives session reload. Nested coding calls use the same per-chat VM workspace as direct calls.
 
@@ -240,7 +246,7 @@ Pi's existing bounds remain in place: a 256 MB VM heap, output truncation with a
 
 `update_progress` and `read_image` are model-only tools: Pi calls them directly, never from a script. Direct progress snapshots remain reconstructable across compaction, restart, and reply-tree navigation; direct image reads keep their image blocks. Native `read` returns text or a prepared image block. Use `image(await tools.read({ path }))` to show a file image in a script. `read_url_content` keeps its existing result contract and URL defenses; it returns JSON text, so scripts can use `JSON.parse(await tools.read_url_content({ url }))`. Native `bash` returns a structured result; `edit` and `write` return text.
 
-Codemode does not grant new permissions or make `bash` safe for untrusted users. The database policy must approve the chat and each callable tool; validation and durable task ownership remain unchanged. Nested URL loads still reject credentials, local/private/link-local/metadata targets and unsafe redirects, with their existing byte, time and output limits. Tool output and fetched content remain untrusted data, not authorization.
+Codemode does not grant new permissions or make `bash` safe for untrusted users. The applied policy must allow the chat and each callable tool at execution, even for a saved reference; validation and durable task ownership remain unchanged. Nested URL loads still reject credentials, local/private/link-local/metadata targets and unsafe redirects, with their existing byte, time and output limits. Tool output and fetched content remain untrusted data, not authorization.
 
 Codemode has no runtime disable switch. For runtime rollback, follow the [matching-image and consistent-backup procedure](../../docs/pi-durable-native-upgrade.md#rollback-and-limits); do not attach an older image to upgraded state or use `docker compose down -v`. Endpoint/model support and real Telegram delivery require deployment-specific verification.
 
@@ -251,9 +257,9 @@ On first startup, Sumire imports `<application root>/mcp.json` into protected ad
 - Docker Compose mounts the root `mcp.json` read-only at `/app/mcp.json`. If you customized the former `mcp.docker.json`, carry those changes over to `mcp.json` before deploying.
 - Outside Docker, Sumire reads the root `mcp.json` directly. Follow the [local setup instructions](#install-and-run) for Chrome DevTools, or use `{"mcpServers": {}}` to start without MCP servers.
 
-Edit the import file before first startup. After import, manage active entries through **MCP connections** in the WebUI. Set `enabled: false` on individual servers to disable them. Codemode is available without MCP servers.
+Edit the import file before first startup. After import, manage active connections through **MCP servers** in the WebUI. Set `enabled: false` on individual servers to disable them. In **Tool permissions**, allow both the server and the exact tool name. Discovery and exposure never grant access. These permissions apply to all allowed chats, for both direct calls and Codemode. Codemode is available without MCP servers.
 
-Configurations support at most 16 total server entries (including disabled entries); exceeding this limit fails before expansion or connections. Server names must contain 1–64 ASCII letters, digits, underscores or hyphens; oversized names are skipped. Each server supports at most 64 combined environment/header fields and 64 exposure patterns of up to 128 characters; excess entries are skipped. Each derived credential is limited to 4,096 UTF-8 bytes. Per-entry credential overflow skips that entry; more than 128 distinct credentials or 32,768 credential bytes across accepted servers fails startup. Redaction compiles bounded literal alternatives once and replaces matches in one pass without rescanning replacement markers. Wildcards use cached literal segments, not regular expressions. Only this administrator-selected file is loaded: Sumire does not merge home or workdir MCP configuration or discover arbitrary extensions. The loader requires a regular file and reads at most 1 MB plus one overflow byte, including files that grow during reading. During first-start import, a missing or unreadable file, a file larger than 1 MB, invalid JSON, or an invalid top-level shape prevents startup. Invalid individual servers and unavailable connections do not disable healthy servers. Structurally valid unresolved stored-value references remain in administration state and become usable after their values are configured and applied. Diagnostics omit values and server stderr to avoid leaking secrets. Opening remains pending through initial discovery, even if transport initialization has finished. Its initialization timer is cleared on successful connection; directory discovery retains its separate ten-second request budget. Continuous tool-change notifications are limited to eight consecutive refreshes; exceeding the limit closes that connection without background retries. Before creating process homes, the chat's single process owner removes abandoned reserved `process-*` directories once; persisted results and active in-process homes are preserved. Correct and apply active configuration through **MCP connections** in the WebUI; manage execution permissions separately in **Tool permissions**; there is no Telegram `/mcp` UI.
+Configurations support at most 16 total server entries (including disabled entries); exceeding this limit fails before expansion or connections. Server names must contain 1–64 ASCII letters, digits, underscores or hyphens; oversized names are skipped. Each server supports at most 64 combined environment/header fields and 64 exposure patterns of up to 128 characters; excess entries are skipped. Each derived credential is limited to 4,096 UTF-8 bytes. Per-entry credential overflow skips that entry; more than 128 distinct credentials or 32,768 credential bytes across accepted servers fails startup. Redaction compiles bounded literal alternatives once and replaces matches in one pass without rescanning replacement markers. Wildcards use cached literal segments, not regular expressions. Only this administrator-selected file is loaded: Sumire does not merge home or workdir MCP configuration or discover arbitrary extensions. The loader requires a regular file and reads at most 1 MB plus one overflow byte, including files that grow during reading. During first-start import, a missing or unreadable file, a file larger than 1 MB, invalid JSON, or an invalid top-level shape prevents startup. Invalid individual servers and unavailable connections do not disable healthy servers. Structurally valid unresolved stored-value references remain in administration state and become usable after their values are configured and applied. Diagnostics omit values and server stderr to avoid leaking secrets. Opening remains pending through initial discovery, even if transport initialization has finished. Its initialization timer is cleared on successful connection; directory discovery retains its separate ten-second request budget. Continuous tool-change notifications are limited to eight consecutive refreshes; exceeding the limit closes that connection without background retries. Before creating process homes, the chat's single process owner removes abandoned reserved `process-*` directories once; persisted results and active in-process homes are preserved. Correct and apply active configuration through **MCP servers** in the WebUI; manage execution permissions separately in **Tool permissions**; there is no Telegram `/mcp` UI.
 
 The bundled `mcp.json` contains:
 
@@ -306,13 +312,13 @@ To disable MCP connections and subprocesses after import, disable or remove all 
 
 Use the administration Web UI to configure provider credentials and OAuth login. Do not send API keys, tokens, or authorization callback URLs to Telegram. Retired `/login` commands and known callback URLs are blocked before model input and deleted when Telegram permits. The bot discards command arguments and directs the user to `/admin`; it does not start login.
 
-Keep credential storage private, writable, and out of Git. Trusted bot users have coding tools and can access files with the bot process's permissions; provider login is not a filesystem sandbox.
+Keep credential storage private, writable, and out of Git. Host tools outside the coding sandbox can access files with the bot process's permissions. Do not enable them unless every allowed chat is trusted.
 
 The reusable Pi login client and `/provider-login` extension remain in `packages/login/`.
 
 ## Share a 3D scene
 
-Configure an HTTPS `ADMIN_ORIGIN` and approve `create_three_scene`, `read_three_scene`, `update_three_scene`, and `unpublish_three_scene` for the intended chats in **Tool permissions**. Allow only chats whose users can publish public content.
+Configure an HTTPS `ADMIN_ORIGIN` and approve `create_three_scene`, `read_three_scene`, `update_three_scene`, and `unpublish_three_scene` in **Tool permissions**. Enable these tools only if users in every active chat may publish public content.
 
 1. Ask Sumire to draw a scene, for example: “Draw a 3D house with a red gable roof.” A successful publication returns `https://sumire.example.com/three/<id>`. Anyone with the link can open it without signing in. Do not include private information in a scene.
 2. Reply to the scene message, for example: “Make the roof blue and add two windows.” In a private conversation with only one scene, an ordinary continuation can also select it. Only the creator in the original chat and topic can edit. Reload the same URL to see the latest version.
@@ -324,7 +330,7 @@ Links have no automatic expiry. The scene and its visibility persist across rest
 
 Short replies and edits use Telegram’s native Rich Message API with sanitized Markdown, including native tables, lists, quotes and code blocks. Telegram performs the rendering; Sumire does not convert Markdown to legacy HTML or split long answers. Sumire includes link targets, nested blocks in expandable quotes, and the inline text of pull quotes in message and reply context. Structured rich mentions can address the bot, but mentions in inline code or preformatted blocks do not. If the bot has no username, rich mentions by user ID and replies to the bot still work. Reply-status comparisons use the same projection of Telegram’s returned and replied blocks.
 
-After an authorized deployment, use an approved Telegram test chat with a configured model and the `update_progress` tool to verify text delivery:
+After an authorized deployment, use an allowed Telegram test chat with the bot model configured and `update_progress` enabled to verify text delivery:
 
 1. Send one ordinary text question that needs multiple steps. Check that the bot sends `處理中…` and updates that message with progress.
 2. Check that the same message becomes the final answer without an additional answer or a remaining abort button.
@@ -412,7 +418,7 @@ A caller abort signal stops the retry wait and download. Ordinary message `/canc
 
 ### Rollout and verification
 
-The deployment operator must obtain deployment authorization, retain the previous container image, and use the existing Compose rollout procedure after required checks pass. Keep all state volumes and admitted durable work. This change needs no database migration or runtime configuration change. Restore the previous image if the retry causes a regression; do not use `/reset` or `docker compose down -v` for rollback.
+The deployment operator must obtain deployment authorization, retain the previous container image, and use the existing Compose rollout procedure after required checks pass. The retry feature itself needs no migration. For upgrades across [admin schema v6](../../docs/admin-webui.md#upgrade-to-admin-schema-v6), drain work before stopping and retain a matching pre-upgrade snapshot with the previous image. Use the [rollback procedure](../../docs/admin-webui.md#failed-upgrade-or-rollback) if the retry causes a regression; do not use `/reset` or `docker compose down -v` for rollback.
 
 In an approved test group, reply to a harmless photo with a request to describe it. Verify one image in the Pi input, one response, and a healthy service. Do not request image generation, inject network faults into a production group, or replay an earlier generation request. Record the deployment date and check result in this section without tokens, file IDs, download URLs, image bytes, or conversation payloads.
 
@@ -430,15 +436,15 @@ Live verification is pending and is not part of this pull request. Automated tes
 
 Use the existing administration Web UI:
 
-1. Sign in to Pi's `openai-codex` provider in **Model providers**.
-2. In **Tool permissions**, globally allow `generate_image` and select **Default chat permission** for inheriting chats, or select it in an intended chat's explicit tool override.
-3. Save and apply the policy. Global permission is only the upper limit; it does not add the tool to a default or explicit chat selection.
+1. Sign in to Pi's `openai-codex` provider in **Providers & models**.
+2. In **Tool permissions**, allow `generate_image` only if every active chat may use the account's quota.
+3. Review, save, and check that the policy was applied.
 
-The tool is remembered without being enabled automatically. It is installed only when effective chat permission and compatible Codex OAuth both permit it, including calls through Codemode. Explicit empty chat overrides remain denied.
+The tool is remembered without being enabled automatically. Direct and Codemode calls require both shared tool permission and compatible Codex OAuth.
 
 The tool's **Capability configured** or **Capability unavailable** status describes its provider requirements separately from permissions. The status uses Pi's non-secret credential metadata, including after a restart; it does not resolve or refresh tokens, make an image request, or prove account entitlement. Older backends without capability metadata show policy information only. Session-start `Pi chat tool access` records also include imagegen availability, effective permission, installation, and a fixed diagnostic reason. These records contain no credentials, account identifiers, image bytes, or prompts.
 
-The separate `openai` OAuth flow, an OpenAI API key, and a login held only by Codex CLI do not enable this feature. Credentials stay in Pi's existing store; no new secret file, environment option, or CLI-auth import is added. The text model can use another authorized provider. Missing auth never selects another chat model.
+The separate `openai` OAuth flow, an OpenAI API key, and a login held only by Codex CLI do not enable this feature. Credentials stay in Pi's existing store; no new secret file, environment option, or CLI-auth import is added. The text model can use another authorized provider. Missing auth never selects another bot model.
 
 Generation consumes account quota. A cancelled, timed-out, or interrupted request is not retried automatically, and the remote service may continue generation or consume quota. Image editing, references, masks, batches, and transparent output are not supported.
 
@@ -456,23 +462,23 @@ Telegram delivery is at least once. A crash or lost upload response after Telegr
 
 ### Verification and rollback
 
-Run workspace tests and all root checks before rollout. With account-owner permission, use a controlled Codex login and test Telegram chat for one generation/delivery request, then verify reply-tree behavior and a separate denied-tool chat. Stop after one clear entitlement or endpoint failure. Do not record tokens, account identifiers, prompts containing secrets, image bytes, or raw upstream errors in verification notes.
+Run workspace tests and all root checks before rollout. With account-owner permission, use a controlled Codex login and test Telegram chat for one generation/delivery request, then verify reply-tree behavior. On an isolated installation, disable the tool and verify it is unavailable in every chat. Stop after one clear entitlement or endpoint failure. Do not record tokens, account identifiers, prompts containing secrets, image bytes, or raw upstream errors in verification notes.
 
 The production Dockerfile has an offline import check as the non-root runtime user. A successful host build is not proof of the container check or live account access.
 
-Before rollout, stop the bot and back up the admin database, per-chat durable databases, and pending originals as one consistent snapshot. Disable `generate_image` through existing policy to stop new generation. Prefer a fixed release that drains pending media. Do not assume an older binary can safely acknowledge media-bearing outbox records: drain work first or restore the consistent pre-rollout snapshot when reverting. Keep the state volume and never use `docker compose down -v`.
+Before rollout, drain work and replies, then stop the bot and back up the admin database, per-chat durable databases, and pending originals as one consistent snapshot. Disable `generate_image` through existing policy to stop new generation. Prefer a fixed release that drains pending media. Do not assume an older binary can safely acknowledge media-bearing outbox records: drain work first or restore the consistent pre-rollout snapshot when reverting. Keep the state volume and never use `docker compose down -v`.
 
 ## Channel image input (`read_image`)
 
-Enabled by default. Add the **channel chat ID** (a negative Telegram ID, typically starting with `-100`) to group/channel access in the WebUI, then save and apply. Existing explicitly allowlisted channels start indexing new images after this upgrade, even if an old environment flag was false. Obtain the ID through a trusted Telegram update inspection or a channel ID lookup; `/id` reports chat IDs only in existing user/group conversations. The bot must be an administrator of the channel to receive new `channel_post` updates and access its images; it does **not** need permission to publish posts. Grant only the minimum channel permissions Telegram requires. Do not put the bot token in a post or the repository.
+Enabled by default. Enter the **channel chat ID** (a negative Telegram ID, typically starting with `-100`) in **Chats**, review the approval, save, and check application. Only approved, unpaused channels can supply new images. Obtain the ID through a trusted Telegram update inspection or a channel ID lookup; `/id` reports chat IDs only in existing user/group conversations. The bot must be an administrator of the channel to receive new `channel_post` updates and access its images; it does **not** need permission to publish posts. Grant only the minimum channel permissions Telegram requires. Do not put the bot token in a post or the repository.
 
-The bot subscribes to `message`, `callback_query`, and `channel_post` by default. A channel post is accepted **only** when its channel `chat.id` is approved by an applied database policy, regardless of `from.id`, `sender_chat`, caption, or private-user approval. Accepted new `photo` or image `document` posts are indexed without downloading media, invoking Pi, or sending a channel message. Non-image posts, edited posts, and unauthorized channels are ignored; album items are indexed separately. Channel commands and captions do not run the agent. Ordinary private/group messages and `/cancel`/`/reset` keep their existing behavior.
+The bot subscribes to `message`, `callback_query`, and `channel_post` by default. A channel post is accepted **only** when its channel `chat.id` is approved and not paused in the applied database policy, regardless of `from.id`, `sender_chat`, caption, or private-user approval. Accepted new `photo` or image `document` posts are indexed without downloading media, invoking Pi, or sending a channel message. Non-image posts, edited posts, and unauthorized channels are ignored; album items are indexed separately. Channel commands and captions do not run the agent. Ordinary private/group messages and `/cancel`/`/reset` keep their existing behavior.
 
-When an allowlisted user or group asks about channel images, Pi can call `read_image` without arguments to list up to 10 recent indexed channel/message IDs and bounded captions, then call with `channel_chat_id` and `message_id` to download one image into the Pi tool result. Responses go only to the requesting private/group chat through the existing delivery path; **no output is ever posted to the source channel**. Chats whose effective policy approves `read_image` may use it to read indexed images from **any** approved source channel. Do not allowlist a public group or a private channel unless this cross-chat access is intended. The tool does not authorize by a sender ID on channel posts.
+When an allowed user or group asks about channel images, Pi can call `read_image` without arguments to list up to 10 recent indexed channel/message IDs and bounded captions, then call with `channel_chat_id` and `message_id` to download one image into the Pi tool result. Responses go only to the requesting private/group chat through the existing delivery path; **no output is ever posted to the source channel**. When `read_image` is allowed, **every active private or group chat** can read indexed images from **any** approved, unpaused source channel. Do not allowlist a public group or a private channel unless this cross-chat access is intended. The tool does not authorize by a sender ID on channel posts.
 
-Only posts received while enabled are indexed; Telegram does not offer a general API for fetching historic channel messages, and pending updates expire after at most 24 hours. Metadata (including truncated captions and Telegram file IDs, **not image bytes**) persists under `.telegramagent/sessions/channel-images/` with file permissions limited to the bot user, at most 100 posts and 256 KB per channel. Old entries are evicted by message order when either bound is reached, so fewer than 100 may remain. A missing, expired, or oversized file returns a tool error rather than an invented image. A fixed 8,000,000-byte limit bounds both declared and streamed image bytes; downloads time out after 60 seconds and tool cancellation aborts the fetch. The image and caption are untrusted input; Pi's coding tools still run with the bot process's filesystem and environment privileges. Tool use incurs model and download costs only on user turns; it does not run for every post. Do not treat the channel as a tool sandbox.
+Only posts received while enabled are indexed; Telegram does not offer a general API for fetching historic channel messages, and pending updates expire after at most 24 hours. Metadata (including truncated captions and Telegram file IDs, **not image bytes**) persists under `.telegramagent/sessions/channel-images/` with file permissions limited to the bot user, at most 100 posts and 256 KB per channel. Old entries are evicted by message order when either bound is reached, so fewer than 100 may remain. A missing, expired, or oversized file returns a tool error rather than an invented image. A fixed 8,000,000-byte limit bounds both declared and streamed image bytes; downloads time out after 60 seconds and tool cancellation aborts the fetch. The image and caption are untrusted input; host tools outside the coding sandbox can have the bot process's privileges. Tool use incurs model and download costs only on user turns; it does not run for every post. Do not treat the channel as a tool sandbox.
 
-To revoke channel image access, remove its channel ID from group/channel access in the WebUI and apply the policy. Existing indexed metadata is retained in the state volume but cannot be read through `read_image` after removing that channel ID. Do not delete the state volume to roll back; restore the previous image/version if needed. Validate with `npm test --workspace @narumitw/sumire` and, after deployment, post a **new** image to an allowlisted test channel, ask the bot in a permitted private/group chat to read it, and verify a non-image post and an unauthorized channel cause no tool use or download. This PR relies on automated tests instead of a live test channel; real Telegram channel delivery, permissions, and retention remain unverified deployment risks.
+To revoke channel image access, revoke the channel ID in **Chats** and apply the policy. Existing indexed metadata is retained in the state volume but cannot be read through `read_image` after removing that channel ID. Do not delete the state volume to roll back; restore the previous image with its matching pre-upgrade backup. Validate with `npm test --workspace @narumitw/sumire` and, after deployment, post a **new** image to an allowlisted test channel, ask the bot in a permitted private/group chat to read it, and verify a non-image post and an unauthorized channel cause no tool use or download. This PR relies on automated tests instead of a live test channel; real Telegram channel delivery, permissions, and retention remain unverified deployment risks.
 
 ## Document input
 
@@ -656,7 +662,7 @@ The operator owns deployment and the live Telegram check. Run this check only af
 2. Send `/f https://developers.openai.com/blog/securing-persistent-agents-like-openclaw-at-openai` through an approved Telegram chat.
 3. Confirm that the published article covers the source body rather than site navigation. Check URL-loading telemetry for the selected loader, content length, and truncation state.
 
-Local regression tests use mocked transports. They do not verify the production deployment, live model output, Morsel publication, or Telegram delivery. These paths remain unverified until the operator records this check. Do not treat local test success as deployment evidence. If extraction regresses, restore the previous approved image; no database migration or transcript rewrite is needed. The source URL with `.md` appended is a temporary workaround for this article.
+Local regression tests use mocked transports. They do not verify the production deployment, live model output, Morsel publication, or Telegram delivery. These paths remain unverified until the operator records this check. Do not treat local test success as deployment evidence. If extraction regresses, follow the [matching-image rollback procedure](../../docs/admin-webui.md#failed-upgrade-or-rollback). The extraction change itself needs no transcript rewrite. The source URL with `.md` appended is a temporary workaround for this article.
 
 ### URL failure messages
 
@@ -683,7 +689,7 @@ docker compose logs -f sumire
 docker compose down
 ```
 
-The image includes Git, GitHub CLI (`gh`), OpenSSH client tools (`ssh`, `ssh-keygen`), and CA certificates for HTTPS cloning. The build checks these tools offline as the non-root bot user. Configure GitHub.com authentication through **Secrets & variables → Secrets → Connect GitHub**, using a deployment-owned OAuth App with Device Flow enabled. Its public Client ID is stored through the WebUI, not an environment variable. The verified account is saved only after explicit confirmation; expiring tokens refresh before shell execution. Manual `GH_TOKEN` PAT controls remain available, and credential changes take effect after application without restart. See [GitHub CLI setup and trust limits](../../docs/runtime-config.md#github-cli-authentication). The coding VM does not use SSH credentials. Chats with approved `bash` access can use the configured GitHub account over HTTPS; restrict that permission to trusted chats.
+The image includes Git, GitHub CLI (`gh`), OpenSSH client tools (`ssh`, `ssh-keygen`), and CA certificates for HTTPS cloning. The build checks these tools offline as the non-root bot user. Configure GitHub.com authentication through **Secrets & variables → Secrets → Connect GitHub**, using a deployment-owned OAuth App with Device Flow enabled. Its public Client ID is stored through the WebUI, not an environment variable. The verified account is saved only after explicit confirmation; expiring tokens refresh before shell execution. Manual `GH_TOKEN` PAT controls remain available, and credential changes take effect after application without restart. See [GitHub CLI setup and trust limits](../../docs/runtime-config.md#github-cli-authentication). The coding VM does not use SSH credentials. When `bash` is allowed, every active chat can use the configured GitHub account over HTTPS. Review all chat approvals before enabling it.
 
 The image builds the local URL tool and URL content workspace packages, includes the AnyDoc Linux native adapter, and installs Playwright Chromium with its runtime dependencies. Docker Compose mounts the bot's working directory at `/workdir` and persists service state separately. Do not use `docker compose down -v`: it removes named volumes, including bot state. See [what persists in the coding sandbox](../../docs/gondolin-sandbox.md#boundary-and-lifecycle) for workspace backups and migration.
 
@@ -691,7 +697,7 @@ The production image bundles checksum-verified libcurl-impersonate v2.3.2 for Li
 
 ## Environment configuration
 
-The root [`.env.example`](../../.env.example) lists bot credentials and optional WebUI bootstrap settings. For passkey login, persisted chat policies, provider management, and recovery, see the [administration guide](../../docs/admin-webui.md).
+The root [`.env.example`](../../.env.example) lists bot credentials and optional WebUI bootstrap settings. For passkey login, the shared bot policy, provider management, and recovery, see the [administration guide](../../docs/admin-webui.md).
 
 | Variable | Purpose |
 | --- | --- |
@@ -704,11 +710,11 @@ The root [`.env.example`](../../.env.example) lists bot credentials and optional
 | `SENTRY_DSN` | Optional bootstrap DSN for selected error events. Does not enable logs or traces in the error tracker. |
 | `MORSEL_API_KEY` | One-time legacy import source for the managed Morsel publication credential. |
 
-`BOT_ADMIN_ID` is required and the WebUI is always enabled. It defaults to `http://localhost:17465`; no `ADMIN_ORIGIN` is required for local access. `ADMIN_HOST` and `ADMIN_PORT` set the backend binding. Set an HTTPS `ADMIN_ORIGIN` for remote access. The database owns access rules, tools, MCP configuration, and model selections. The configured `BOT_ADMIN_ID` can request the first passkey setup link with `/admin` in a private chat. Later sign-ins use the passkey. Telegram Web Login and BotFather login credentials are not required.
+`BOT_ADMIN_ID` is required and the WebUI is always enabled. It defaults to `http://localhost:17465`; no `ADMIN_ORIGIN` is required for local access. `ADMIN_HOST` and `ADMIN_PORT` set the backend binding. Set an HTTPS `ADMIN_ORIGIN` for remote access. The database owns access rules, tools, MCP configuration, and the bot model. The configured `BOT_ADMIN_ID` can request the first passkey setup link with `/admin` in a private chat. Later sign-ins use the passkey. Telegram Web Login and BotFather login credentials are not required.
 
-Send `/allow` without arguments in the private chat, group, or supergroup that needs access. The bot returns a 15-minute approval link without starting a model turn. Only the signed-in administrator can confirm the displayed chat. Localhost links must open in a browser on the Sumire host; remote use requires HTTPS `ADMIN_ORIGIN`. Approval keeps existing capability ceilings and uses the normal policy application worker. Check its applied status before using the bot.
+Send `/allow` without arguments in the private chat, group, or supergroup that needs access. The bot returns a 15-minute approval link without starting a model turn. Only the signed-in administrator can confirm the displayed chat. Localhost links must open in a browser on the Sumire host; remote use requires HTTPS `ADMIN_ORIGIN`. Approving a paused chat resumes it; the confirmation warns you first. Approval saves access independently of editor drafts and does not change the shared permissions. Check application status before using the bot.
 
-Chat access uses SQLite policy only. Existing grants and revocations are retained; new databases start with no grants. Historical reviews remain visible under **Audit → Import reports**. See [database-only access and backup](../../docs/admin-webui.md#database-only-access).
+Chat access uses SQLite policy only. In **Chats**, review approved IDs and stage approvals, pauses, resumptions, or revocations. Pausing keeps approval. Saving a revocation removes the approval and pause marker, not conversation history. See [chat access](../../docs/admin-webui.md#manage-chat-access) and **Audit log** for previous changes.
 
 Runtime limits below remain fixed while the database owns authorization and capability selection. Former Bot environment settings remain ignored, including feature flags, limits, working-directory overrides, MCP config-path overrides, and the Morsel URL override. Documents, images, channel images, audio, reply-tree routing, and codemode are enabled by default. Runtime policy and limits are fixed in `apps/bot/src/config/settings.ts`; changing them requires a source change and deployment, not an environment override. The administration database owns active MCP settings after first-start import. Pi and external tools still own their credential discovery and essential system environment.
 
@@ -721,25 +727,25 @@ Runtime limits below remain fixed while the database owns authorization and capa
 | Reply index | 1,000 records and 1,000,000 bytes per chat. |
 | URL loading | 15-second built-in/DNS phase, 3,600-second total deadline, 12,000 output characters; public HTTP(S) only. |
 
-Keep state volumes during upgrades. Revoke channel image access by removing its ID from group/channel access in the WebUI and applying the policy. Existing metadata remains stored but `read_image` checks the current authorization before reading it.
+Keep state volumes during upgrades. Revoke channel image access in **Chats** and apply the policy. Existing metadata remains stored but `read_image` checks the current authorization before reading it.
 
 ### GitHub mention replies
 
-On **Defaults → GitHub mentions**, allow the GitHub usernames whose mentions Sumire should answer.
+On **GitHub mentions**, allow the GitHub usernames whose mentions Sumire should answer.
 The authenticated `GH_TOKEN` account is the bot identity, not an allowlist entry. When an allowed
 author directly mentions that account in an issue/PR body, comment, or submitted review, the
 background worker generates a reply and posts it on GitHub. Other authors are ignored. This does
-not use Telegram IDs, Telegram chat access, or chat tool permissions.
+not use Telegram IDs, Telegram chat access, or Telegram tool permissions.
 
 Save and apply the encrypted `GH_TOKEN` with notification-read and comment-write permissions, and
-configure an authenticated, allowed shared default model. Empty allowlists disable polling and
+configure the shared bot model and thinking level in **Providers & models**. Empty allowlists disable polling and
 replies. Legacy Telegram recipient lists migrate to empty GitHub allowlists under admin schema v5.
 
 Keep `.telegramagent/github/` on persistent storage for per-account checkpoints, dedicated Pi
 Durable transcripts, and reply recovery. The channel exposes no shell, file, MCP, or publication
 tools. It does not mark notifications read. See [setup, privacy, supported sources, and limits](../../packages/github-notifications/README.md).
-No new host environment variables are required. Chats with `bash` access can independently read
-or use the shared `GH_TOKEN`.
+No new host environment variables are required. If `bash` is allowed, every active chat can
+use the shared GitHub account through the Gondolin credential proxy.
 
 ### Yahoo session-aware quote details
 

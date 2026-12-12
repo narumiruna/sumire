@@ -5,8 +5,46 @@ import { McpAdmin } from "../src/admin/mcp.js"
 import type { DurableSession } from "../src/agent/durable/session.js"
 import { ChatSessionRegistry } from "../src/agent/session-registry.js"
 import { TestAdminStore as AdminStore } from "./helpers/admin-store.js"
+import { callDurableTool } from "./helpers/durable-session.js"
 import { createPiFixture, toolResultText } from "./helpers/pi-fixture.js"
 import { createTestSessionFactory as createPiSessionFactory } from "./helpers/session-factory.js"
+
+it.each(["paused", "revoked", "failed", "pending", "reapplied"])(
+  "rejects retained model, direct and CodeMode capabilities after access is %s",
+  async (change) => {
+    const fixture = await createPiFixture()
+    try {
+      const session = await fixture.createSession()
+      const tool = session.nativeTools.find((tool) => tool.name === "read_variable")
+      if (!tool) throw new Error("Missing fixture tool")
+      const store = fixture.factory.control
+      const { policy, revision } = store.snapshot()
+      if (change === "paused") policy.pausedChatIds = [123]
+      if (change === "revoked") policy.privateUsers = policy.privateUsers.filter((id) => id !== 123)
+      store.save(policy, revision, "7")
+      if (change !== "pending") store.applied(revision + 1, change !== "failed")
+      expect(() => session.modelRuntime.streamSimple(session.model, { messages: [] })).toThrow()
+      expect(() => session.modelRuntime.completeSimple(session.model, { messages: [] })).toThrow()
+      expect(() =>
+        tool.execute("stale", { name: "X" }, undefined, undefined, undefined as never),
+      ).toThrow()
+      const pathToFile = path.join(fixture.root, "denied.txt")
+      const args = { path: pathToFile, content: "must not write" }
+      expect((await callDurableTool(session, "write", args)).isError).toBe(true)
+      expect(
+        (
+          await callDurableTool(session, "codemode", {
+            code: `await tools.write(${JSON.stringify(args)})`,
+          })
+        ).isError,
+      ).toBe(true)
+      await expect(stat(pathToFile)).rejects.toMatchObject({ code: "ENOENT" })
+      expect(fixture.requests).toEqual([])
+    } finally {
+      await fixture.cleanup()
+    }
+  },
+)
 
 it("cancels an active Pi tool, denies new work, and does not replay it after restart", async () => {
   const fixture = await createPiFixture()
@@ -18,10 +56,8 @@ it("cancels an active Pi tool, denies new work, and does not replay it after res
   try {
     const policy = store.snapshot().policy
     policy.tools = ["bash"]
-    policy.defaults.tools = ["bash"]
     policy.models = ["openai/gpt-6.1-sol"]
-    policy.defaults.models = [...policy.models]
-    policy.defaults.model = policy.models[0] as string
+    policy.model = policy.models[0] as string
     store.save(policy, 1, "123")
     store.applied(2, true)
     const factory = await createPiSessionFactory(
@@ -58,7 +94,6 @@ it("cancels an active Pi tool, denies new work, and does not replay it after res
     expect((await stat(session.sessionFile)).size).toBeGreaterThan(0)
     policy.privateUsers = [123]
     policy.tools = []
-    policy.defaults.tools = []
     store.save(policy, store.snapshot().revision, "123")
     store.applied(store.snapshot().revision, true)
     reopened = await factory.create(123)
@@ -89,8 +124,7 @@ it("cancels pre-change persisted work after an MCP edit even when chat permissio
   try {
     const policy = store.snapshot().policy
     policy.models = ["openai/gpt-6.1-sol"]
-    policy.defaults.models = [...policy.models]
-    policy.defaults.model = policy.models[0] as string
+    policy.model = policy.models[0] as string
     store.save(policy, 1, "123")
     store.applied(2, true)
     const factory = await createPiSessionFactory(
@@ -141,10 +175,8 @@ it("denies stale direct and codemode calls in actual Pi turns without reading th
   try {
     const policy = store.snapshot().policy
     policy.tools = ["read", "codemode"]
-    policy.defaults.tools = [...policy.tools]
     policy.models = ["openai/gpt-6.1-sol"]
-    policy.defaults.models = [...policy.models]
-    policy.defaults.model = policy.models[0] as string
+    policy.model = policy.models[0] as string
     store.save(policy, 1, "123")
     store.applied(2, true)
     const factory = await createPiSessionFactory(
@@ -162,21 +194,29 @@ it("denies stale direct and codemode calls in actual Pi turns without reading th
     const checkpoint = session.getCheckpoint()
     if (!checkpoint) throw new Error("Missing fixture checkpoint")
     policy.tools = ["codemode"]
-    policy.defaults.tools = ["codemode"]
     store.save(policy, store.snapshot().revision, "123")
     store.applied(store.snapshot().revision, true)
     await session.restoreBranch(checkpoint)
-    const nested = await fixture.script(session, code)
+    // A stale session is blocked from making further model requests. Exercise its retained
+    // tool registrations through actual Durable tool tasks, independent of generation.
+    const nested = await callDurableTool(session, "codemode", { code })
     expect(nested.isError).toBe(true)
     expect(toolResultText(nested)).not.toContain("private-fixture-content")
-    const direct = await fixture.call(session, "read", { path: file })
+    const direct = await callDurableTool(session, "read", { path: file })
     expect(direct.isError).toBe(true)
     expect(toolResultText(direct)).not.toContain("private-fixture-content")
+    await session.dispose()
+    session = await factory.create(123)
+    expect(session.getActiveToolNames()).toEqual(["codemode"])
+    const restricted = await fixture.script(session, code)
+    expect(restricted.isError).toBe(true)
+    expect(toolResultText(restricted)).not.toContain("private-fixture-content")
     policy.tools = []
-    policy.defaults.tools = []
     store.save(policy, store.snapshot().revision, "123")
     store.applied(store.snapshot().revision, true)
-    expect((await fixture.script(session, 'text("should not execute")')).isError).toBe(true)
+    expect(
+      (await callDurableTool(session, "codemode", { code: 'text("should not execute")' })).isError,
+    ).toBe(true)
   } finally {
     await session?.abort()
     await session?.dispose()

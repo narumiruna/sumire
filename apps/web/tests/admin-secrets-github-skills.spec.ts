@@ -23,7 +23,6 @@ async function fixture(
   const policy = {
     ...structuredClone(basePolicy),
     skills: ["documents"],
-    defaults: { ...structuredClone(basePolicy.defaults), skills: ["documents"] },
     githubNotifications: { allowedUsernames: ["saved-author"] },
   }
   let entries: Record<string, unknown>[] = options.empty
@@ -336,7 +335,7 @@ test("skills keep full instructions in details and host maintenance in one top a
   await expect(row.getByText(/Full instructions stay in details/)).not.toBeVisible()
   await row.locator("summary", { hasText: "Full description" }).click()
   await expect(row.getByText(/Full instructions stay in details/)).toBeVisible()
-  await expect(row.getByText("Selected by default", { exact: true })).toBeVisible()
+  await expect(row.getByText("Enabled", { exact: true })).toBeVisible()
   await page.getByRole("button", { name: "Installation instructions", exact: true }).click()
   const dialog = page.getByRole("dialog")
   await expect(dialog).toContainText("trusted host maintenance")

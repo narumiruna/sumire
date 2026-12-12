@@ -5,12 +5,22 @@ const languageSelect = ".language-selector select"
 const translations = {
   en: {
     chats: "Chats",
-    defaults: "Shared defaults",
+    providers: "Providers & models",
     language: "Language",
     title: "Sumire administration",
   },
-  "zh-TW": { chats: "聊天管理", defaults: "共用設定", language: "語言", title: "Sumire 管理介面" },
-  ja: { chats: "チャット", defaults: "共通の既定値", language: "言語", title: "Sumire 管理画面" },
+  "zh-TW": {
+    chats: "聊天管理",
+    providers: "模型供應商",
+    language: "語言",
+    title: "Sumire 管理介面",
+  },
+  ja: {
+    chats: "チャット",
+    providers: "プロバイダーとモデル",
+    language: "言語",
+    title: "Sumire 管理画面",
+  },
 } as const
 
 test("language changes preserve unfinished input, policy drafts, and stable URLs", async ({
@@ -18,7 +28,6 @@ test("language changes preserve unfinished input, policy drafts, and stable URLs
 }) => {
   const requests = await adminFixture(page)
   await navigate(page, "Chats")
-  await openDisclosure(page, "Access management")
   await page.locator("#access-id-input").fill("99")
   await page.getByRole("button", { name: "Review approval", exact: true }).click()
   await page.getByRole("alertdialog").getByRole("button", { name: "Cancel", exact: true }).click()
@@ -43,7 +52,7 @@ test("language changes preserve unfinished input, policy drafts, and stable URLs
   }
   expect(requests).toEqual(before)
   await navigate(page, "Chats")
-  await expect(page.locator("#access-users-list")).toContainText("99")
+  await expect(page.getByRole("table", { name: "Chat access" })).toContainText("99")
   await expect(page.locator("#save-status")).toContainText("1 unsaved change")
 })
 
@@ -112,15 +121,17 @@ for (const locale of ["en", "zh-TW", "ja"] as const) {
       await expect(
         page.getByRole("combobox", { name: translations[locale].language, exact: true }),
       ).toBeVisible()
-      await expect(page.getByRole("link", { name: "Fixture chat · 42", exact: true })).toBeVisible()
-      const defaults = page
-        .locator("#section-navigation a")
-        .filter({ hasText: translations[locale].defaults })
-      await defaults.click()
       await expect(
-        page.getByRole("heading", { name: translations[locale].defaults, exact: true }),
+        page.getByRole("row").filter({ hasText: "Fixture chat" }).getByText("42", { exact: true }),
       ).toBeVisible()
-      expect(new URL(page.url()).searchParams.get("section")).toBe("Defaults")
+      const providers = page
+        .locator("#section-navigation a")
+        .filter({ hasText: translations[locale].providers })
+      await providers.click()
+      await expect(
+        page.getByRole("heading", { name: translations[locale].providers, exact: true }),
+      ).toBeVisible()
+      expect(new URL(page.url()).searchParams.get("section")).toBe("Model Providers")
       if (await menu.isVisible()) await menu.click()
       const size = await page.locator(languageSelect).boundingBox()
       expect(size?.height).toBeGreaterThanOrEqual(44)

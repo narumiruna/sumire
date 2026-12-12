@@ -32,7 +32,6 @@ describe("durable bot runtime", () => {
       const store = fixture.factory.control
       const state = store.snapshot()
       state.policy.tools = tools
-      state.policy.defaults.tools = tools
       store.save(state.policy, state.revision, "7")
       store.applied(state.revision + 1, true)
       const info = vi.spyOn(fixture.logger, "info")
@@ -61,7 +60,7 @@ describe("durable bot runtime", () => {
         "Skills and conversation history describe capabilities, not tool authorization.",
       )
       expect(JSON.stringify(request?.messages)).not.toContain(
-        "MCP server access is authorized for this chat.",
+        "The shared bot policy permits MCP server access.",
       )
       expect(request?.tools?.map((tool) => tool.function.name) ?? []).toEqual(tools)
       if (tools.includes("read_url_content")) {
@@ -431,6 +430,61 @@ describe("durable bot runtime", () => {
     } finally {
       release()
     }
+  })
+
+  it("configures unsent child conversations with the shared model before resuming the outbox", async () => {
+    const fixture = await setup()
+    const first = await fixture.createSession()
+    const child = await first.harness.createConversation(
+      {
+        ownership: { kind: "ownerless" },
+        agent: { model: { provider: "old", modelId: "obsolete" }, thinkingLevel: "high" },
+      },
+      context,
+    )
+    await first.harness.commit(async (tx) => {
+      ;(await tx.doc(OutboxDoc)).pending.push({
+        requestId: "old-child",
+        conversationId: child.id,
+        content: "Unsent child input",
+        delivery: { sourceMessageId: 1, mode: "default" },
+      })
+    }, context)
+    await first.dispose()
+
+    const reopened = await fixture.createSession()
+    const restored = await reopened.harness.conversation(child.id, context)
+    expect(await restored?.agent(context)).toMatchObject({
+      model: { provider: reopened.model.provider, modelId: reopened.model.id },
+      thinkingLevel: reopened.thinkingLevel,
+    })
+    expect(fixture.requests).toEqual([])
+    fixture.enqueueAnswer("Recovered child answer")
+    const deliver = vi.fn(async () => {})
+    await reopened.recoverPending(deliver)
+    expect(deliver).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "Recovered child answer" }),
+      expect.objectContaining({ sourceMessageId: 1 }),
+    )
+    expect(fixture.requests.map(({ model }) => model)).toEqual([reopened.model.id])
+  })
+
+  it("denies native compaction requests from a paused chat", async () => {
+    const fixture = await setup()
+    const session = await fixture.createSession()
+    fixture.enqueueAnswer("Saved answer")
+    await session.prompt("Saved history")
+    const conversation = await currentConversation(session)
+    await conversation.configure({ compaction: { keepRecentTokens: 0 } }, context)
+    const store = fixture.factory.control
+    const { policy, revision } = store.snapshot()
+    policy.pausedChatIds = [123]
+    store.save(policy, revision, "7")
+    store.applied(revision + 1, true)
+    const taskId = await conversation.compact(undefined, context)
+    const task = await session.harness.waitForTask(taskId, context)
+    expect(task.state.outcome.status).toBe("faulted")
+    expect(fixture.requests).toHaveLength(1)
   })
 
   it("logs a failed native compaction as failed rather than successful removal", async () => {

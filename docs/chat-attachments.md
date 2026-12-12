@@ -1,6 +1,6 @@
 # Chat attachment history
 
-Enable `read_chat_attachment` in a chat's tool policy to start indexing. Enable `search_chat_attachments` too for discovery and retrieval.
+In **Tool permissions**, enable `read_chat_attachment` to start indexing and `search_chat_attachments` for discovery and retrieval. Review and save the policy. The permissions apply to every approved, unpaused chat; searches still stay within the requesting chat and topic.
 
 Protect the attachment index with the same access and retention controls as session storage.
 

@@ -61,10 +61,8 @@ it("publishes only the confirmed build, updates the same site by reply, and with
   close.push(() => control.close())
   const policy = control.snapshot().policy
   policy.tools = [threeProjectToolName]
-  policy.defaults.tools = [...policy.tools]
   policy.models = ["openai/gpt-6.1-sol"]
-  policy.defaults.models = [...policy.models]
-  policy.defaults.model = "openai/gpt-6.1-sol"
+  policy.model = "openai/gpt-6.1-sol"
   control.save(policy, 1, "7")
   control.applied(2, true)
   const publicPath = path.join(pi.root, "public-projects")

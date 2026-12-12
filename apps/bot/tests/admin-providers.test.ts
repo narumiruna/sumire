@@ -38,8 +38,7 @@ function setup() {
   } as unknown as ModelRuntime
   const policy = store.snapshot().policy
   policy.models = ["fixture/test"]
-  policy.defaults.models = [...policy.models]
-  policy.defaults.model = "fixture/test"
+  policy.model = "fixture/test"
   store.save(policy, 1, "42")
   store.applied(2, true)
   return { store, runtime, model, admin: new ProviderAdmin(runtime, store) }
@@ -105,8 +104,7 @@ describe("Pi model administration contracts", () => {
       },
     ]
     policy.models = ["compatible/custom/model"]
-    policy.defaults.models = [...policy.models]
-    policy.defaults.model = policy.models[0] as string
+    policy.model = policy.models[0] as string
     await admin.validate(policy)
     store.save(policy, 2, "42")
     admin.install(policy.providers)
@@ -158,9 +156,9 @@ describe("Pi model administration contracts", () => {
         ],
       },
     ]
-    policy.defaults.thinking = "high"
+    policy.thinking = "high"
     await expect(admin.validate(policy)).rejects.toThrow("Unsupported thinking")
-    policy.defaults.thinking = "off"
+    policy.thinking = "off"
     policy.providers[0]?.models.splice(0, 1)
     await expect(admin.validate(policy)).rejects.toThrow("Unknown model")
   })
@@ -180,6 +178,35 @@ describe("Pi model administration contracts", () => {
     ).rejects.toThrow()
     expect(() => scoped.stream(model as never, { messages: [] })).toThrow("not available")
   })
+  it.each(["model", "thinking", "paused", "failed", "pending", "unset"])(
+    "rejects stale generation and compaction when the shared policy changes: %s",
+    async (change) => {
+      const { store, runtime, model } = setup()
+      const scoped = chatModelRuntime(runtime, store, 42)
+      const { policy, revision } = store.snapshot()
+      if (change === "model") {
+        policy.models.push("fixture/another")
+        policy.model = "fixture/another"
+      }
+      if (change === "thinking") {
+        model.reasoning = true
+        policy.thinking = "high"
+      }
+      if (change === "paused") policy.pausedChatIds = [42]
+      if (change === "unset") policy.model = null
+      store.save(policy, revision, "42")
+      if (change !== "pending") store.applied(revision + 1, change !== "failed")
+      expect(() => scoped.streamSimple(model as never, { messages: [] })).toThrow()
+      expect(() => scoped.completeSimple(model as never, { messages: [] })).toThrow()
+      expect(runtime.streamSimple).not.toHaveBeenCalled()
+      if (change === "thinking") {
+        await expect(
+          scoped.completeSimple(model as never, { messages: [] }, { reasoning: "high" }),
+        ).resolves.toBe("compacted")
+      }
+    },
+  )
+
   it("blocks credential removal while any model reference remains", async () => {
     const { admin, runtime } = setup()
     await expect(admin.credential("fixture", null)).rejects.toThrow("referenced")

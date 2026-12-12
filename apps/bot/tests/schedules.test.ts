@@ -300,16 +300,23 @@ describe("bounded schedule dispatcher", () => {
       expect(execute).toHaveBeenCalledTimes(2)
     },
   )
-  it("rechecks revoked permissions before any model or Telegram call", async () => {
-    schedules.create(input(), "7", now)
-    const execute = vi.fn(async () => {})
-    worker = new ScheduleWorker(schedules, execute, logger)
-    worker.start()
-    control.db.prepare("UPDATE settings SET status='pending'").run()
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(execute).not.toHaveBeenCalled()
-    expect(schedules.list().items[0]).toMatchObject({ state: "paused", lastOutcome: "failed" })
-  })
+  it.each(["pending", "failed", "paused", "revoked"])(
+    "rechecks %s access before any model or Telegram call",
+    async (status) => {
+      schedules.create(input(), "7", now)
+      const execute = vi.fn(async () => {})
+      worker = new ScheduleWorker(schedules, execute, logger)
+      worker.start()
+      const { policy, revision } = control.snapshot()
+      if (status === "paused") policy.pausedChatIds = [42]
+      if (status === "revoked") policy.privateUsers = []
+      control.save(policy, revision, "7")
+      if (status !== "pending") control.applied(revision + 1, status !== "failed")
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(execute).not.toHaveBeenCalled()
+      expect(schedules.list().items[0]).toMatchObject({ state: "paused", lastOutcome: "failed" })
+    },
+  )
   it("does not touch closed storage after stopping an admitted callback", async () => {
     let release!: () => void
     schedules.create(input(), "7", now)

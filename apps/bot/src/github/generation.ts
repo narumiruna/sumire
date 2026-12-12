@@ -23,16 +23,15 @@ export const githubReplyInstructions = [
 ].join("\n")
 
 export function githubModelSelection(policy: Policy, runtime: ModelRuntime) {
-  const ref = policy.defaults.model
-  if (!ref || !policy.models.includes(ref) || !policy.defaults.models?.includes(ref))
-    throw new Error("GitHub replies require an allowed shared default model")
+  const { model: ref, thinking } = policy
+  if (!ref || !policy.models.includes(ref))
+    throw new Error("GitHub replies require an allowed shared model")
   const slash = ref.indexOf("/")
   const provider = ref.slice(0, slash)
   const modelId = ref.slice(slash + 1)
   if (!policy.providers.some((entry) => entry.id === provider && entry.enabled))
     throw new Error("GitHub reply provider is not enabled")
   const model = runtime.getModel(provider, modelId)
-  const thinking = policy.defaults.thinking ?? "off"
   if (!model || !runtime.getPhysicalModel(provider, modelId))
     throw new Error("GitHub replies require a physical model")
   if (!getSupportedThinkingLevels(model).includes(thinking))

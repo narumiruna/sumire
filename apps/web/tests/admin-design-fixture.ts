@@ -14,14 +14,7 @@ export async function adminDesignFixture(page: Page, historyMode: "reading" | "e
     servers: ["browser"],
     models: ["fixture/alpha", "review/beta"],
     privateUsers: [42],
-    defaults: {
-      model: "fixture/alpha",
-      models: ["fixture/alpha"],
-      thinking: "off",
-      tools: ["read_url_content", "read"],
-      skills: ["public-url-guide"],
-      servers: ["browser"],
-    },
+    model: "fixture/alpha",
   }
   const inventory: Inventory = {
     tools,
@@ -132,6 +125,6 @@ export async function adminDesignFixture(page: Page, historyMode: "reading" | "e
     await route.fulfill({ json: responses[path] ?? {} })
   })
   await page.goto("/?section=Chats")
-  await expect(page.locator(".chat-card")).toBeVisible()
+  await expect(page.getByRole("row").filter({ hasText: "設計驗收測試群" })).toBeVisible()
   return { methods, records, policy, inventory }
 }

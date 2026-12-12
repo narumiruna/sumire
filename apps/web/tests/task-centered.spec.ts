@@ -1,7 +1,7 @@
 import type { Inventory, Snapshot } from "@narumitw/sumire-contracts"
-import { inherited, initialPolicy } from "@narumitw/sumire-policy"
+import { initialPolicy } from "@narumitw/sumire-policy"
 import { expect, type Page, test } from "@playwright/test"
-import { openDirectoryFilters } from "./admin-fixture.js"
+import { navigate } from "./admin-fixture.js"
 import { contrast } from "./contrast.js"
 
 function data(count = 17) {
@@ -13,7 +13,7 @@ function data(count = 17) {
   const policy = initialPolicy()
   policy.privateUsers = chats.map((chat) => chat.id)
   policy.models = ["fixture/test"]
-  policy.defaults = { ...policy.defaults, model: "fixture/test", models: ["fixture/test"] }
+  policy.model = "fixture/test"
   const snapshot: Snapshot = { revision: 1, applied: 1, status: "applied", policy, epoch: 1 }
   const inventory: Inventory = {
     tools: [],
@@ -73,47 +73,30 @@ async function fixture(page: Page, state = data(), url = "/") {
   await expect(page.locator("#save-status")).not.toContainText("Saving or checking")
   return { ...state, methods }
 }
-const status = (page: Page) => page.getByRole("region", { name: "Chat setup status" })
-
 const scenarios: {
   name: string
-  label: string
-  reason: string
-  action?: string
   prepare(state: FixtureData): void
 }[] = [
   {
     name: "unapproved",
-    label: "Access not approved",
-    reason: "Access approval is missing.",
-    action: "Review access approval",
     prepare: (state) => {
       state.snapshot.policy.privateUsers = []
     },
   },
   {
-    name: "disabled",
-    label: "Disabled",
-    reason: "The chat is disabled.",
-    action: "Review chat enabled switch",
+    name: "paused",
     prepare: (state) => {
-      state.snapshot.policy.chats["42"] = { ...inherited, enabled: false }
+      state.snapshot.policy.pausedChatIds = [42]
     },
   },
   {
     name: "missing model",
-    label: "Setup required",
-    reason: "No effective model configured.",
-    action: "Configure model",
     prepare: (state) => {
-      state.snapshot.policy.defaults.model = null
+      state.snapshot.policy.model = null
     },
   },
   {
     name: "missing authentication",
-    label: "Setup required",
-    reason: "Model authentication is not configured.",
-    action: "Configure authentication",
     prepare: (state) => {
       state.inventory.providers.forEach((provider) => {
         provider.configured = false
@@ -122,270 +105,142 @@ const scenarios: {
   },
   {
     name: "unknown provider",
-    label: "Status unknown",
-    reason: "Provider configuration is not in the loaded inventory.",
-    action: "Review authentication configuration",
     prepare: (state) => {
       state.inventory.providers = []
     },
   },
   {
     name: "application failed",
-    label: "Application failed",
-    reason: "Saved settings could not be applied.",
-    action: "Review application status",
     prepare: (state) => {
       state.snapshot.status = "failed"
     },
   },
   {
     name: "application pending",
-    label: "Application pending",
-    reason: "Saved settings are waiting to apply.",
-    action: "Review application status",
     prepare: (state) => {
       state.snapshot.applied = 0
     },
   },
   {
     name: "locally configured",
-    label: "Configured locally",
-    reason: "Model response not checked.",
     prepare: () => {},
   },
 ]
+
 for (const scenario of scenarios) {
-  test(`rows and details share saved ${scenario.name} state and a read-only repair destination`, async ({
-    page,
-  }) => {
-    const state = data()
+  test(`Chat access reflects approval, not bot readiness: ${scenario.name}`, async ({ page }) => {
+    const state = data(2)
     scenario.prepare(state)
     const { methods } = await fixture(page, state)
-    const row = page.locator(".chat-list .directory-chat").first()
-    const entry = row.locator("xpath=ancestor::li")
-    await expect(entry.locator(".chat-card-status")).toHaveText(
-      scenario.name === "unapproved"
-        ? "Pending approval"
-        : scenario.name === "disabled"
-          ? "Disabled"
-          : "Enabled",
-    )
-    if (scenario.name === "unapproved" || scenario.name === "locally configured") {
-      await expect(entry.locator(".chat-card-warning")).toHaveCount(0)
+    const row = page
+      .getByRole("row")
+      .filter({ has: page.getByText("Fixture chat 1", { exact: true }) })
+    if (scenario.name === "unapproved") {
+      await expect(page.getByRole("textbox", { name: "Telegram ID to approve" })).toBeVisible()
+      await expect(row).toHaveCount(0)
     } else {
-      await expect(entry.locator(".chat-card-warning")).toContainText(
-        scenario.name === "disabled" ? "Chat disabled" : "Needs attention",
-      )
-    }
-    await expect(row.locator("button, a")).toHaveCount(0)
-    await row.click()
-    const savedStatus =
-      scenario.name === "locally configured"
-        ? page.getByRole("tabpanel", { name: "Overview", exact: true })
-        : status(page)
-    if (scenario.name === "locally configured") {
-      await expect(savedStatus.getByRole("heading")).toHaveCount(0)
-      await expect(savedStatus.locator(".chat-ready-summary")).toContainText(scenario.label)
-      await expect(page.locator(".setup-details")).not.toHaveAttribute("open", "")
-      await page.locator(".setup-details > summary").click()
-      await expect(page.locator(".setup-details")).toContainText(
-        "Not checked — no remote model request",
-      )
-    } else await expect(status(page).getByRole("heading")).toHaveText(scenario.label)
-    await expect(
-      savedStatus.getByText(
-        scenario.name === "locally configured"
-          ? `${scenario.label}. ${scenario.reason}`
-          : scenario.reason,
-        { exact: true },
-      ),
-    ).toBeVisible()
-    if (scenario.action) {
-      await status(page).getByRole("button", { name: scenario.action, exact: true }).click()
-      if (scenario.name === "unapproved")
-        await expect(
-          page.getByRole("heading", { name: "Access for this chat", exact: true }),
-        ).toBeFocused()
-      else if (scenario.name === "disabled")
-        await expect(
-          page.getByRole("checkbox", { name: "Chat enabled", exact: true }),
-        ).toBeFocused()
-      else if (scenario.name === "missing model")
-        await expect(
-          page.getByRole("combobox", { name: "Chat model override", exact: true }),
-        ).toBeFocused()
-      else if (scenario.name.startsWith("application"))
-        await expect(page.locator("#save-status")).toBeFocused()
-      else
-        await expect(
-          page.locator(
-            scenario.name === "unknown provider"
-              ? "#provider-detail-heading"
-              : "#provider-authentication",
-          ),
-        ).toBeFocused()
-      await expect(page).toHaveURL(/chat=42/)
+      const action = row.getByRole("button", {
+        name: scenario.name === "paused" ? "Resume ID 42" : "Pause ID 42",
+        exact: true,
+      })
+      await expect(action).toBeVisible()
+      await expect(row).not.toContainText(/fixture\/test|authentication|model|configured/i)
+      await action.click()
+      await expect(row.getByRole("button", { name: "Undo changes for ID 42" })).toBeVisible()
+      await expect(page.getByRole("button", { name: "Pause ID 43" })).toBeVisible()
+      await navigate(page, "Model providers")
+      await expect(page.getByRole("combobox", { name: "Bot model", exact: true })).toBeVisible()
+      await navigate(page, "Chats")
+      await row.getByRole("button", { name: "Undo changes for ID 42" }).click()
+      await expect(action).toBeVisible()
     }
     expect(methods.every((method) => method === "GET")).toBe(true)
   })
 }
 
-test("keeps saved approval separate from draft repair through review and cancellation", async ({
-  page,
-}) => {
-  const state = data()
-  state.snapshot.policy.privateUsers = []
+test("approval review and cancellation leave paused chats unchanged", async ({ page }) => {
+  const state = data(3)
+  state.snapshot.policy.privateUsers = [42, 43]
+  state.snapshot.policy.pausedChatIds = [42]
   const { methods } = await fixture(page, state)
-  const row = page.locator(".chat-list .directory-chat").first()
-  await row.click()
-  await status(page).getByRole("button", { name: "Review access approval", exact: true }).click()
-  await page.getByRole("button", { name: "Grant access", exact: true }).click()
-  await expect(status(page).getByRole("heading")).toHaveText("Access not approved")
-  await expect(page.locator(".chat-draft-status")).toContainText("Configured locally")
-  await page.getByRole("button", { name: "Back to chat directory", exact: true }).click()
-  await expect(row).toBeFocused()
-  await expect(row.locator("xpath=ancestor::li").locator(".chat-card-status")).toHaveText(
-    "Pending approval",
-  )
-  await expect(row.locator("xpath=ancestor::li")).toContainText("Approval not saved")
-  await page.getByRole("button", { name: "Show selected chat", exact: true }).click()
-  await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
-  await expect(page.getByRole("alertdialog")).toContainText("Private-message access: approve 42")
-  await expect(page.getByRole("alertdialog")).toContainText("Active work will be cancelled.")
-  await page.getByRole("button", { name: "Cancel", exact: true }).click()
-  await expect(status(page).getByRole("heading")).toHaveText("Access not approved")
-  page.once("dialog", (dialog) => dialog.accept())
-  await page.getByRole("button", { name: "Discard settings changes", exact: true }).click()
-  await expect(page.locator(".chat-draft-status")).toHaveCount(0)
+  await page.getByRole("textbox", { name: "Telegram ID to approve" }).fill("44")
+  await page.getByRole("button", { name: "Review approval" }).click()
+  const review = page.getByRole("alertdialog")
+  await expect(review).toContainText("44")
+  await review.getByRole("button", { name: "Cancel" }).click()
   expect(methods.every((method) => method === "GET")).toBe(true)
+  await expect(page.getByRole("button", { name: "Resume ID 42" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Undo changes for ID 44" })).toBeVisible()
+  const before = structuredClone(state.snapshot.policy)
+  await page.getByRole("button", { name: "Review and save changes" }).click()
+  await review.getByRole("button", { name: "Save changes", exact: true }).click()
+  await expect.poll(() => state.snapshot.policy).toEqual({ ...before, privateUsers: [42, 43, 44] })
+  await expect(page.getByRole("button", { name: "Pause ID 44" })).toBeVisible()
+  expect(methods.filter((method) => method !== "GET")).toEqual(["PUT"])
 })
 
-test("keeps access filters on saved policy while approval is staged", async ({ page }) => {
-  const state = data()
-  state.snapshot.policy.privateUsers = []
-  await fixture(page, state)
-  await page.locator(".chat-list .directory-chat").first().click()
-  await status(page).getByRole("button", { name: "Review access approval", exact: true }).click()
-  await page.getByRole("button", { name: "Grant access", exact: true }).click()
-  await page.getByRole("button", { name: "Back to chat directory", exact: true }).click()
-  await openDirectoryFilters(page)
-  await expect(page.locator(".chat-card-filters")).toContainText("Status reflects saved settings")
-  await page.getByLabel("Access status", { exact: true }).click()
-  await page.getByRole("option", { name: "Approved and enabled", exact: true }).click()
-  const row = page.locator(".chat-list .directory-chat")
-  await expect(row).toHaveCount(0)
-  await page.getByLabel("Access status", { exact: true }).click()
-  await page.getByRole("option", { name: "All access", exact: true }).click()
-  await expect(row.first().locator("xpath=ancestor::li").locator(".chat-card-status")).toHaveText(
-    "Pending approval",
-  )
-  await expect(row.first().locator("xpath=ancestor::li").locator(".chat-card-pending")).toHaveText(
-    "Approval not saved",
-  )
-  await page.getByRole("button", { name: "Show selected chat", exact: true }).click()
-  await expect(status(page).getByRole("heading")).toHaveText("Access not approved")
-})
-
-for (const width of [1440, 390]) {
-  test(`repair navigation preserves unrelated policy draft and search at ${width}px`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 })
-    const state = data()
-    state.snapshot.policy.privateUsers = [42]
-    state.inventory.providers.forEach((provider) => {
-      provider.configured = false
+for (const count of [0, 17, 20, 21, 99, 100, 101]) {
+  test(`local pagination uses approved count for ${count} records`, async ({ page }) => {
+    const offsets: number[] = []
+    page.on("request", (request) => {
+      const url = new URL(request.url())
+      if (url.pathname === "/api/chats") offsets.push(Number(url.searchParams.get("offset") ?? 0))
     })
-    const { methods } = await fixture(page, state)
-    const search = page.getByLabel(/Search chats|Search stored chats/, { exact: true })
-    await search.fill("Fixture chat")
-    await openDirectoryFilters(page)
-    await page.getByLabel("Chat type", { exact: true }).click()
-    await page.getByRole("option", { name: "Private", exact: true }).click()
-    await page.locator(".chat-list .directory-chat").nth(1).click()
-    await status(page).getByRole("button", { name: "Review access approval", exact: true }).click()
-    await page.getByRole("button", { name: "Grant access", exact: true }).click()
-    const back = page.getByRole("button", { name: "Back to chat directory", exact: true })
-    await back.click()
-    await page.locator(".chat-list .directory-chat").first().click()
-    await status(page)
-      .getByRole("button", { name: "Configure authentication", exact: true })
-      .click()
-    await expect(page.locator("#provider-authentication")).toBeFocused()
-    await expect(page.locator("#save-status")).toContainText("1 unsaved change")
-    const chats = page
-      .getByRole("navigation", { name: "Administration sections" })
-      .getByRole("link", { name: "Chats", exact: true })
-    if (!(await chats.isVisible())) await page.getByRole("button", { name: /^Sections ·/ }).click()
-    await chats.click()
-    await expect(page.getByRole("tab", { name: "Access", exact: true })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    )
-    await back.click()
-    await expect(search).toHaveValue("Fixture chat")
-    await expect(page.getByLabel("Chat type", { exact: true })).toContainText("Private")
-    await expect(page.locator("#save-status")).toContainText("1 unsaved change")
-    expect(methods.every((method) => method === "GET")).toBe(true)
-  })
-}
-
-for (const count of [0, 17, 99, 100, 101]) {
-  test(`pagination uses successful response bounds for ${count} records`, async ({ page }) => {
     const { methods } = await fixture(page, data(count))
-    const previous = page.getByRole("button", { name: /^Previous(?: chats)?$/, exact: true })
-    const next = page.getByRole("button", { name: /^Next(?: chats)?$/, exact: true })
-    if (count < 100) {
-      await expect(previous).toHaveCount(0)
-      await expect(next).toHaveCount(0)
-    } else {
-      await expect(previous).toBeDisabled()
-      await next.click()
-      await expect(page.getByText(/Page 2/, { exact: true })).toBeVisible()
-      await expect(previous).toBeEnabled()
-      await expect(next).toBeDisabled()
-      await expect(page.locator(".chat-list .directory-chat")).toHaveCount(count - 100)
-      await previous.click()
-      await expect(page.locator(".chat-list .directory-chat")).toHaveCount(100)
+    const previous = page.getByRole("button", { name: /^Previous/ })
+    const next = page.getByRole("button", { name: /^Next/ })
+    const rows = page
+      .getByRole("table")
+      .locator("tbody tr")
+      .filter({ has: page.getByRole("button", { name: /^Pause ID / }) })
+    await expect(rows).toHaveCount(Math.min(count, 20))
+    if (count > 0) {
+      await expect(rows.first()).toContainText("Fixture chat 1")
+      if (count >= 100) await expect.poll(() => offsets).toEqual([0, 100])
     }
-    await expect(
-      page.getByRole("button", { name: /Refresh settings|Refresh chats/, exact: true }),
-    ).toBeVisible()
+    if (count > 20) {
+      await expect(previous).toBeDisabled()
+      for (let i = 20; i < count; i += 20) {
+        await next.click()
+        await expect(rows).toHaveCount(Math.min(20, count - i))
+        await expect(rows.first()).toContainText(`Fixture chat ${i + 1}`)
+      }
+      await expect(next).toBeDisabled()
+      await previous.click()
+      await expect(rows).toHaveCount(20)
+      const search = page.getByRole("searchbox", { name: "Search chats" })
+      await search.fill(String(count + 41))
+      await expect(rows).toHaveCount(1)
+      await expect(rows).toContainText(`Fixture chat ${count}`)
+      expect(offsets).toEqual(count >= 100 ? [0, 100] : [0])
+    }
     expect(methods.every((method) => method === "GET")).toBe(true)
   })
 }
 
-test("does not hide pagination on loading or failure and keeps a later-page route back", async ({
+test("a later metadata failure still lets an administrator find an ID and retry", async ({
   page,
 }) => {
-  await fixture(page, data(101))
-  await page.getByRole("button", { name: /^Next(?: chats)?$/, exact: true }).click()
-  await expect(page.getByText(/Page 2/, { exact: true })).toBeVisible()
-  let release!: () => void
-  const gate = new Promise<void>((resolve) => {
-    release = resolve
+  const state = data(101)
+  const { methods } = await fixture(page, state)
+  await expect(page.getByRole("table")).toContainText("Fixture chat 1")
+  let fail = true
+  await page.route("**/api/chats?*", async (route) => {
+    if (fail && new URL(route.request().url()).searchParams.get("offset") === "100") {
+      fail = false
+      return route.fulfill({ status: 500, json: { error: "Metadata unavailable" } })
+    }
+    await route.fallback()
   })
-  await page.route("**/api/chats?offset=100", async (route) => {
-    await gate
-    await route.fulfill({ status: 500, json: { error: "Fixture metadata error" } })
-  })
-  try {
-    await page.getByRole("button", { name: /Refresh settings|Refresh chats/, exact: true }).click()
-    await expect(
-      page.getByRole("button", { name: /^Previous(?: chats)?$/, exact: true }),
-    ).toBeDisabled()
-    await expect(page.getByText(/Loading…|Loading chats…/, { exact: true })).toBeVisible()
-  } finally {
-    release()
-  }
-  await expect(
-    page.getByText("Could not read chat metadata. Retry chats.", { exact: true }),
-  ).toBeVisible()
-  await expect(
-    page.getByRole("button", { name: /^Previous(?: chats)?$/, exact: true }),
-  ).toBeEnabled()
-  await page.getByRole("button", { name: /^Previous(?: chats)?$/, exact: true }).click()
-  await expect(page.locator(".chat-list .directory-chat")).toHaveCount(100)
+  await page.reload()
+  const retry = page.getByRole("button", { name: /Retry/i })
+  await expect(retry).toBeVisible()
+  await page.getByRole("searchbox", { name: "Search chats" }).fill("142")
+  const row = page.getByRole("row").filter({ hasText: "142" })
+  await expect(row.getByRole("button", { name: "Pause ID 142" })).toBeVisible()
+  await retry.click()
+  await expect(row).toContainText("Fixture chat 101")
+  expect(methods.every((method) => method === "GET")).toBe(true)
 })
 
 for (const [width, height, zoom] of [
@@ -412,89 +267,67 @@ for (const [width, height, zoom] of [
     const bar = page.locator("#save-status")
     await expect(bar).toHaveAttribute("data-compact", "true")
     await expect(bar.getByRole("button")).toHaveCount(0)
-    const geometry = await page.evaluate(() => {
-      const bounds = (selector: string) => {
-        const element = document.querySelector(selector)
-        if (!element) throw new Error(`Missing geometry target: ${selector}`)
-        return element.getBoundingClientRect()
-      }
-      const list = bounds(".directory-list-region")
-      return {
-        fullRows: [...document.querySelectorAll(".chat-list .directory-chat")].filter((el) => {
-          const r = el.getBoundingClientRect()
-          return r.top >= list.top && r.bottom <= Math.min(list.bottom, innerHeight)
-        }).length,
-        saveHeight: bounds("#save-status").height,
-        directoryTop: bounds(".chat-directory").top,
-        headerHeight: bounds(".chat-card-toolbar").height,
-        footerHeight: bounds(".directory-footer").height,
-        listHeight: list.height,
-        rowHeight: bounds(".chat-list .directory-chat").height,
-        managementRowHeight: bounds(".chat-card").height,
-        firstRowBottom: bounds(".chat-card").bottom,
-        fonts: Object.fromEntries(
-          [
-            ["title", "#current-section-heading"],
-            ["body", ".radix-themes"],
-            ["input", ".chat-card-toolbar input"],
-            ["chatName", ".directory-chat strong"],
-            ["badge", ".chat-card-status"],
-          ].map(([name, selector]) => {
-            const element = document.querySelector(selector ?? "")
-            if (!element) throw new Error(`Missing font target: ${selector}`)
-            return [name, parseFloat(getComputedStyle(element).fontSize)]
-          }),
-        ),
-      }
-    })
+
+    const row = page
+      .getByRole("row")
+      .filter({ has: page.getByText("Fixture chat 1", { exact: true }) })
+    const name = row.getByText("Fixture chat 1", { exact: true })
+    const status = row.getByText("Saved: Enabled", { exact: true })
+    const pause = row.getByRole("button", { name: "Pause ID 42", exact: true })
+    await expect(pause).toBeVisible()
+    const geometry = await row.evaluate((el) => ({
+      rowHeight: el.getBoundingClientRect().height,
+      firstRowBottom: el.getBoundingClientRect().bottom,
+      fonts: Object.fromEntries(
+        Object.entries({
+          title: "#current-section-heading",
+          body: ".radix-themes",
+          input: "#access-id-input",
+        }).map(([key, selector]) => {
+          const element = document.querySelector(selector)
+          if (!element) throw Error(selector)
+          return [key, parseFloat(getComputedStyle(element).fontSize)]
+        }),
+      ),
+      saveHeight: document.querySelector("#save-status")?.getBoundingClientRect().height,
+    }))
     await testInfo.attach("geometry", {
       body: JSON.stringify(geometry),
       contentType: "application/json",
     })
-    console.log("GEOMETRY", width, zoom, geometry)
-    // Management rows include access, model, issues, and repair actions; they are not compact names.
     if (width === 1440) expect(geometry.firstRowBottom).toBeLessThanOrEqual(height)
-    expect(geometry.managementRowHeight / zoom).toBeGreaterThanOrEqual(64)
+    expect(geometry.rowHeight / zoom).toBeGreaterThanOrEqual(44)
     expect(geometry.fonts.title).toBeGreaterThanOrEqual(28)
     expect(geometry.fonts.title).toBeLessThanOrEqual(32)
     expect(geometry.fonts.body).toBe(16)
     expect(geometry.fonts.input).toBe(16)
-    expect(geometry.fonts.chatName).toBeGreaterThanOrEqual(15)
-    expect(geometry.fonts.chatName).toBeLessThanOrEqual(20)
-    expect(geometry.fonts.badge).toBeGreaterThanOrEqual(13)
-    expect(geometry.fonts.badge).toBeLessThanOrEqual(14)
-    expect(geometry.saveHeight / zoom).toBeLessThan(93)
-    const disclosure = page.getByRole("button", { name: "Filter", exact: true })
-    await disclosure.focus()
-    await disclosure.press("Enter")
-    await expect(page.getByLabel("Chat type", { exact: true })).toBeVisible()
-    await expect(page.getByText(/Type and status filters apply only to this page/)).toBeVisible()
-    await disclosure.press("Enter")
-    const row = page.locator(".chat-list .directory-chat").first()
-    await row.focus()
-    expect(await row.evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe("none")
-    expect((await contrast(row.locator("strong"))).text).toBeGreaterThanOrEqual(4.5)
     expect(
-      (await contrast(row.locator("xpath=ancestor::li").locator(".chat-card-status"))).text,
-    ).toBeGreaterThanOrEqual(4.5)
-    await row.click()
-    await expect(page.getByRole("heading", { name: "Fixture chat 1", exact: true })).toBeVisible()
-    await page.getByRole("button", { name: "Chat actions", exact: true }).focus()
+      await name.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+    ).toBeGreaterThanOrEqual(15)
+    expect(
+      await status.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+    ).toBeGreaterThanOrEqual(13)
+    expect((geometry.saveHeight ?? Infinity) / zoom).toBeLessThan(93)
+    await page.keyboard.press("Tab")
+    await pause.focus()
+    expect(await pause.evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe("none")
+    expect((await contrast(name)).text).toBeGreaterThanOrEqual(4.5)
+    expect((await contrast(status)).text).toBeGreaterThanOrEqual(4.5)
+    await pause.press("Enter")
+    await row.getByRole("button", { name: "Undo changes for ID 42" }).press("Enter")
+    await expect(pause).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    const back = page.getByRole("button", { name: "Back to chat directory", exact: true })
-    await back.click()
-    await expect(page.locator('.chat-list [aria-current="true"]')).toHaveCount(1)
-    await expect(row).toBeFocused()
-    await disclosure.click()
     expect(
-      (await contrast(page.getByLabel("Chat type", { exact: true }))).border,
+      (
+        await contrast(
+          page.locator(".rt-TextFieldRoot").filter({ has: page.locator("#access-search") }),
+        )
+      ).border,
     ).toBeGreaterThanOrEqual(3)
   })
 }
 
-test("account menu returns keyboard focus and copy feedback reports success and failure", async ({
-  page,
-}) => {
+test("account menu returns keyboard focus without obscuring access IDs", async ({ page }) => {
   await fixture(page)
   const account = page.getByRole("button", { name: "Account", exact: true })
   await account.focus()
@@ -502,34 +335,7 @@ test("account menu returns keyboard focus and copy feedback reports success and 
   await expect(page.getByRole("menuitem", { name: "Sign out", exact: true })).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(account).toBeFocused()
-  await page.locator(".chat-list .directory-chat").first().click()
-  const actions = page.getByRole("button", { name: "Chat actions", exact: true })
-  const copy = page.getByRole("menuitem", { name: "Copy chat ID", exact: true })
-  await page.evaluate(() =>
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText: async () => {} },
-    }),
-  )
-  await actions.click()
-  await copy.click()
-  await expect(page.locator(".chat-copy-status")).toHaveText("Chat ID copied.")
-  await expect(page.locator(".chat-copy-status")).toBeVisible()
-  await page.evaluate(() =>
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: {
-        writeText: async () => {
-          throw new Error("Fixture denied")
-        },
-      },
-    }),
-  )
-  await actions.click()
-  await copy.click()
   await expect(
-    page.locator(".chat-copy-status").filter({
-      hasText: "Could not copy. Select the ID to copy it manually.",
-    }),
-  ).toBeVisible()
+    page.getByRole("row").filter({ has: page.getByText("Fixture chat 1", { exact: true }) }),
+  ).toContainText("42")
 })

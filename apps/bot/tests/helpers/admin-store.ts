@@ -42,7 +42,6 @@ export function approvedStore(ids: number[]) {
     "anthropic/claude-sonnet-4",
     "openrouter/anthropic/claude-sonnet-4",
   ]
-  policy.defaults.models = [...policy.models]
   store.db.prepare("UPDATE settings SET policy=? WHERE id=1").run(JSON.stringify(policy))
   store.applied(1, true)
   return store

@@ -32,7 +32,7 @@
   padding: 22px;
   gap: 16px;
 }
-.reading-first :is(.defaults-layout, .provider-directory, .audit-workspace, .github-author-list) {
+.reading-first :is(.provider-directory, .audit-workspace, .github-author-list) {
   gap: 18px;
 }
 .reading-first .settings-section__intro .rt-Heading {

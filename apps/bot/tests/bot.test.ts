@@ -8,6 +8,7 @@ import { GrammyError, type Transformer } from "grammy"
 import type { RichBlock, Update } from "grammy/types"
 import { describe, expect, it, vi } from "vitest"
 import { loadPublicUrl } from "../../../packages/pi-url-reader/src/public-url.js"
+import { MissingChatModelError } from "../src/admin/providers.js"
 import type {
   ChatSessionRegistry,
   SubmissionActivity,
@@ -3085,6 +3086,24 @@ describe("Telegram bot update routing", () => {
     expect(telegramPayloadText(calls[3]?.payload)).toBe(telegramPayloadText(calls[1]?.payload))
     expect(calls[4]?.method).toBe("sendPhoto")
     expect(telegramPayloadText(calls[5]?.payload)).toBe("完成")
+  })
+
+  it("asks the administrator to select the bot model instead of suggesting a retry", async () => {
+    const sessions = createSessions({
+      submit: vi.fn(async () => {
+        throw new MissingChatModelError()
+      }),
+    })
+    const telegram = createTelegramAgentBot(
+      loadSettings({ BOT_ADMIN_ID: "7", BOT_TOKEN: "test-token" }),
+      sessions,
+      logger,
+      { control: approvedStore([7]), botInfo },
+    )
+    const calls = installApiMock(telegram.bot)
+    await telegram.bot.handleUpdate(privateMessage(1, "請處理"))
+    expect(telegramPayloadText(calls.at(-1)?.payload)).toContain("請管理員在 Web UI 選擇模型")
+    expect(sessions.recordDelivery).not.toHaveBeenCalled()
   })
 
   it("replaces progress with an error and does not acknowledge when the final edit and fallback fail", async () => {

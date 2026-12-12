@@ -2,9 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { backup, DatabaseSync } from "node:sqlite"
-import { effectivePolicy, inherited, validateReferences } from "@narumitw/sumire-policy"
+import { validateReferences } from "@narumitw/sumire-policy"
 import { afterEach, describe, expect, it } from "vitest"
 import { TestAdminStore as AdminStore, testPolicy as initialPolicy } from "./helpers/admin-store.js"
+
+import { seedLegacyPolicy } from "./helpers/legacy-policy.js"
 
 const directories: string[] = []
 const stores: AdminStore[] = []
@@ -62,18 +64,19 @@ describe("admin policy and persistence", () => {
   it("migrates Telegram state without changing policy and revokes only old sessions", () => {
     const { s, file } = store()
     const before = s.snapshot()
+    seedLegacyPolicy(s)
     const old = s.createSession("42")
     s.db.exec(
       "CREATE TABLE login(hash TEXT); INSERT INTO login VALUES ('old'); PRAGMA user_version=1",
     )
     const migrated = new AdminStore(file, new Set([99]), 42)
     try {
-      expect(migrated.snapshot()).toEqual(before)
+      expect(migrated.snapshot()).toEqual({ ...before, revision: 2, epoch: 2 })
       expect(migrated.session(old.value)).toBeUndefined()
       expect(
         migrated.db.prepare("SELECT name FROM sqlite_master WHERE name='login'").get(),
       ).toBeUndefined()
-      expect(migrated.db.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 5 })
+      expect(migrated.db.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 6 })
       const current = migrated.createSession("42")
       const reopened = new AdminStore(file, new Set(), 42)
       try {
@@ -89,7 +92,7 @@ describe("admin policy and persistence", () => {
     const { file } = store()
     const future = `${file}.future`
     const db = new DatabaseSync(future)
-    db.exec("PRAGMA user_version=6")
+    db.exec("PRAGMA user_version=7")
     db.close()
     expect(() => new AdminStore(future, new Set(), 42)).toThrow("newer")
   })
@@ -105,40 +108,30 @@ describe("admin policy and persistence", () => {
     expect(reopened.snapshot().policy.privateUsers).toEqual([42])
     reopened.close()
   })
-  it("distinguishes inheritance and explicit empty selections within global ceilings", () => {
-    const p = initialPolicy(new Set([42]))
-    p.tools = ["read", "read_url_content"]
-    p.defaults.tools = ["read_url_content"]
-    expect(effectivePolicy(p, 42).tools).toEqual(["read_url_content"])
-    p.chats["42"] = { ...inherited, enabled: true, tools: [] }
-    expect(effectivePolicy(p, 42).tools).toEqual([])
-    p.chats["42"].tools = ["bash"]
-    expect(effectivePolicy(p, 42).tools).toEqual([])
-    expect(() => validateReferences(p)).toThrow("global availability")
+  it("uses shared capabilities for approved chats only and rechecks pauses", () => {
+    const { s } = store()
+    const p = s.snapshot().policy
+    p.tools = ["read"]
+    s.save(p, 1, "42")
+    s.applied(2, true)
+    expect(s.allowsTool(42, "read")).toBe(true)
+    expect(s.allowsTool(-100, "read")).toBe(true)
+    p.pausedChatIds = [-100]
+    s.save(p, 2, "42")
+    s.applied(3, true)
+    expect(s.allowsTool(42, "read")).toBe(true)
+    expect(s.allowsTool(-100, "read")).toBe(false)
+    expect(s.allowsTool(43, "read")).toBe(false)
+    expect(() => s.save({ ...p, groups: [] }, 3, "42")).toThrow()
   })
-  it("identifies the scope, model, and allowed-list source in validation errors", () => {
+  it("reports an unavailable model with a shared repair action", () => {
     const p = initialPolicy(new Set([42]))
-    p.models = ["fixture/test", "fixture/other"]
-    p.defaults.models = ["fixture/test"]
-    p.defaults.model = "fixture/other"
-    expect(() => validateReferences(p)).toThrow(
-      'Defaults: model "fixture/other" is not in Allowed models',
-    )
-    p.defaults.model = "fixture/test"
-    p.chats["-100"] = { ...inherited, enabled: false, model: "fixture/other" }
-    expect(() => validateReferences(p)).toThrow(
-      'Chats → -100: model "fixture/other" is not in Allowed models inherited from Defaults',
-    )
-    p.chats["-100"].models = []
-    expect(() => validateReferences(p)).toThrow(
-      'Chats → -100: model "fixture/other" is not in Allowed models.',
-    )
-    p.chats["-100"].models = ["fixture/other"]
+    p.models = ["fixture/test"]
+    p.model = "fixture/other"
+    expect(() => validateReferences(p)).toThrow('Model "fixture/other" is not in Allowed models')
+    expect(() => validateReferences(p)).toThrow("Model Providers")
+    p.model = "fixture/test"
     expect(() => validateReferences(p)).not.toThrow()
-    p.chats["-100"].tools = ["unknown"]
-    expect(() => validateReferences(p)).toThrow(
-      "Chats → -100: tools selection exceeds global availability: unknown",
-    )
   })
   it("commits revisions and audit atomically and rejects stale writes", () => {
     const { s } = store()
@@ -161,14 +154,13 @@ describe("admin policy and persistence", () => {
     const policy = s.snapshot().policy
     policy.providers = [{ id: "fixture", enabled: true, models: [] }]
     policy.models = ["fixture/model"]
-    policy.defaults.models = ["fixture/model"]
-    policy.defaults.model = "fixture/model"
+    policy.model = "fixture/model"
     s.save(policy, 1, "42")
     const provider = policy.providers[0]
     if (provider) provider.enabled = false
     expect(() => s.save(policy, 2, "42")).toThrow("Provider")
     expect(s.snapshot().revision).toBe(2)
-    expect(s.snapshot().policy.defaults.model).toBe("fixture/model")
+    expect(s.snapshot().policy.model).toBe("fixture/model")
   })
   it("advances the authorization epoch for every policy write", () => {
     const { s } = store()
@@ -183,7 +175,7 @@ describe("admin policy and persistence", () => {
   it("rejects invalid references before changing persisted state", () => {
     const { s } = store()
     const p = s.snapshot().policy
-    p.defaults.model = "openai/unknown"
+    p.model = "openai/unknown"
     expect(() => s.save(p, 1, "42")).toThrow()
     expect(s.snapshot().revision).toBe(1)
     expect(s.listAudit(0)).toHaveLength(0)
@@ -193,14 +185,11 @@ describe("admin policy and persistence", () => {
     const p = s.snapshot().policy
     p.tools = ["mcp__one__read"]
     p.servers = ["one"]
-    p.defaults.tools = [...p.tools]
-    p.defaults.servers = [...p.servers]
     s.save(p, 1, "42")
     s.applied(2, true)
     expect(s.allowsTool(42, "mcp__one__read", "one")).toBe(true)
     expect(s.allowsTool(42, "mcp__one__read", "two")).toBe(false)
     p.servers = []
-    p.defaults.servers = []
     s.save(p, 2, "42")
     expect(s.allowsTool(42, "mcp__one__read", "one")).toBe(false)
   })

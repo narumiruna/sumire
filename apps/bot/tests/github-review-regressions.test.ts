@@ -13,7 +13,7 @@ it.each(["body-activity", "deleted-comment", "uncertain-post"])(
     const f = await createPiFixture()
     const policy = f.factory.control.snapshot().policy
     policy.githubNotifications.allowedUsernames = ["alice", "bob"]
-    policy.defaults.thinking = "off"
+    policy.thinking = "off"
     policy.providers = [{ id: "openai", enabled: true, models: [] }]
     const snapshot: Snapshot = { revision: 1, applied: 1, status: "applied", epoch: 1, policy }
     const account = { id: 42, login: "sumire-bot" }

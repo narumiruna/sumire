@@ -16,7 +16,7 @@ npm run build --workspace @narumitw/sumire-pi-polymarket
 pi -e ./packages/pi-polymarket
 ```
 
-This private workspace is not published to npm. Sumire bundles the public tools in each chat's Pi Durable runtime. Administrators must approve their tool names in the existing global and per-chat policies; deployment does not grant access automatically. The bot does not supply an authenticated client or enable trading.
+This private workspace is not published to npm. Sumire bundles the public tools in each chat's Pi Durable runtime. Sumire enables first-seen public tool names like other ordinary built-ins and preserves manual removals. Review **Tool permissions** before approving chats: this list applies to every approved, unpaused chat. The bot does not supply an authenticated client or enable trading.
 
 ## Tools
 

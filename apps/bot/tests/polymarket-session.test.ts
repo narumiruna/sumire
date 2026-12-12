@@ -69,7 +69,6 @@ describe("bot Polymarket integration", () => {
       state.policy.tools = state.policy.tools.filter(
         (name) => !publicPolymarketToolNames.includes(name),
       )
-      state.policy.defaults.tools = [...state.policy.tools]
       const saved = store.save(state.policy, state.revision, "7")
       store.applied(saved.revision, true)
       if (isNew)
@@ -86,9 +85,6 @@ describe("bot Polymarket integration", () => {
       if (isNew) {
         const after = store.snapshot()
         expect(after.policy.tools).toEqual(expect.arrayContaining([...publicPolymarketToolNames]))
-        expect(after.policy.defaults.tools).toEqual(
-          expect.arrayContaining([...publicPolymarketToolNames]),
-        )
         expect(after.status).toBe("applied")
         expect(after.applied).toBe(after.revision)
       } else expect(store.snapshot()).toEqual(before)
@@ -121,9 +117,7 @@ describe("bot Polymarket integration", () => {
     expect(await call(api, { method: "placeLimitOrder" })).toEqual([])
 
     const state = factory.control.snapshot()
-    state.policy.defaults.tools = (state.policy.defaults.tools ?? state.policy.tools).filter(
-      (name) => name !== "polymarket_api",
-    )
+    state.policy.tools = state.policy.tools.filter((name) => name !== "polymarket_api")
     const saved = factory.control.save(state.policy, state.revision, "7")
     factory.control.applied(saved.revision, true)
     expect(() => api.execute("revoked", {}, undefined, undefined, undefined as never)).toThrow(

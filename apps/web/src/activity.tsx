@@ -49,6 +49,8 @@ export function ImportHistory({ reports }: { reports: ImportReport[] }) {
               <Text as="p" size="2" className="import-report-summary">
                 {typeof report.servers === "number" &&
                   t("audit.importedCount", { count: countText(report.servers, "server") })}
+                {typeof report.providers === "number" &&
+                  t("audit.importedCount", { count: countText(report.providers, "provider") })}
                 {typeof report.imported === "number" &&
                   t("audit.importedCount", { count: countText(report.imported, "model setting") })}
                 {Array.isArray(report.failedChatIds) &&
@@ -80,6 +82,7 @@ export const operationNames = (): Record<string, string> => ({
   "skills.register": t("audit.skillsRegistered"),
   "settings.update": t("audit.settingsSaved"),
   "settings.apply": t("audit.settingsApplication"),
+  "settings.shared-policy": t("audit.sharedPolicy"),
   "chat.model.update": t("audit.chatModelChanged"),
   "chat.access.approve": t("audit.chatAccessApproved"),
   "admin.login": t("audit.adminSignedIn"),
@@ -89,12 +92,14 @@ export const operationNames = (): Record<string, string> => ({
   "mcp.update": t("audit.mcpSaved"),
   "mcp.delete": t("audit.mcpDeleted"),
   "models.import": t("audit.modelsImported"),
+  "providers.import": t("audit.providersImported"),
   "provider.credential": t("audit.credentialChanged"),
   "provider.oauth.complete": t("audit.signInCompleted"),
 })
 
 export const outcomeNames = (): Record<string, string> => ({
   saved: t("audit.saved"),
+  migrated: t("audit.migrated"),
   applied: t("audit.applied"),
   failed: t("record.failed"),
   stale: t("audit.superseded"),
@@ -117,11 +122,13 @@ export function groupActivity(entries: AuditEntry[]) {
     entry.operation === "settings.apply" ||
     [
       "settings.update",
+      "settings.shared-policy",
       "chat.model.update",
       "chat.access.approve",
       "mcp.update",
       "mcp.delete",
       "provider.credential",
+      "providers.import",
       "provider.oauth.complete",
     ].includes(entry.operation)
   for (const entry of entries) {

@@ -5,7 +5,7 @@ describe("status counts", () => {
   it.each(Object.keys(countNouns) as (keyof typeof countNouns)[])(
     "selects native plural forms for %s",
     (noun) => {
-      const plural = noun === "entry" ? "entries" : noun === "chat has" ? "chats have" : `${noun}s`
+      const plural = noun === "entry" ? "entries" : `${noun}s`
       expect(countText(0, noun)).toBe(`0 ${plural}`)
       expect(countText(1, noun)).toBe(`1 ${noun}`)
       expect(countText(2, noun)).toBe(`2 ${plural}`)
@@ -19,9 +19,9 @@ describe("status counts", () => {
   ])("uses agreement for %i", (count, expected) => {
     expect(countText(count, "pending policy change")).toBe(expected)
   })
-  it("supports irregular plurals and verbs", () => {
+  it("supports irregular plurals", () => {
     expect(countText(0, "entry")).toBe("0 entries")
-    expect(countText(1, "chat has")).toBe("1 chat has")
-    expect(countText(2, "chat has")).toBe("2 chats have")
+    expect(countText(1, "entry")).toBe("1 entry")
+    expect(countText(2, "entry")).toBe("2 entries")
   })
 })

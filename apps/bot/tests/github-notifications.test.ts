@@ -43,8 +43,7 @@ async function fixture() {
   const policy = initialPolicy()
   policy.githubNotifications.allowedUsernames = ["trusted-author"]
   policy.models = ["openai/gpt-6.1-sol"]
-  policy.defaults.models = [...policy.models]
-  policy.defaults.model = policy.models[0] as string
+  policy.model = policy.models[0] as string
   policy.providers = [{ id: "openai", enabled: true, models: [] }]
   const state: Snapshot = { revision: 1, applied: 1, status: "applied", epoch: 1, policy }
   const secret = { token: "managed-token" as string | undefined }
@@ -252,8 +251,7 @@ it.each([
     if (change === "provider") f.state.policy.providers = []
     if (change === "response-model") {
       f.state.policy.models = ["openai/other-model"]
-      f.state.policy.defaults.models = [...f.state.policy.models]
-      f.state.policy.defaults.model = "openai/other-model"
+      f.state.policy.model = "openai/other-model"
     }
     throw failure
   })
@@ -589,12 +587,12 @@ it("never sends old-account work with a different authenticated account, and res
   expect(f.generate).toHaveBeenCalledTimes(1)
 })
 
-it.each(["model-global", "model-default", "provider", "auth"])(
+it.each(["model-list", "model-unset", "provider", "auth"])(
   "does not generate or deliver without %s authorization",
   async (gate) => {
     const f = await fixture()
-    if (gate === "model-global") f.state.policy.models = []
-    if (gate === "model-default") f.state.policy.defaults.models = []
+    if (gate === "model-list") f.state.policy.models = []
+    if (gate === "model-unset") f.state.policy.model = null
     if (gate === "provider") f.state.policy.providers = []
     if (gate === "auth")
       vi.mocked(f.options.modelRuntime.checkAuth).mockResolvedValue(false as never)
@@ -655,13 +653,12 @@ it("shuts down generation without delivery and retains admitted work for restart
   expect(f.reply).toHaveBeenCalledTimes(1)
 })
 
-it("blocks an existing outbox response if its model is no longer allowed, even when a new default is valid", async () => {
+it("blocks an existing outbox response if its model is no longer allowed, even when a different shared model is valid", async () => {
   const f = await fixture()
   f.reply.mockRejectedValueOnce(new Error("delivery failed"))
   await expect(f.worker.poll()).resolves.toBe(60)
   f.state.policy.models = ["openai/other-model"]
-  f.state.policy.defaults.models = [...f.state.policy.models]
-  f.state.policy.defaults.model = "openai/other-model"
+  f.state.policy.model = "openai/other-model"
   f.page.mentions = []
   await f.worker.poll()
   expect(f.generate).toHaveBeenCalledTimes(1)

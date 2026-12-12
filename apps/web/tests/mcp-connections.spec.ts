@@ -43,7 +43,7 @@ async function setup(
           probe === "failure"
             ? { state: "failed", revision: 1, completedAt: 2000, reason: "listing" }
             : { state: "succeeded", revision: 1, completedAt: 2000 }
-        server.tools = []
+        server.tools = probe === "success" ? ["mcp__fixture__new"] : []
       }
       return route.fulfill({ json: {} })
     }
@@ -121,6 +121,11 @@ test("MCP rows distinguish unknown, untested, checking, successful zero, publish
   ).toContainText("Edit")
   await zero.locator("summary", { hasText: "Connection and permission details" }).click()
   await expect(zero).toContainText("Configuration revision 1")
+  await expect(zero.getByText("Server not allowed", { exact: true })).toBeVisible()
+  await expect(zero).toContainText("Approved published tools: 0")
+  await expect(zero).toContainText("allow both the server and the tool")
+  await expect(zero).not.toContainText("Shared default")
+  await expect(zero.getByRole("checkbox")).toHaveCount(0)
   await expect(zero.locator("time")).toHaveAttribute("datetime", "1970-01-01T00:00:02.000Z")
   await zero.locator("summary", { hasText: "Published tool names" }).click()
   await expect(zero.getByText("No published tool names.", { exact: true })).toBeVisible()
@@ -148,12 +153,22 @@ for (const outcome of ["success", "failure", "lost"] as const) {
     await expect(row).toContainText(
       `Connection test: ${outcome === "success" ? "Succeeded" : outcome === "failure" ? "Failed" : "Unknown"}`,
     )
-    if (outcome !== "success") await expect(row).toContainText("Published tool names: Unknown")
+    await row.locator("summary", { hasText: "Connection and permission details" }).click()
+    await expect(row.getByText("Server not allowed", { exact: true })).toBeVisible()
+    if (outcome !== "success") {
+      await expect(row).toContainText("Published tool names: Unknown")
+      await expect(row).toContainText("Approved published tools: Unknown")
+    } else {
+      await expect(row).toContainText("1 published tool name")
+      await expect(row).toContainText("Approved published tools: 0")
+      await row.locator("summary", { hasText: "Published tool names" }).click()
+      await expect(row.getByText("mcp__fixture__new", { exact: true })).toBeVisible()
+    }
     expect(state.writes.map(({ path }) => path)).toEqual(["/api/mcp/fixture/discover"])
     expect(state.saved).toEqual(before)
     expect(state.saved.servers).toEqual([])
     expect(state.saved.tools).not.toContain("old-name")
-    expect(state.saved.defaults.tools).not.toContain("old-name")
+    expect(state.saved.tools).not.toContain("mcp__fixture__new")
   })
 }
 

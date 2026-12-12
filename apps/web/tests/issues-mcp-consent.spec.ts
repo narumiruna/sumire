@@ -179,9 +179,8 @@ for (const dirty of [true, false]) {
 
     await page.goBack()
     await expect(page).toHaveURL(settingsUrl)
-    await openDisclosure(page, "Access management")
     if (dirty) {
-      await expect(page.getByRole("button", { name: "Undo revocation for 42" })).toBeVisible()
+      await expect(page.getByRole("button", { name: "Undo changes for ID 42" })).toBeVisible()
       await expect(review).toBeEnabled()
       expect(settingsReads()).toBe(1)
     } else {
@@ -237,7 +236,7 @@ test("canceling same-tab consent keeps the endpoint and staged policy drafts", a
   expect(await page.evaluate(() => window.history.length)).toBe(historyLength + 1)
   await page.evaluate(() => window.history.go(-2))
   await expect(page).toHaveURL(chatsUrl)
-  await expect(page.getByRole("button", { name: "Undo revocation for 42" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Undo changes for ID 42" })).toBeVisible()
 })
 
 test("confirming same-tab consent clears discarded local flags only", async ({ page }) => {
@@ -294,7 +293,7 @@ test("confirming same-tab consent clears discarded local flags only", async ({ p
   )
   await openChatAccess(page)
   await expect(page.getByLabel("Telegram ID to approve", { exact: true })).toHaveValue("")
-  await expect(page.getByRole("button", { name: "Undo revocation for 42" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Undo changes for ID 42" })).toBeVisible()
   expect(requests.filter((request) => request === "GET /api/settings")).toHaveLength(1)
 })
 

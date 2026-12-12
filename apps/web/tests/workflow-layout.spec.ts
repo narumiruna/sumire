@@ -18,11 +18,8 @@ for (const viewport of [
     await page.evaluate((zoom) => {
       document.documentElement.style.zoom = String(zoom)
     }, viewport.zoom)
-    await page
-      .getByRole("list", { name: "Chats on this page", exact: true })
-      .locator(".directory-chat")
-      .first()
-      .click()
+    const table = page.getByRole("table", { name: "Chat access" })
+    await expect(table).toContainText("Fixture chat")
     for (const configured of [false, true]) {
       if (configured) {
         await page.route("**/api/inventory", (route) =>
@@ -34,26 +31,18 @@ for (const viewport of [
           }),
         )
         await page.getByRole("button", { name: "Refresh settings", exact: true }).click()
-        await expect(page.locator(".chat-ready-summary")).toBeVisible()
+        await expect(
+          page.getByRole("button", { name: "Refresh settings", exact: true }),
+        ).toBeEnabled()
       }
       await page.evaluate(() => window.scrollTo(0, 0))
-      console.log(
-        "CHAT",
-        viewport,
-        configured,
-        await page.getByRole("tablist", { name: "Selected chat views" }).boundingBox(),
-      )
-      const tabs = await page.getByRole("tablist", { name: "Selected chat views" }).boundingBox()
+      await expect(table.getByRole("columnheader")).toHaveCount(4)
+      await expect(table.getByRole("button", { name: "Pause ID 42", exact: true })).toBeVisible()
       if (viewport.width === 390) {
-        if (!tabs) throw new Error("Missing tab geometry")
-        // The 16 px body text replaces the old 450 px density target. Keep the
-        // full tab strip and the first repair action inside the initial viewport.
-        expect(tabs.y).toBeGreaterThanOrEqual(0)
-        expect(tabs.height).toBeGreaterThanOrEqual(44)
-        expect(tabs.y + tabs.height).toBeLessThanOrEqual(viewport.height)
-        await expect(
-          page.getByRole("tabpanel", { name: "Overview", exact: true }).getByRole("button").first(),
-        ).toBeInViewport()
+        const approval = page.getByRole("button", { name: "Review approval" })
+        await expect(approval).toBeInViewport()
+        expect((await approval.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+        await expect(page.getByRole("searchbox", { name: "Search chats" })).toBeInViewport()
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,

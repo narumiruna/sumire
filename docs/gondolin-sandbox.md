@@ -13,7 +13,7 @@ Sumire's production `read`, `write`, `edit`, and `bash` tools now use Gondolin m
 
 **What persists across calls**
 
-- The host directory `.telegramagent/sessions/<chat-id>/workspace` is the only writable host mount. It appears as `/workspace` and survives VM disposal and restart. The SQLite database and other chats' workspaces are not mounted. Only that chat's approved skill directories are mounted, read-only, under `/skills/<name>`. Prompts use those guest paths.
+- The host directory `.telegramagent/sessions/<chat-id>/workspace` is the only writable host mount. It appears as `/workspace` and survives VM disposal and restart. The SQLite database and other chats' workspaces are not mounted. Each VM mounts only the skill directories enabled in the shared bot policy, read-only, under `/skills/<name>`. Prompts use those guest paths.
 - The root disk, `/root`, `/tmp`, ad-hoc packages, background processes, and shell state do not survive a tool call. Keep scripts, repositories, and outputs under `/workspace`. Include any related background work in the same shell command.
 - Shell output streams to Durable's bounded output channel. Full output is written to `/workspace/.sumire-output`. A later tool call can read retained output. The output channel's size limit is not a disk quota: operators must budget space and clean up retained workspace files and output.
 - The bot does not copy old shared `/workdir` content automatically. While the bot is stopped, an operator can copy reviewed, non-secret project data to an individual workspace. Do not mount the entire old workspace, bot home, application directory, Docker socket, credential files, or state directory. Old transcript paths do not authorize host access.

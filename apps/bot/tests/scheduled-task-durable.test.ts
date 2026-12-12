@@ -25,6 +25,33 @@ it("executes a persisted scheduled message through real Pi Durable and recovers 
     "7",
     now,
   )
+  // A schedule is not a snapshot of the model or the agent stored with an old conversation.
+  const old = await fixture.createSession(42)
+  await old.dispose()
+  fixture.modelRuntime.registerProvider("fixture", {
+    api: "openai-completions",
+    apiKey: "offline-key",
+    baseUrl: fixture.endpoint,
+    models: [
+      {
+        id: "scheduled-model",
+        name: "Scheduled fixture",
+        reasoning: true,
+        input: ["text"],
+        contextWindow: 100_000,
+        maxTokens: 20_000,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      },
+    ],
+  })
+  const { policy, revision } = control.snapshot()
+  policy.providers.push({ id: "fixture", enabled: true, models: [] })
+  policy.model = "fixture/scheduled-model"
+  policy.models.push(policy.model)
+  policy.thinking = "high"
+  control.save(policy, revision, "7")
+  control.applied(revision + 1, true)
+  const stream = vi.spyOn(fixture.modelRuntime, "streamSimple")
   const run = schedules.claim(now + 1000)
   if (!run) throw new Error("Missing scheduled fixture occurrence")
   let session: DurableSession | undefined
@@ -67,6 +94,8 @@ it("executes a persisted scheduled message through real Pi Durable and recovers 
     ).rejects.toThrow("synthetic delivery failure")
     schedules.finish(run, false)
     expect(fixture.requests).toHaveLength(1)
+    expect(fixture.requests[0]?.model).toBe("scheduled-model")
+    expect(stream.mock.calls[0]?.[2]?.reasoning).toBe("high")
     expect(JSON.stringify(fixture.requests[0]?.messages)).toContain(
       "Literal scheduled fixture task",
     )

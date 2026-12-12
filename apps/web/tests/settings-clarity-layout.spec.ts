@@ -31,14 +31,12 @@ for (const [width, height, zoom] of [
     await navigate(page, "Access")
     await page.getByRole("textbox", { name: "Telegram ID to approve", exact: true }).fill("-")
     await navigate(page, "Tool permissions")
-    await page
-      .getByRole("checkbox", { name: "Default chat permission for tool builtin_0", exact: true })
-      .uncheck()
+    await page.getByRole("checkbox", { name: "Allow tool builtin_0", exact: true }).uncheck()
     await page.getByRole("button", { name: "Expand all", exact: true }).click()
     const scope = page.getByRole("region", { name: "Permission editing scope", exact: true })
     for (const name of ["builtin_1", "builtin_50", "builtin_99", "mcp__example__tool_99"]) {
       const control = page.getByRole("checkbox", {
-        name: `Default chat permission for tool ${name}`,
+        name: `Allow tool ${name}`,
         exact: true,
       })
       await control.evaluate((element) => element.scrollIntoView({ block: "center" }))
@@ -66,17 +64,15 @@ for (const [width, height, zoom] of [
         contentType: "application/json",
       })
     }
-    await page.getByRole("button", { name: "Edit global limits", exact: true }).click()
-    await expect(scope).toContainText("Editing global limits and shared defaults")
-    const global = page.getByRole("checkbox", {
-      name: "Globally allow tool mcp__example__tool_99",
-      exact: true,
-    })
-    await global.evaluate((element) => element.scrollIntoView({ block: "center" }))
-    await global.focus()
-    await expect(global).toBeFocused()
-    const globalBox = await visibleGeometry(global)
-    expect(globalBox.top).toBeGreaterThanOrEqual((await visibleGeometry(scope)).bottom)
+    await expect(scope).toContainText("Shared permissions")
+    await expect(scope.getByRole("button", { name: "Edit global limits" })).toHaveCount(0)
+    const server = page.getByRole("checkbox", { name: "Allow server second", exact: true })
+    await server.evaluate((element) => element.scrollIntoView({ block: "center" }))
+    await server.focus()
+    await expect(server).toBeFocused()
+    expect((await visibleGeometry(server)).top).toBeGreaterThanOrEqual(
+      (await visibleGeometry(scope)).bottom,
+    )
     await page.screenshot({ path: info.outputPath("permission-list-end.png") })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     expect(state.writes).toEqual([])
@@ -106,19 +102,16 @@ for (const [width, height] of [
       thinking: ["off"],
     })
     state.policy().models.push(`fixture/${id}`)
-    state.policy().defaults.model = `fixture/${id}`
-    state.policy().defaults.models = [`fixture/${id}`]
+    state.policy().model = `fixture/${id}`
     firstChat.name = "Long chat name with several words for layout checks"
     await page.reload()
-    for (const section of ["Chats", "Defaults", "Model Providers", "Tool permissions"]) {
+    for (const section of ["Chats", "Model Providers", "Tool permissions"]) {
       await navigate(page, section)
       await page.evaluate(() => window.scrollTo(0, 0))
-      if (section === "Defaults") {
-        await visibleGeometry(
-          page.getByRole("combobox", { name: "Shared default model", exact: true }),
-        )
+      if (section === "Model Providers") {
+        await visibleGeometry(page.getByRole("combobox", { name: "Bot model", exact: true }))
         await expect(
-          page.getByRole("combobox", { name: "Shared default model", exact: true }),
+          page.getByRole("combobox", { name: "Bot model", exact: true }),
         ).toHaveAttribute("title", `fixture/${id}`)
       }
       if (section === "Tool permissions") {
@@ -129,19 +122,19 @@ for (const [width, height] of [
         await page.evaluate(() => window.scrollTo(0, 0))
       }
       if (section === "Chats") {
-        const row = page.locator(".chat-list .chat-card").first()
+        const row = page.getByRole("row").filter({ hasText: firstChat.name })
         expect(
           await row
-            .locator("strong")
+            .locator("bdi")
             .evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize)),
         ).toBeGreaterThanOrEqual(14)
         expect(
           await row
-            .locator(".chat-card-status")
+            .locator(".rt-Badge")
             .evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize)),
         ).toBeGreaterThanOrEqual(13)
-        expect((await contrast(row.locator("strong"))).text).toBeGreaterThanOrEqual(4.5)
-        expect((await contrast(row.locator(".chat-card-status"))).text).toBeGreaterThanOrEqual(4.5)
+        expect((await contrast(row.locator("bdi"))).text).toBeGreaterThanOrEqual(4.5)
+        expect((await contrast(row.locator(".rt-Badge"))).text).toBeGreaterThanOrEqual(4.5)
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,

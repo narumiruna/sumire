@@ -3,7 +3,6 @@ import {
   adminFixture as fixture,
   navigate as navigateSection,
   openConnectionEditor,
-  openDirectoryFilters,
   sections,
 } from "./admin-fixture"
 
@@ -13,8 +12,8 @@ async function navigate(page: Page, section: string) {
 }
 
 for (const control of [
-  { section: "Chats", name: "Chat type" },
-  { section: "Chats", name: "Access status" },
+  { section: "Model providers", name: "Bot model" },
+  { section: "Model providers", name: "Thinking level" },
   { section: "MCP connections", name: "Connection type" },
   { section: "MCP connections", name: "MCP exposure replacement", field: "exposure" },
   { section: "MCP connections", name: "MCP type replacement", field: "type" },
@@ -23,10 +22,9 @@ for (const control of [
   test(`${control.name} closes when history hides its section`, async ({ page }) => {
     await fixture(page)
     await navigate(page, control.section)
-    if (control.section === "Chats") await openDirectoryFilters(page)
     if (control.field)
       await page.getByRole("checkbox", { name: `Edit MCP ${control.field}`, exact: true }).check()
-    await navigate(page, "Defaults")
+    await navigate(page, "Skills")
     await page.goBack()
     if (control.name === "Field map")
       await page.getByText("Secrets (optional)", { exact: true }).click()
@@ -34,7 +32,7 @@ for (const control of [
     await trigger.click()
     await expect(page.getByRole("listbox")).toBeVisible()
     await page.goForward()
-    await expect(page.getByRole("heading", { name: "Shared defaults", exact: true })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Skills", exact: true })).toBeVisible()
     await expect(page.getByRole("listbox")).toHaveCount(0)
     expect(await page.evaluate(() => Boolean(document.activeElement?.closest("[hidden]")))).toBe(
       false,
@@ -53,7 +51,7 @@ for (const width of [1440, 390, 320]) {
   test(`all sections reflow with bounded save chrome at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     await fixture(page)
-    const workspace = page.locator(".chat-workspace")
+    const workspace = page.locator("#chat-access-management")
     if (width <= 390) {
       const box = await workspace.boundingBox()
       expect(box).not.toBeNull()
@@ -100,31 +98,32 @@ for (const width of [1440, 390, 320]) {
       await expect(bar.getByText("How saving works", { exact: true })).toHaveCount(0)
       await expect(bar.getByText("Review pending policy changes", { exact: true })).toHaveCount(0)
       await bar.getByRole("button", { name: "Review and save changes", exact: true }).click()
-      await expect(page.getByRole("alertdialog")).toContainText("Chat access")
+      await expect(page.getByRole("alertdialog")).toContainText("Private-message access: revoke 42")
     }
   })
 }
 
-test("Defaults omits an identical model draft after a tool-only edit", async ({ page }) => {
+test("Providers omits an identical model draft after a tool-only edit", async ({ page }) => {
   await fixture(page)
   await navigate(page, "Tool permissions")
   await page.getByRole("button", { name: "Expand all", exact: true }).click()
   await page
     .getByRole("checkbox", {
-      name: "Default chat permission for tool read_url_content",
+      name: "Allow tool read_url_content",
       exact: true,
     })
     .uncheck()
-  await navigate(page, "Defaults")
-  await expect(
-    page.getByRole("combobox", { name: "Shared default thinking", exact: true }),
-  ).toContainText("off")
-  await expect(page.getByText(/Policy draft model:/)).toHaveCount(0)
-  await expect(
-    page
-      .getByRole("region", { name: "Shared defaults", exact: true })
-      .getByText("0 tools", { exact: true }),
-  ).toBeVisible()
+  await navigate(page, "Model providers")
+  await expect(page.getByRole("combobox", { name: "Thinking level", exact: true })).toContainText(
+    "off",
+  )
+  await expect(page.getByRole("region", { name: "Bot model setup" })).not.toContainText(
+    "This model selection is not saved yet.",
+  )
+  await page.getByRole("button", { name: "Review and save changes" }).click()
+  const dialog = page.getByRole("alertdialog")
+  await expect(dialog).toContainText("Authorized tools: 0 added, 1 removed")
+  await expect(dialog).not.toContainText("Shared model change")
 })
 
 test("dark operating-system preference keeps the complete light appearance", async ({ page }) => {
@@ -197,7 +196,7 @@ test("a failed Audit display can retry a corrected record without a mutation", a
     outcome: "saved",
     target: "settings",
   }
-  const requests = await fixture(page, [], [{ ...record, time: "invalid" }])
+  const requests = await fixture(page, [{ ...record, time: "invalid" }])
   await navigate(page, "Audit")
   await expect(page.getByRole("alert")).toContainText("Audit history could not be displayed.")
   await page.route("**/api/audit?*", (route) => route.fulfill({ json: [record] }))
@@ -223,10 +222,10 @@ for (const time of ["invalid", "absent"] as const) {
   if (time === "invalid") malformed.time = "not-a-date"
   else delete malformed.time
 
-  test(`Audit contains an ${time} time without breaking valid Chat history or drafts`, async ({
+  test(`Audit contains an ${time} time without breaking the access table or drafts`, async ({
     page,
   }) => {
-    await fixture(page, [goodRecord], [{ ...malformed, target: "settings" }])
+    await fixture(page, [{ ...malformed, target: "settings" }])
     await navigate(page, "Access")
     await page.getByLabel("Telegram ID to approve", { exact: true }).fill("1234")
     await navigate(page, "Audit")
@@ -235,43 +234,32 @@ for (const time of ["invalid", "absent"] as const) {
       page.getByRole("region", { name: "Save status and pending changes" }),
     ).toBeVisible()
     await navigate(page, "Chats")
-    await page
-      .getByRole("list", { name: "Chats on this page" })
-      .locator(".directory-chat")
-      .first()
-      .click()
-    await page.getByRole("tab", { name: "History", exact: true }).click()
-    const history = page.getByRole("tabpanel", { name: "History", exact: true })
-    await expect(history.getByRole("list", { name: "Configuration activity" })).toContainText(
-      "chat:42",
-    )
-    await expect(history.getByRole("alert")).toHaveCount(0)
-    await navigate(page, "Access")
+    const table = page.getByRole("table", { name: "Chat access" })
+    await expect(table).toContainText("Fixture chat")
+    await expect(table.getByRole("button", { name: "Pause ID 42", exact: true })).toBeVisible()
+    await expect(page.getByRole("alert")).toHaveCount(0)
     await expect(page.getByLabel("Telegram ID to approve", { exact: true })).toHaveValue("1234")
   })
 
-  test(`Chat history contains an ${time} time independently of global Audit`, async ({ page }) => {
-    await fixture(page, [malformed], [{ ...goodRecord, target: "settings" }])
-    await page
-      .getByRole("list", { name: "Chats on this page" })
-      .locator(".directory-chat")
-      .first()
-      .click()
-    await page.getByRole("tab", { name: "History", exact: true }).click()
-    const history = page.getByRole("tabpanel", { name: "History", exact: true })
-    await expect(history.getByRole("alert")).toContainText("Chat history could not be displayed.")
-    await expect(page.getByRole("heading", { name: "Fixture chat", exact: true })).toBeVisible()
-    await page.getByRole("tab", { name: "Overview", exact: true }).click()
-    await expect(page.getByRole("tabpanel", { name: "Overview", exact: true })).toBeVisible()
-    await expect(
-      page.getByRole("region", { name: "Save status and pending changes" }),
-    ).toBeVisible()
+  test(`chat-targeted audit records with an ${time} time can retry independently of Chats`, async ({
+    page,
+  }) => {
+    const requests = await fixture(page, [malformed])
+    await page.getByRole("button", { name: "Pause ID 42", exact: true }).click()
     await navigate(page, "Audit")
+    await expect(page.getByRole("alert")).toContainText("Audit history could not be displayed.")
+    await page.route("**/api/audit?*", (route) => route.fulfill({ json: [goodRecord] }))
+    await page.getByRole("button", { name: "Retry audit history", exact: true }).click()
     await expect(page.getByRole("list", { name: "Configuration activity" })).toContainText(
-      "settings",
+      "chat:42",
     )
     await expect(page.getByRole("alert")).toHaveCount(0)
-    await navigate(page, "Defaults")
-    await expect(page.getByRole("heading", { name: "Shared defaults", exact: true })).toBeVisible()
+    await navigate(page, "Chats")
+    await expect(page.getByRole("button", { name: "Undo changes for ID 42" })).toBeVisible()
+    expect(requests.every((request) => request.startsWith("GET "))).toBe(true)
+    await navigate(page, "Model providers")
+    await expect(
+      page.getByRole("heading", { name: "Providers & models", exact: true }),
+    ).toBeVisible()
   })
 }

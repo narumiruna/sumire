@@ -132,7 +132,7 @@ describe("SaveStatus", () => {
       changeCount: 1,
       entries: [
         {
-          label: "Global tool availability",
+          label: "Authorized tools",
           targets: [{ page: "Tool permissions", selector: "#default-tool-permissions" }],
         },
       ],
@@ -148,6 +148,22 @@ describe("SaveStatus", () => {
     expect(html).toContain("MCP: Unsaved configuration")
     expect(html).toContain("Provider: Unsaved selection or authentication")
     expect(html).toContain("Discard settings changes</button>")
+  })
+  it("groups access edits together and names the shared model editor once", () => {
+    const html = render({
+      dirty: true,
+      changeCount: 3,
+      entries: [
+        { label: "Pause", targets: [{ page: "Chats", selector: "#chat-access-management" }] },
+        { label: "Resume", targets: [{ page: "Chats", selector: "#chat-access-management" }] },
+        {
+          label: "Model",
+          targets: [{ page: "Model Providers", selector: "#bot-model-selection" }],
+        },
+      ],
+    })
+    expect(html).toContain("Policy transaction: Chats · Providers &amp; models.")
+    expect(html).not.toContain("Shared defaults")
   })
   it("names the policy transaction separately from runtime-value drafts", () => {
     const html = render({

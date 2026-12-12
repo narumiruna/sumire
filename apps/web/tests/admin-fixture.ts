@@ -1,21 +1,18 @@
+import type { Policy } from "@narumitw/sumire-policy"
 import { expect, type Page } from "@playwright/test"
 
-export const basePolicy = {
+export const basePolicy: Policy = {
   githubNotifications: { allowedUsernames: [] },
   tools: ["read_url_content"],
   servers: [],
   models: ["fixture/test"],
   providers: [],
-  defaults: {
-    tools: ["read_url_content"],
-    servers: [],
-    models: ["fixture/test"],
-    model: "fixture/test",
-    thinking: "off",
-  },
+  skills: [],
+  model: "fixture/test",
+  thinking: "off",
   privateUsers: [42],
   groups: [-100, -101],
-  chats: {},
+  pausedChatIds: [],
 }
 export const inventory = {
   tools: ["read_url_content", "bash"],
@@ -46,13 +43,8 @@ export const inventory = {
 }
 // Keep presentation checks on the same inventory and policy as usability.spec.ts.
 // Every API request is intercepted; these tests cannot change a running service.
-export async function adminFixture(
-  page: Page,
-  audit: Record<string, unknown>[] = [],
-  globalAudit = audit,
-) {
+export async function adminFixture(page: Page, audit: Record<string, unknown>[] = []) {
   const requests: string[] = []
-  let auditReads = 0
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url())
     requests.push(`${route.request().method()} ${url.pathname}`)
@@ -69,7 +61,7 @@ export async function adminFixture(
         entries: [],
       },
       "/api/imports": [],
-      "/api/audit": url.pathname === "/api/audit" && auditReads++ > 0 ? globalAudit : audit,
+      "/api/audit": audit,
       "/api/chats": [
         { id: 42, name: "Fixture chat", type: "private" },
         { id: -100, name: "", type: "supergroup" },
@@ -86,7 +78,6 @@ export async function adminFixture(
 export const sections = [
   "Chats",
   "Durable",
-  "Defaults",
   "Tool permissions",
   "Skills",
   "MCP connections",
@@ -100,7 +91,6 @@ export function sectionLabel(name: string): string {
     Access: "Chats",
     Chats: "Chats",
     Durable: "Conversation logs",
-    Defaults: "Shared defaults",
     "Tool permissions": "Tool permissions",
     Skills: "Skills",
     "MCP connections": "MCP servers",
@@ -130,11 +120,6 @@ export async function openDisclosure(page: Page, label: string) {
   if ((await summary.locator("..").getAttribute("open")) === null) await summary.click()
 }
 
-export async function openGlobalLimits(page: Page) {
-  const button = page.getByRole("button", { name: "Edit global limits", exact: true })
-  if ((await button.getAttribute("aria-pressed")) !== "true") await button.click()
-}
-
 export async function closeConnectionEditor(page: Page) {
   const close = page.getByRole("button", { name: "Close connection editor", exact: true })
   if (await close.isVisible()) await close.click()
@@ -155,36 +140,11 @@ export async function openConnectionEditor(page: Page, existing = false) {
   await openDisclosure(page, "Review field changes")
 }
 
-export async function openChatConfiguration(page: Page) {
-  await page.getByRole("tab", { name: "Model & Tools", exact: true }).click()
-  for (const summary of await page
-    .locator(
-      ".chat-view:not([hidden]) .policy-options > summary, .chat-view:not([hidden]) .configuration-summary > summary",
-    )
-    .all()) {
-    if ((await summary.locator("..").getAttribute("open")) === null) await summary.click()
-  }
-}
-
-export async function openDirectoryFilters(page: Page) {
-  const filter = page.getByRole("button", { name: "Filter", exact: true })
-  if (await filter.isVisible()) {
-    if ((await filter.getAttribute("aria-expanded")) !== "true") await filter.click()
-    return
-  }
-  const summary = page.getByText("Filters and search scope", { exact: true })
-  if ((await summary.locator("..").getAttribute("open")) === null) await summary.click()
-}
-
 export async function openChatAccess(page: Page) {
   await navigate(page, "Chats")
-  if (!(await page.locator("#chat-access-management > summary").isVisible()))
-    await page.getByRole("button", { name: "Back to chat directory", exact: true }).click()
-  await openDisclosure(page, "Access management")
 }
 
 export async function navigate(page: Page, name: string) {
-  if (name === "Access") return openChatAccess(page)
   await expect(
     page.getByRole("complementary", { name: "Administration navigation", exact: true }),
   ).toBeVisible()

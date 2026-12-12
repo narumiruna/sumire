@@ -22,7 +22,7 @@ for (const width of [1440, 1024, 768, 390, 320]) {
       await page.evaluate(() => window.scrollTo(0, 0))
       const heading = page.locator("#current-section-heading")
       if (section === "Chats") {
-        const directory = await page.locator(".chat-directory").boundingBox()
+        const directory = await page.locator("#chat-access-management").boundingBox()
         const header = await page.locator(".workspace-header").boundingBox()
         expect(directory && header && Math.abs(directory.width - header.width) < 2).toBe(true)
       }

@@ -5,6 +5,7 @@ import type {
   DurableInspectionResponse,
   DurableInspectionView,
 } from "@narumitw/sumire-contracts"
+import { initialPolicy } from "@narumitw/sumire-policy"
 import type { Page } from "@playwright/test"
 import { sectionLabel } from "./admin-fixture.ts"
 
@@ -577,16 +578,7 @@ export async function durableFixture(
         revision: 1,
         applied: 1,
         status: "applied",
-        policy: {
-          tools: [],
-          servers: [],
-          models: [],
-          providers: [],
-          defaults: { tools: [], servers: [], models: [], model: null, thinking: "off" },
-          privateUsers: [42, 43, 44],
-          groups: [],
-          chats: {},
-        },
+        policy: { ...initialPolicy(), privateUsers: [42, 43, 44] },
       },
       "/api/inventory": { tools: [], builtInTools: [], mcp: [], providers: [] },
       "/api/chats": url.searchParams.has("id")

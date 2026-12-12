@@ -1,25 +1,25 @@
 import type { Issue } from "@narumitw/sumire-issues"
 import {
-  effectivePolicy,
-  inherited as inherit,
+  isChatAllowed,
+  isChatApproved,
   policySchema,
   validateReferences,
 } from "@narumitw/sumire-policy"
 import { ExclamationTriangleIcon, ReloadIcon, UpdateIcon } from "@radix-ui/react-icons"
 import * as VisuallyHidden from "@radix-ui/react-visually-hidden"
-import { AlertDialog, Button, Callout, Flex, Heading, Text, Theme } from "@radix-ui/themes"
+import { Button, Callout, Flex, Heading, Text, Theme } from "@radix-ui/themes"
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import { createRoot } from "react-dom/client"
 import "@radix-ui/themes/styles.css"
 import "./styles.css"
-import "./chat-cards.css"
+import "./chat-access.css"
 import "./admin-design.css"
 import "./reading-design.css"
 import "./issues.css"
 import "./schedules.css"
 import { AccessApproval } from "./access.js"
 import { captureAccessLink, clearAccessLink, tabStorage } from "./access-link.js"
-import { type AuditEntry, ImportHistory, type ImportReport } from "./activity.js"
+import { ImportHistory, type ImportReport } from "./activity.js"
 import {
   ApiError,
   type Inventory,
@@ -27,15 +27,12 @@ import {
   type ProviderSettings,
   parseSnapshot,
   request,
-  type Selection,
   type Snapshot,
 } from "./api.js"
 import { AuditHistory } from "./audit.js"
 import { BrandIcon } from "./brand-icon.js"
 import { ChatAccess } from "./chat-access.js"
-import { ChatAccessIcon } from "./chat-cards.js"
 import { ChatSelector, useChatDirectory } from "./chat-directory.js"
-import { ChatWorkspace } from "./chats.js"
 import { DurableInspector } from "./durable-inspector.js"
 import { FeedbackWidget } from "./feedback.js"
 import { GithubNotifications } from "./github-notifications.js"
@@ -58,7 +55,7 @@ import {
 } from "./navigation.js"
 import { captureSetupLink, signInWithPasskey } from "./passkey.js"
 import { policyChangeCount, policyChangeEntries, policyChanges } from "./policy-changes.js"
-import { Check, Choices, Field, ModelAvailability } from "./policy-editors.js"
+import { Check, Field, ModelAvailability } from "./policy-editors.js"
 import { PolicyRecoveryDialog } from "./policy-recovery-dialog.js"
 import { ProviderEditor } from "./provider-editor.js"
 import { withModelAvailability } from "./provider-policy.js"
@@ -68,9 +65,7 @@ import { SaveStatus } from "./save-status.js"
 import { Schedules } from "./schedules.js"
 import { SectionErrorBoundary } from "./section-error-boundary.js"
 import { EditorSection } from "./sections.js"
-import { SharedDefaults } from "./shared-defaults.js"
 import { Skills } from "./skills.js"
-import { countText } from "./status-text.js"
 import { PageHeader, Panel, Prose, SettingsSection } from "./surfaces.js"
 import { ThreeScenes } from "./three-scenes.js"
 import { ToolPermissions } from "./tool-permissions.js"
@@ -126,7 +121,6 @@ function App() {
   useEffect(() => {
     if (page !== "Secrets & variables") setConnectionRequest(0)
   }, [page])
-  const [detailsRequest, setDetailsRequest] = useState(0)
   const [editorRequest, setEditorRequest] = useState<EditorTarget>()
   const setPage = (page: Page, anchor?: string) => {
     setEditorRequest(undefined)
@@ -138,44 +132,14 @@ function App() {
     setEditorRequest(undefined)
     navigateChat(chat)
   }
-  const openChat = (id: string) => {
-    setChat(id)
-    setPage("Chats")
-    if (id) setDetailsRequest((request) => request + 1)
-  }
   useEffect(() => {
     const cancel = () => setEditorRequest(undefined)
     window.addEventListener("popstate", cancel)
     return () => window.removeEventListener("popstate", cancel)
   }, [])
-  const [authRequest, setAuthRequest] = useState<{
-    id: number
-    provider: string
-    model?: string
-    thinking?: Selection["thinking"]
-  }>()
   const [policyReviewOpen, setPolicyReviewOpen] = useState(false)
-  const openProvider = (provider: string) => {
-    const selection =
-      savedPolicy && effectivePolicy(savedPolicy, page === "Chats" ? Number(chat) : 0)
-    setAuthRequest((previous) => ({
-      id: (previous?.id ?? 0) + 1,
-      provider,
-      ...(selection?.model?.startsWith(`${provider}/`)
-        ? {
-            model: selection.model.slice(provider.length + 1),
-            thinking: selection.thinking,
-          }
-        : {}),
-    }))
-    setPage("Model Providers")
-  }
   const openEditor = (target: EditorTarget) => {
-    if (target.chat) {
-      setChat(target.chat)
-      setDetailsRequest((request) => request + 1)
-    }
-    setPage(target.page)
+    if (!setPage(target.page)) return
     setEditorRequest({ ...target })
   }
   useEffect(() => {
@@ -202,8 +166,6 @@ function App() {
     alert.scrollIntoView({ block: "center", behavior: "instant" })
   }, [busy, error, refreshError])
   const [dirty, setDirty] = useState(false)
-  const [accessTarget, setAccessTarget] = useState("")
-  const [audit, setAudit] = useState<AuditEntry[]>([])
   const [imports, setImports] = useState<ImportReport[]>([])
   const [mcpDirty, setMcpDirty] = useState(false)
   const [providerPending, setProviderPending] = useState(false)
@@ -235,7 +197,6 @@ function App() {
     setRecoveryReview(undefined)
     setRefreshError("")
     setSession(null)
-    setAuthRequest(undefined)
     setPolicyReviewOpen(false)
     setEditorRequest(undefined)
     setToolName("")
@@ -276,23 +237,20 @@ function App() {
   const refreshResources = useCallback(async () => {
     const version = sessionGeneration
     if (version !== sessionVersion.current) return
-    const [i, a, reports] = await Promise.all([
+    const [i, reports] = await Promise.all([
       request<Inventory>("inventory"),
-      request<AuditEntry[]>("audit?offset=0"),
       request<ImportReport[]>("imports"),
     ])
     if (version !== sessionVersion.current) return
     setInventory(i)
-    setAudit(a)
     setImports(Array.isArray(reports) ? reports : [])
   }, [sessionGeneration])
   const load = useCallback(async () => {
     const version = sessionGeneration
     if (version !== sessionVersion.current) return
-    const [s, i, a, reports] = await Promise.all([
+    const [s, i, reports] = await Promise.all([
       request<Snapshot>("settings"),
       request<Inventory>("inventory"),
-      request<AuditEntry[]>("audit?offset=0"),
       request<ImportReport[]>("imports"),
     ])
     if (version !== sessionVersion.current) return
@@ -303,17 +261,15 @@ function App() {
     setSnapshot(parsed)
     setSavedPolicy(parsed.policy)
     setInventory(i)
-    setAudit(a)
     setImports(Array.isArray(reports) ? reports : [])
     setDirty(false)
   }, [sessionGeneration])
   const directory = useChatDirectory(
-    Boolean(session) && !isConsentView,
+    Boolean(session) && !isConsentView && (page === "Durable" || page === "Schedule"),
     chat,
     expireInspectorSession,
   )
   const { knownChats } = directory
-  const refreshChats = directory.refresh
   const confirmConsentEntry = useEffectEvent(() => {
     // Policy and exact-tool input live in App and do not unmount with the workspace.
     const drafts = (Object.keys(editorPending) as PendingEditor[]).filter(
@@ -334,10 +290,7 @@ function App() {
     }
     if (editorPending.endpoint) setEditingProvider(undefined)
     if (mcpDirty) setMcpDirty(false)
-    if (providerPending) {
-      setProviderPending(false)
-      setAuthRequest(undefined)
-    }
+    if (providerPending) setProviderPending(false)
     return true
   })
   useEffect(() => {
@@ -482,11 +435,8 @@ function App() {
       </main>
     )
   const policy = snapshot.policy
-  const selected = policy.chats[chat]
   return (
-    <div
-      className={`admin-shell reading-first${page === "Durable" ? " admin-shell-durable" : ""}${page === "Chats" ? " admin-shell-chats" : ""}`}
-    >
+    <div className={`admin-shell reading-first${page === "Durable" ? " admin-shell-durable" : ""}`}>
       <SideNavigation
         page={page}
         chat={chat}
@@ -517,10 +467,7 @@ function App() {
                 disabled={
                   busy || dirty || localPending || runtimePending || Boolean(failedPolicySave)
                 }
-                onClick={() => {
-                  refreshChats()
-                  void run(load)
-                }}
+                onClick={() => void run(load)}
               >
                 <UpdateIcon aria-hidden />
                 <span className="workspace-action-label">{t("app.refresh")}</span>
@@ -575,15 +522,12 @@ function App() {
             runtimePending={runtimePending}
             modelReview={
               savedPolicy &&
-              (savedPolicy.defaults.model !== policy.defaults.model ||
-                JSON.stringify(savedPolicy.defaults.models) !==
-                  JSON.stringify(policy.defaults.models))
+              (savedPolicy.model !== policy.model ||
+                policy.models.some((ref) => !savedPolicy.models.includes(ref)))
                 ? {
-                    before: savedPolicy.defaults.model,
-                    after: policy.defaults.model,
-                    added: (policy.defaults.models ?? []).filter(
-                      (ref) => !savedPolicy.defaults.models?.includes(ref),
-                    ),
+                    before: savedPolicy.model,
+                    after: policy.model,
+                    added: policy.models.filter((ref) => !savedPolicy.models.includes(ref)),
                   }
                 : undefined
             }
@@ -730,8 +674,8 @@ function App() {
               csrf={session.csrf}
               allowedIds={
                 savedPolicy
-                  ? [...savedPolicy.privateUsers, ...savedPolicy.groups].filter(
-                      (id) => effectivePolicy(savedPolicy, id).enabled,
+                  ? [...savedPolicy.privateUsers, ...savedPolicy.groups].filter((id) =>
+                      isChatAllowed(savedPolicy, id),
                     )
                   : []
               }
@@ -742,101 +686,18 @@ function App() {
               onPending={(value) => markPending("schedule", value)}
             />
           </EditorSection>
-          <EditorSection active={page === "Chats"} aria-label={t("app.chatSettings")}>
-            <ChatWorkspace
-              directory={directory}
-              chat={chat}
-              busy={busy}
-              detailsRequest={detailsRequest}
-              editorRequest={editorRequest?.page === "Chats" ? editorRequest : undefined}
-              onSelect={setChat}
+          <EditorSection active={page === "Chats"} aria-label={t("nav.chats")}>
+            <ChatAccess
               policy={policy}
-              savedPolicy={savedPolicy ?? policy}
-              application={snapshot}
-              inventory={inventory}
-              audit={audit}
-              onPolicyChange={update}
-              onAudit={() => setPage("Audit")}
-              onAccess={() => {
-                setAccessTarget(chat)
-                openEditor({ page: "Chats", selector: "#access-id-input" })
-              }}
-              onApplication={() => document.getElementById("save-status")?.focus()}
-              onProviders={openProvider}
-              onTools={() => setPage("Tool permissions")}
-              onDurable={() => setPage("Durable")}
-            >
-              <section className="chat-policy-editor" aria-label={t("app.chatPolicy")}>
-                <Check
-                  id="chat-policy-enabled"
-                  label={t("app.chatEnabled")}
-                  checked={selected?.enabled !== false}
-                  onChange={(enabled) =>
-                    update({
-                      ...policy,
-                      chats: { ...policy.chats, [chat]: { ...inherit, ...selected, enabled } },
-                    })
-                  }
-                />
-                <Choices
-                  navigate={setPage}
-                  value={selected ?? inherit}
-                  policy={policy}
-                  effective={effectivePolicy(policy, Number(chat))}
-                  inventory={inventory}
-                  onChange={(value) =>
-                    update({
-                      ...policy,
-                      chats: {
-                        ...policy.chats,
-                        [chat]: { ...value, enabled: selected?.enabled ?? true },
-                      },
-                    })
-                  }
-                />
-              </section>
-            </ChatWorkspace>
-            <details className="chat-access-management" id="chat-access-management" tabIndex={-1}>
-              <summary>
-                <ChatAccessIcon />
-                {t("app.accessManagement")}
-              </summary>
-              <Heading size="3">{t("app.chatAccess")}</Heading>
-              {accessTarget && (
-                <Panel>
-                  <Heading size="3">{t("app.chatAccessFor", { id: accessTarget })}</Heading>
-                  <Prose>{t("app.accessReview")}</Prose>
-                  <Button
-                    variant="soft"
-                    onClick={(event) => {
-                      event.currentTarget.closest("details")?.removeAttribute("open")
-                      openChat(accessTarget)
-                    }}
-                  >
-                    {t("app.backChat")}
-                  </Button>
-                  <Button variant="ghost" onClick={() => setAccessTarget("")}>
-                    {t("app.allAccess")}
-                  </Button>
-                </Panel>
-              )}
-              <ChatAccess
-                policy={policy}
-                saved={savedPolicy ?? policy}
-                target={accessTarget}
-                chats={knownChats}
-                onChange={update}
-                onPending={(value) => markPending("access", value)}
-                onReview={() => setPolicyReviewOpen(true)}
-              />
-              <details className="access-intro">
-                <summary>{t("app.importHistory")}</summary>
-                <Prose>{t("app.importHelp")}</Prose>
-                <Button variant="soft" onClick={() => setPage("Audit")}>
-                  {t("app.openImports")}
-                </Button>
-              </details>
-            </details>
+              saved={savedPolicy ?? policy}
+              target={chat}
+              active={page === "Chats"}
+              revision={snapshot.revision}
+              onChange={update}
+              onPending={(value) => markPending("access", value)}
+              onReview={() => setPolicyReviewOpen(true)}
+              onExpired={expireInspectorSession}
+            />
           </EditorSection>
           {page === "Durable" && (
             <SectionErrorBoundary key={chat} label={t("app.inspector")}>
@@ -850,91 +711,24 @@ function App() {
                 metadataLoading={directory.selected.loading}
                 metadataError={directory.selected.error}
                 onMetadataRetry={directory.refresh}
-                onChats={() => openChat(chat)}
+                onChats={() =>
+                  setPage(
+                    "Chats",
+                    isChatApproved(policy, Number(chat))
+                      ? "chat-access-management"
+                      : "access-id-input",
+                  )
+                }
                 onSessionExpired={expireInspectorSession}
               />
             </SectionErrorBoundary>
           )}
-          <EditorSection
-            active={page === "Defaults"}
-            aria-label={t("app.defaults")}
-            className="admin-page--defaults"
-          >
-            <SharedDefaults
-              policy={policy}
-              saved={savedPolicy ?? policy}
-              chat={chat}
-              inventory={inventory}
-              onChange={update}
-              navigate={setPage}
-              onProvider={openProvider}
-            />
-            <details className="defaults-advanced">
-              <summary>{t("app.advanced")}</summary>
-              <section className="defaults-reset" aria-label={t("app.inheritance")}>
-                <AlertDialog.Root>
-                  <AlertDialog.Trigger>
-                    <Button
-                      variant="soft"
-                      disabled={
-                        !Object.values(policy.chats).some((choice) =>
-                          Object.keys(inherit).some(
-                            (key) => choice[key as keyof Selection] !== null,
-                          ),
-                        )
-                      }
-                    >
-                      {t("app.resetDefaults")}
-                    </Button>
-                  </AlertDialog.Trigger>
-                  <AlertDialog.Content>
-                    <AlertDialog.Title>{t("app.resetConfirm")}</AlertDialog.Title>
-                    <AlertDialog.Description>
-                      {t("app.resetHelp", {
-                        count: countText(
-                          Object.values(policy.chats).filter((choice) =>
-                            Object.keys(inherit).some(
-                              (key) => choice[key as keyof Selection] !== null,
-                            ),
-                          ).length,
-                          "chat has",
-                        ),
-                      })}
-                    </AlertDialog.Description>
-                    <Flex gap="3" mt="4">
-                      <AlertDialog.Cancel>
-                        <Button variant="soft">{t("app.cancel")}</Button>
-                      </AlertDialog.Cancel>
-                      <AlertDialog.Action>
-                        <Button
-                          onClick={() =>
-                            update({
-                              ...policy,
-                              chats: Object.fromEntries(
-                                Object.entries(policy.chats).map(([id, choice]) => [
-                                  id,
-                                  { ...inherit, enabled: choice.enabled },
-                                ]),
-                              ),
-                            })
-                          }
-                        >
-                          {t("app.stageReset")}
-                        </Button>
-                      </AlertDialog.Action>
-                    </Flex>
-                  </AlertDialog.Content>
-                </AlertDialog.Root>
-              </section>
-            </details>
-          </EditorSection>
           <EditorSection active={page === "Skills"} aria-label={t("app.skills")}>
             <Skills
               policy={policy}
               saved={savedPolicy ?? policy}
               inventory={inventory}
               onChange={update}
-              onChat={openChat}
             />
           </EditorSection>
           <EditorSection
@@ -945,18 +739,11 @@ function App() {
             <ToolPermissions
               key={session.actor}
               actor={session.actor}
-              selectedChat={chat}
               dirty={dirty}
               policy={policy}
               saved={savedPolicy ?? policy}
               inventory={inventory}
               onChange={update}
-              onChat={(id) =>
-                openEditor({ page: "Chats", chat: id, selector: "#chat-tools-options" })
-              }
-              defaultContext={
-                page === "Tool permissions" && window.location.hash === "#default-tool-permissions"
-              }
             />
             <div className="permission-footer">
               <details className="permission-manual">
@@ -1038,16 +825,11 @@ function App() {
               refresh={load}
               error={errorText}
               onPending={setProviderPending}
-              authRequest={authRequest}
+              onChange={update}
               editorTarget={
                 editorRequest?.page === "Model Providers" ? editorRequest.selector : undefined
               }
               savedPolicy={savedPolicy ?? policy}
-              onDefaults={() =>
-                openEditor({ page: "Defaults", selector: "#default-model-selection" })
-              }
-              chat={chat}
-              onChat={() => openEditor({ page: "Chats", chat, selector: "#model-selection" })}
               onSelectProvider={() => {
                 if (!editorPending.endpoint) return true
                 if (!window.confirm(t("app.discardEndpoint"))) return false
@@ -1134,21 +916,20 @@ function App() {
                   />
                 </details>
               )}
-              availability={(providerId) => (
+              availability={
                 <SettingsSection
                   title={t("app.availability")}
                   id="model-availability"
                   tabIndex={-1}
                 >
                   <ModelAvailability
-                    key={snapshot.revision}
+                    saved={(savedPolicy ?? policy).models}
                     value={policy.models}
-                    provider={providerId || undefined}
                     onChange={(models) => update(withModelAvailability(policy, models))}
                   />
                   <ModelRemovalImpact before={savedPolicy ?? policy} after={policy} />
                 </SettingsSection>
-              )}
+              }
             />
           </EditorSection>
           <EditorSection active={page === "GitHub mentions"} aria-label={t("app.github")}>

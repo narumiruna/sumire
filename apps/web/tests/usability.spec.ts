@@ -1,59 +1,16 @@
 import { expect, type Page, test } from "@playwright/test"
 import {
+  basePolicy,
   closeConnectionEditor,
+  inventory,
   openChatAccess,
   openConnectionEditor,
-  openDirectoryFilters,
   openDisclosure,
-  openGlobalLimits,
   openProviderDetail,
   sectionLabel,
 } from "./admin-fixture.js"
 import { contrast } from "./contrast.js"
 
-const basePolicy = {
-  tools: ["read_url_content"],
-  servers: [],
-  models: ["fixture/test"],
-  providers: [],
-  defaults: {
-    tools: ["read_url_content"],
-    servers: [],
-    models: ["fixture/test"],
-    model: "fixture/test",
-    thinking: "off",
-  },
-  privateUsers: [42],
-  groups: [-100, -101],
-  chats: {},
-}
-const inventory = {
-  tools: ["read_url_content", "bash"],
-  builtInTools: ["read_url_content", "bash"],
-  providers: [
-    {
-      id: "fixture",
-      name: "Fixture",
-      configured: false,
-      apiKey: true,
-      oauth: false,
-      models: [
-        { id: "test", name: "Test", thinking: ["off"], reasoning: false, image: false },
-        { id: "other", name: "Other", thinking: ["off"], reasoning: false, image: false },
-      ],
-    },
-  ],
-  mcp: [
-    {
-      name: "fixture",
-      fields: ["command", "args", "env"],
-      env: { OLD: null },
-      headers: {},
-      tools: [],
-      connection: "not tested",
-    },
-  ],
-}
 async function fixture(page: Page) {
   let policy = structuredClone(basePolicy)
   let revision = 1
@@ -134,10 +91,8 @@ async function navigate(page: Page, name: string) {
   const menu = page.getByRole("button", { name: /Sections ·/ })
   if (!(await link.isVisible()) && (await menu.isVisible())) await menu.click()
   await link.click()
-  if (name === "Tool permissions") await openGlobalLimits(page)
   if (name === "MCP connections") await openConnectionEditor(page)
   if (name === "Audit") await openDisclosure(page, "Filters")
-  if (name === "Defaults") await openDisclosure(page, "Advanced actions")
   if (name === "Tool permissions") {
     await openDisclosure(page, "Approve an exact tool name")
     await page.getByRole("button", { name: "Expand all", exact: true }).click()
@@ -177,8 +132,7 @@ test("persistent scope status follows clean, single-scope, and mixed drafts thro
     for (const section of [
       "Chats",
       "Durable",
-      "Access",
-      "Defaults",
+      "Skills",
       "Tool permissions",
       "MCP connections",
       "Model providers",
@@ -269,7 +223,7 @@ test("Durable keeps pending or failed application and busy actions visible, then
     "Saved changes are waiting to apply.",
   )
   state.fail()
-  await navigate(page, "Defaults")
+  await navigate(page, "Model providers")
   await page.getByRole("button", { name: "Refresh settings", exact: true }).click()
   await navigate(page, "Durable")
   const bar = page.getByRole("region", { name: "Save status and pending changes" })
@@ -583,17 +537,18 @@ test("measures normal, muted, disabled, pending, error, and control-boundary con
   const state = await fixture(page)
   const measurements: Record<string, Awaited<ReturnType<typeof contrast>>> = {}
   measurements.normal = await contrast(page.locator("#current-section-heading"))
-  measurements.muted = await contrast(page.locator(".chat-card-count"))
-  await navigate(page, "Defaults")
-  measurements.disabled = await contrast(
-    page.getByRole("button", { name: "Reset all chats to inherit defaults", exact: true }),
-  )
+  measurements.muted = await contrast(page.locator("#access-id-hint"))
+  await navigate(page, "Model providers")
+  await openProviderDetail(page)
+  const add = page.getByRole("button", { name: "Add to allowed models" })
+  await expect(add).toBeDisabled()
+  measurements.disabled = await contrast(add)
   await navigate(page, "Tool permissions")
   measurements.warning = await contrast(
     page.locator(".rt-CalloutText").filter({ hasText: "Shell and file tools" }),
   )
   const checkboxBoundary = await contrast(
-    page.getByRole("checkbox", { name: "Globally allow tool bash", exact: true }),
+    page.getByRole("checkbox", { name: "Allow tool bash", exact: true }),
   )
   expect(checkboxBoundary.borderWidth).toBeGreaterThan(0)
   expect(checkboxBoundary.border).toBeGreaterThanOrEqual(3)
@@ -612,8 +567,9 @@ test("measures normal, muted, disabled, pending, error, and control-boundary con
   await expect(error).toBeVisible()
   measurements.error = await contrast(error.locator(".rt-CalloutText"))
   await navigate(page, "Chats")
-  await openDirectoryFilters(page)
-  measurements.control = await contrast(page.getByLabel("Chat type", { exact: true }))
+  measurements.control = await contrast(
+    page.locator(".rt-TextFieldRoot").filter({ has: page.locator("#access-search") }),
+  )
   await testInfo.attach("contrast-ratios", {
     contentType: "application/json",
     body: JSON.stringify(measurements, null, 2),
@@ -637,7 +593,7 @@ for (const mode of [
     await page.evaluate((zoom) => {
       document.documentElement.style.zoom = String(zoom)
     }, mode.zoom)
-    for (const section of ["Defaults", "Model providers"]) {
+    for (const section of ["Chats", "Model providers"]) {
       await navigate(page, section)
       const controls = page.locator(
         'main :is(button, input, select, textarea, [role="checkbox"], [role="combobox"]):visible',

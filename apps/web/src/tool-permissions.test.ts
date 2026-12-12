@@ -1,9 +1,4 @@
-import {
-  effectivePolicy,
-  inherited,
-  initialPolicy,
-  validateReferences,
-} from "@narumitw/sumire-policy"
+import { effectivePolicy, initialPolicy, validateReferences } from "@narumitw/sumire-policy"
 import { Theme } from "@radix-ui/themes"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -11,14 +6,14 @@ import { afterEach, describe, expect, it } from "vitest"
 import type { Inventory } from "./api.js"
 import { setLocale } from "./i18n.js"
 import {
-  defaultPermissionSummary,
   groupPermissionActions,
   mcpPermissionGroups,
-  permissionChangeCounts,
-  permissionConflicts,
+  type PermissionFilter,
+  permissionChangeCount,
   permissionMatches,
   permissionNames,
   permissionResult,
+  permissionSummary,
   ToolPermissions,
   toolPermissionGroups,
 } from "./tool-permissions.js"
@@ -39,105 +34,95 @@ const inventory: Inventory = {
 
 afterEach(() => setLocale("en"))
 
-describe("tool permission presentation and existing policy rules", () => {
+const read = { key: "tools", name: "read" } as const
+const mcpTool = { key: "tools", name: "mcp__fixture__new", server: "fixture" } as const
+const gate = { key: "servers", name: "fixture" } as const
+
+describe("shared tool permissions", () => {
   it.each([
-    ["zh-TW", "全域無法使用", "共用預設值", "全域政策", "內建工具"],
-    ["ja", "全体で利用不可", "共通の既定値", "全体ポリシー", "組み込みツール"],
+    ["zh-TW", "未選取", "允許", "伺服器閘門阻擋", "內建工具"],
+    ["ja", "未選択", "許可", "サーバーゲートで拒否", "組み込みツール"],
   ] as const)(
-    "localizes %s labels and preserves permission discriminants",
-    (locale, statusLabel, sourceLabel, blockingLabel, builtIn) => {
+    "localizes %s labels without changing policy or server names",
+    (locale, notSelected, allowed, blocked, builtIn) => {
       setLocale(locale)
       const policy = initialPolicy()
-      policy.defaults.tools = ["read"]
-      expect(permissionResult("tools", "read", policy, inventory)).toMatchObject({
-        status: "Unavailable globally",
-        source: "Shared defaults",
-        blocking: "Global policy",
-        statusLabel,
-        sourceLabel,
-        blockingLabel,
+      policy.tools = [mcpTool.name]
+      expect(permissionResult(read, policy)).toEqual({
+        selected: false,
+        blocked: false,
+        statusLabel: notSelected,
+      })
+      expect(permissionResult(mcpTool, policy)).toEqual({
+        selected: true,
+        blocked: true,
+        statusLabel: blocked,
       })
       expect(toolPermissionGroups(["read"], inventory)[0]?.label).toBe(builtIn)
-      expect(defaultPermissionSummary(policy)).not.toContain("within global permission")
-      policy.tools = ["read"]
-      expect(permissionResult("tools", "read", policy, inventory)).toMatchObject({
-        status: "Allowed",
-        blocking: null,
-        blockingLabel: null,
+      policy.servers = ["fixture"]
+      expect(permissionResult(mcpTool, policy)).toEqual({
+        selected: true,
+        blocked: false,
+        statusLabel: allowed,
       })
-      expect(policy.defaults.tools).toEqual(["read"])
+      expect(policy.tools).toEqual([mcpTool.name])
+      expect(policy.servers).toEqual(["fixture"])
     },
   )
-  it("traces configured selection, effective denial, and server/global blocking sources", () => {
+
+  it("requires both the tool and the server for each MCP row", () => {
     const policy = initialPolicy()
-    const name = "mcp__fixture__new"
-    policy.tools = [name]
-    policy.defaults.tools = [name]
-    expect(permissionResult("tools", name, policy, inventory)).toMatchObject({
-      selected: true,
-      source: "Shared defaults",
-      status: "Server gate blocked",
-      blocking: "MCP server permission: fixture",
-    })
     policy.servers = ["fixture"]
-    policy.defaults.servers = ["fixture"]
-    expect(permissionResult("tools", name, policy, inventory).status).toBe("Allowed")
-    policy.chats["42"] = { ...inherited, enabled: true, tools: [] }
-    expect(
-      permissionResult("tools", name, policy, inventory, {
-        selection: policy.chats["42"],
-        effective: effectivePolicy(policy, 42),
-      }),
-    ).toMatchObject({
-      selected: false,
-      source: "Chat override",
-      status: "Not selected",
-      blocking: "Chat override",
+    expect(permissionResult(gate, policy).statusLabel).toBe("Allowed")
+    expect(permissionResult(mcpTool, policy).statusLabel).toBe("Not selected")
+    policy.tools = [mcpTool.name]
+    expect(permissionResult(mcpTool, policy).statusLabel).toBe("Allowed")
+    const other = { ...mcpTool, server: "other" }
+    expect(permissionResult(other, policy)).toEqual({
+      selected: true,
+      blocked: true,
+      statusLabel: "Server gate blocked",
     })
-    policy.tools = []
-    expect(permissionResult("tools", name, policy, inventory).blocking).toBe("Global policy")
-    expect(policy.defaults.tools).toEqual([name])
+    policy.servers = []
+    expect(permissionResult(mcpTool, policy).statusLabel).toBe("Server gate blocked")
+    expect(policy.tools).toEqual([mcpTool.name])
+    expect(() => validateReferences(policy)).not.toThrow()
   })
-  it("reports all retained conflict names and scopes independently of filtering and expansion", () => {
-    const policy = initialPolicy()
-    policy.defaults.tools = ["read"]
-    policy.chats["42"] = { ...inherited, enabled: true, tools: ["read"], servers: ["fixture"] }
-    policy.chats["43"] = { ...inherited, enabled: true, tools: [] }
+
+  it("shows one control per row and explains blocked MCP names without chat or default editors", () => {
+    const saved = initialPolicy()
+    saved.privateUsers = [42, 43]
+    saved.pausedChatIds = [43]
+    const policy = { ...saved, tools: [mcpTool.name] }
     const before = structuredClone(policy)
-    expect(permissionConflicts(policy)).toEqual([
-      { key: "tools", name: "read", defaults: true, chats: ["42"] },
-      { key: "servers", name: "fixture", defaults: false, chats: ["42"] },
-    ])
-    expect(permissionMatches("tools", "read", inventory, "missing", policy)).toBe(false)
-    expect(() => validateReferences(policy)).toThrow(
-      "Defaults: tools selection exceeds global availability: read",
-    )
-    expect(policy).toEqual(before)
     const html = renderToStaticMarkup(
       createElement(
         Theme,
         {},
         createElement(ToolPermissions, {
           actor: "42",
-          selectedChat: "42",
           policy,
-          saved: policy,
+          saved,
           inventory,
-          dirty: false,
-          defaultContext: false,
+          dirty: true,
           onChange: () => {},
-          onChat: () => {},
         }),
       ),
     )
-    expect(html).toContain("Global policy")
-    expect(html).toContain("Shared defaults")
-    expect(html).toContain("Chat 42")
-    expect(html).toContain("Retained permission conflicts")
-    expect(html).toContain("2 tool/server names")
-    expect(html).toContain("Review global permission for read")
-    expect(html).toContain("Review chat 42")
+    expect(html.match(/role="checkbox"/g)).toHaveLength(3)
+    expect(html).toContain('aria-label="Allow tool read"')
+    expect(html).toContain('aria-label="Allow server fixture"')
+    expect(html).toContain("Shared permissions")
+    expect(html).toContain("all active chats")
+    expect(html).toContain("1 pending policy change")
+    expect(html).toContain("MCP server permission required: fixture")
+    expect(html).toContain("Review server gate fixture")
     expect(html).toContain("process-readable credentials")
+    expect(html).not.toContain("Shared defaults")
+    expect(html).not.toContain("Chat 42")
+    expect(html).not.toContain("Edit global limits")
+    expect(html).not.toContain("Retained permission conflicts")
+    expect(policy).toEqual(before)
   })
   it("filters inventory presence independently from source and capability requirements", () => {
     const current = {
@@ -145,46 +130,48 @@ describe("tool permission presentation and existing policy rules", () => {
       tools: ["read", "unknown-source"],
       toolAvailability: { read: { available: false, reason: "Requires credentials" } },
     }
-    expect(permissionMatches("tools", "read", current, "unavailable")).toBe(true)
-    expect(permissionMatches("tools", "read", current, "missing")).toBe(false)
-    expect(permissionMatches("tools", "unknown-source", current, "missing")).toBe(false)
-    expect(permissionMatches("tools", "mcp__fixture__new", current, "missing")).toBe(false)
-    expect(permissionMatches("tools", "stored", current, "missing")).toBe(true)
-    expect(permissionMatches("tools", "stored", current, "unavailable")).toBe(false)
-    expect(permissionMatches("servers", "fixture", current, "unavailable")).toBe(false)
-    expect(permissionMatches("servers", "offline", current, "missing")).toBe(true)
-    expect(permissionMatches("tools", "stored", current, "all")).toBe(true)
+    const policy = initialPolicy()
+    const matches = (row: Parameters<typeof permissionMatches>[0], filter: PermissionFilter) =>
+      permissionMatches(row, current, filter, policy, policy)
+    expect(matches(read, "unavailable")).toBe(true)
+    expect(matches(read, "missing")).toBe(false)
+    expect(matches({ ...read, name: "unknown-source" }, "missing")).toBe(false)
+    expect(matches(mcpTool, "missing")).toBe(false)
+    expect(matches({ ...read, name: "stored" }, "missing")).toBe(true)
+    expect(matches({ ...read, name: "stored" }, "unavailable")).toBe(false)
+    expect(matches(gate, "unavailable")).toBe(false)
+    expect(matches({ ...gate, name: "offline" }, "missing")).toBe(true)
+    expect(matches({ ...read, name: "stored" }, "all")).toBe(true)
   })
   it("filters pending, selected, and blocked permissions without changing drafts", () => {
     const saved = initialPolicy()
-    saved.tools = ["read", "mcp__fixture__new"]
+    saved.tools = ["read"]
+    saved.servers = ["fixture"]
     const draft = structuredClone(saved)
-    draft.defaults.tools = ["read", "mcp__fixture__new"]
+    draft.tools = ["read", mcpTool.name]
+    draft.servers = []
     const before = structuredClone(draft)
-    expect(permissionMatches("tools", "read", inventory, "selected", draft, saved)).toBe(true)
-    expect(permissionMatches("tools", "read", inventory, "changed", draft, saved)).toBe(true)
-    expect(permissionMatches("tools", "read", inventory, "blocked", draft, saved)).toBe(false)
-    expect(
-      permissionMatches("tools", "mcp__fixture__new", inventory, "blocked", draft, saved),
-    ).toBe(true)
+    expect(permissionMatches(read, inventory, "selected", draft, saved)).toBe(true)
+    expect(permissionMatches(read, inventory, "changed", draft, saved)).toBe(false)
+    expect(permissionMatches(read, inventory, "blocked", draft, saved)).toBe(false)
+    expect(permissionMatches(mcpTool, inventory, "blocked", draft, saved)).toBe(true)
+    expect(permissionMatches(mcpTool, inventory, "changed", draft, saved)).toBe(true)
+    expect(permissionMatches(gate, inventory, "changed", draft, saved)).toBe(true)
+    expect(permissionMatches(gate, inventory, "selected", draft, saved)).toBe(false)
     expect(draft).toEqual(before)
   })
-  it("counts unique names per scope even when two servers report the same tool", () => {
+  it("counts changed names once per list, even for a tool shown under two servers", () => {
     const saved = initialPolicy()
-    saved.tools = ["read", "mcp__fixture__new"]
-    saved.defaults.tools = [...saved.tools]
-    const policy = structuredClone(saved)
-    policy.tools = ["read"]
-    policy.defaults.tools = ["mcp__fixture__new"]
-    const current = { ...inventory, mcp: [server, { ...server, name: "second" }] }
-    expect(permissionChangeCounts(policy, saved, current)).toEqual({ global: 1, defaults: 1 })
+    saved.tools = ["read", mcpTool.name]
+    const draft = { ...saved, tools: ["read"], servers: ["read"] }
+    expect(permissionChangeCount(draft, saved)).toBe(2)
+    expect(permissionChangeCount({ ...saved, tools: [mcpTool.name, "read"] }, saved)).toBe(0)
   })
   it.each([false, true])(
     "shows provider requirements independently of approved policy (available=%s)",
     (available) => {
       const policy = initialPolicy()
       policy.tools = ["generate_image"]
-      policy.defaults.tools = ["generate_image"]
       const before = structuredClone(policy)
       const reason = available
         ? "Codex OAuth configured; image access not verified."
@@ -198,7 +185,6 @@ describe("tool permission presentation and existing policy rules", () => {
             policy,
             saved: policy,
             dirty: false,
-            defaultContext: false,
             inventory: {
               ...inventory,
               tools: ["generate_image"],
@@ -208,35 +194,32 @@ describe("tool permission presentation and existing policy rules", () => {
             onChange: () => {
               throw new Error("Rendering must not change policy")
             },
-            onChat: () => {},
           }),
         ),
       )
       expect(html).toContain(available ? "Capability configured" : "Capability unavailable")
       expect(html).toContain(available ? reason : "Requires Codex OAuth &lt;not a probe&gt;.")
-      expect(html).toContain("Global permission alone does not install a tool")
+      expect(html).toContain("Permission alone does not install a tool")
       expect(html).toContain("Approval-only tools such as generate_image")
       expect(policy).toEqual(before)
     },
   )
-  it("keeps saved, undiscovered, default, and explicit override names visible without granting discovery results", () => {
+  it("keeps saved and manual names visible without granting discovery results", () => {
     const saved = initialPolicy()
     saved.tools = ["manual"]
     const draft = structuredClone(saved)
-    draft.tools = []
-    draft.defaults.tools = ["stored"]
-    draft.chats["42"] = { ...inherited, enabled: true, tools: ["override"], servers: ["offline"] }
+    draft.tools = ["stored"]
+    draft.servers = ["offline"]
     const before = structuredClone(draft)
     expect(permissionNames("tools", draft, saved, inventory)).toEqual([
       "read",
-      "mcp__fixture__new",
-      "manual",
+      mcpTool.name,
       "stored",
-      "override",
+      "manual",
     ])
     expect(permissionNames("servers", draft, saved, inventory)).toEqual(["fixture", "offline"])
     expect(draft).toEqual(before)
-    expect(effectivePolicy(draft, 42).tools).toEqual([])
+    expect(effectivePolicy(draft).tools).toEqual(["stored"])
   })
   it("places gates first, retains missing servers, and groups tools only by explicit metadata", () => {
     const other = {
@@ -269,39 +252,31 @@ describe("tool permission presentation and existing policy rules", () => {
     expect(names).toEqual(["read", "mcp__fixture__new", "manual", "other-tool"])
   })
 
-  it("sets or clears only the selected group and scope, including a mixed MCP group", () => {
+  it("sets or clears only the selected group, including a mixed MCP group", () => {
     const policy = initialPolicy()
     policy.tools = ["read", "other"]
-    policy.servers = ["fixture", "other"]
-    policy.defaults.tools = ["retained", "other"]
-    policy.defaults.servers = ["other"]
-    policy.chats["42"] = { ...inherited, enabled: true, tools: ["read"] }
+    policy.servers = ["other"]
+    policy.skills = ["docs"]
+    policy.privateUsers = [42]
+    policy.pausedChatIds = [42]
     const rows =
       mcpPermissionGroups(["fixture"], {
         ...inventory,
-        mcp: [{ ...server, tools: ["read", "retained", "blocked"] }],
+        mcp: [{ ...server, tools: ["read", "new", "read"] }],
       })[0]?.rows ?? []
     const before = structuredClone(policy)
-    const defaults = groupPermissionActions(policy, rows, "defaults")
-    expect(defaults).toMatchObject({ canSelect: true, canClear: true })
-    expect(defaults.change(true)).toEqual({
+    const actions = groupPermissionActions(policy, rows)
+    expect(actions).toMatchObject({ canSelect: true, canClear: true })
+    const selected = actions.change(true)
+    expect(selected).toEqual({
       ...policy,
-      defaults: {
-        ...policy.defaults,
-        tools: ["retained", "other", "read"],
-        servers: ["other", "fixture"],
-      },
+      tools: ["read", "other", "new"],
+      servers: ["other", "fixture"],
     })
-    expect(defaults.change(false)).toEqual({
-      ...policy,
-      defaults: { ...policy.defaults, tools: ["other"] },
-    })
-    const global = groupPermissionActions(policy, rows, "global")
-    expect(global.change(true)).toEqual({
-      ...policy,
-      tools: ["read", "other", "retained", "blocked"],
-    })
-    expect(global.change(false)).toEqual({ ...policy, tools: ["other"], servers: ["other"] })
+    expect(groupPermissionActions(selected, rows).canSelect).toBe(false)
+    const cleared = actions.change(false)
+    expect(cleared).toEqual({ ...policy, tools: ["other"], servers: ["other"] })
+    expect(groupPermissionActions(cleared, rows).canClear).toBe(false)
     expect(policy).toEqual(before)
   })
   it("splits named built-in bundles from the rest of the built-in inventory", () => {
@@ -356,49 +331,25 @@ describe("tool permission presentation and existing policy rules", () => {
       },
     ])
   })
-  it("counts only inherited default selections within the global ceiling", () => {
+  it("counts permissions independently of discovery or server availability", () => {
     const policy = initialPolicy()
-    policy.tools = ["read", "bash"]
-    policy.defaults.tools = ["read", "blocked"]
-    policy.servers = ["fixture"]
-    policy.defaults.servers = ["fixture", "offline"]
-    expect(defaultPermissionSummary(policy)).toBe(
-      "1 default tool name within global permission · 1 default MCP server gate within global permission",
-    )
+    expect(permissionSummary(policy)).toBe("0 tools · 0 servers")
+    policy.tools = [mcpTool.name]
+    policy.servers = ["offline"]
+    expect(permissionSummary(policy)).toBe("1 tool · 1 server")
+    policy.tools.push("read")
+    policy.servers.push("fixture")
+    expect(permissionSummary(policy)).toBe("2 tools · 2 servers")
   })
-  it("uses plural permission names for zero and multiple defaults", () => {
-    const policy = initialPolicy()
-    policy.tools = []
-    policy.defaults.tools = []
-    policy.servers = []
-    policy.defaults.servers = []
-    expect(defaultPermissionSummary(policy)).toBe(
-      "0 default tool names within global permission · 0 default MCP server gates within global permission",
-    )
-    policy.tools = ["read", "bash"]
-    policy.defaults.tools = ["read", "bash"]
-    policy.servers = ["first", "second"]
-    policy.defaults.servers = ["first", "second"]
-    expect(defaultPermissionSummary(policy)).toBe(
-      "2 default tool names within global permission · 2 default MCP server gates within global permission",
-    )
-  })
-  it("preserves explicit empty overrides and global restrictions; reference conflicts require explicit resolution", () => {
+  it("clearing permissions leaves approval and pause state intact", () => {
     const policy = initialPolicy()
     policy.tools = ["read"]
-    policy.defaults.tools = ["read"]
-    policy.chats["42"] = { ...inherited, enabled: true, tools: [] }
-    policy.chats["43"] = { ...inherited, enabled: true, tools: ["read"] }
-    expect(effectivePolicy(policy, 42).tools).toEqual([])
-    policy.defaults.tools = []
-    expect(effectivePolicy(policy, 43).tools).toEqual(["read"])
-    policy.tools = []
-    expect(effectivePolicy(policy, 43).tools).toEqual([])
-    expect(policy.chats["43"].tools).toEqual(["read"])
-    expect(() => validateReferences(policy)).toThrow(
-      "Chats → 43: tools selection exceeds global availability",
-    )
-    policy.chats["43"].tools = []
-    expect(() => validateReferences(policy)).not.toThrow()
+    policy.privateUsers = [42]
+    policy.groups = [-43]
+    policy.pausedChatIds = [-43]
+    const cleared = groupPermissionActions(policy, [read]).change(false)
+    expect(effectivePolicy(cleared).tools).toEqual([])
+    expect(cleared).toEqual({ ...policy, tools: [] })
+    expect(() => validateReferences(cleared)).not.toThrow()
   })
 })

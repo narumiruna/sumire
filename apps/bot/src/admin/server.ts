@@ -2,7 +2,6 @@ import { readFile, stat } from "node:fs/promises"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import path from "node:path"
 import type {
-  ChatResponse,
   DurableInspectionQuery,
   DurableInspectionResponse,
   ImportReport,
@@ -21,7 +20,7 @@ import {
 } from "@narumitw/sumire-issues"
 import { AnalysisStore } from "@narumitw/sumire-issues/analysis-store"
 import { IssueError, IssueStore } from "@narumitw/sumire-issues/store"
-import { effectivePolicy, policySchema } from "@narumitw/sumire-policy"
+import { policySchema } from "@narumitw/sumire-policy"
 import { z } from "zod"
 import type { IssueAnalysisRuntime } from "../issues/runtime.js"
 import type { SceneStore } from "../scenes/store.js"
@@ -866,17 +865,7 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
     }
     if (url.pathname === "/api/chats" && method === "GET") {
       const { offset, ...filters } = parseChatQuery(url.searchParams)
-      const { policy } = store.snapshot()
-      reply(
-        res,
-        200,
-        store.listChats(offset, filters).map(
-          (c): ChatResponse => ({
-            ...c,
-            effective: effectivePolicy(policy, c.id),
-          }),
-        ),
-      )
+      reply(res, 200, store.listChats(offset, filters))
       return
     }
     if (url.pathname === "/api/audit" && method === "GET") {

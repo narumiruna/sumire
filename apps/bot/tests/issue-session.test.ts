@@ -29,7 +29,7 @@ const id = "12345678-1234-4234-8234-123456789abc"
 async function fixture() {
   const f = await createPiFixture()
   const policy = f.factory.control.snapshot().policy
-  policy.defaults.thinking = "off"
+  policy.thinking = "off"
   policy.providers = [{ id: "openai", enabled: true, models: [] }]
   const model = { model: "openai/gpt-6.1-sol", thinking: "off" as const, policy }
   const directory = path.join(f.root, "issue-sessions")
@@ -130,7 +130,17 @@ it("requires HTTPS for the configured and resolved model endpoints without dispa
 it("guards replay/model boundaries and exposes no alternate image generation or completion capability", async () => {
   const f = await fixture()
   try {
-    expect(selectIssueModel(f.model.policy, f.runtime).ref).toBe(f.model.model)
+    const { policy } = f.model
+    expect(selectIssueModel(policy, f.runtime).ref).toBe(f.model.model)
+    expect(() => selectIssueModel({ ...policy, model: null }, f.runtime)).toThrow(
+      "Shared model unavailable",
+    )
+    expect(() => selectIssueModel({ ...policy, models: [] }, f.runtime)).toThrow(
+      "Shared model unavailable",
+    )
+    expect(() => selectIssueModel({ ...policy, thinking: "high" }, f.runtime)).toThrow(
+      "Shared model unavailable",
+    )
     const guard = vi.fn(() => {
       throw new Error("revoked")
     })

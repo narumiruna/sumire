@@ -50,9 +50,8 @@ const issueProviderFetch: typeof fetch = async (input, init) => {
   return providerFetch(request)
 }
 export function selectIssueModel(policy: Policy, runtime: ModelRuntime) {
-  const ref = policy.defaults.model
-  if (!ref || !policy.models.includes(ref) || !policy.defaults.models?.includes(ref))
-    throw new Error("Shared model unavailable")
+  const { model: ref, thinking } = policy
+  if (!ref || !policy.models.includes(ref)) throw new Error("Shared model unavailable")
   const slash = ref.indexOf("/")
   const provider = ref.slice(0, slash)
   const modelId = ref.slice(slash + 1)
@@ -60,7 +59,6 @@ export function selectIssueModel(policy: Policy, runtime: ModelRuntime) {
   if (!configured) throw new Error("Provider unavailable")
   if (configured.baseUrl) requireHttps(configured.baseUrl)
   const model = runtime.getModel(provider, modelId)
-  const thinking = policy.defaults.thinking ?? "off"
   if (
     !model ||
     !runtime.getPhysicalModel(provider, modelId) ||
@@ -93,6 +91,7 @@ export function issueModelRuntime(
           if (
             `${model.provider}/${model.id}` !== pinned.model ||
             selected.ref !== pinned.model ||
+            selected.thinking !== pinned.thinking ||
             (options?.reasoning ?? "off") !== pinned.thinking
           )
             throw new Error("Analysis model changed")

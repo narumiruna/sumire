@@ -203,13 +203,12 @@ it("rechecks policy after asynchronous credential metadata reads before generati
   vi.spyOn(fixture.modelRuntime, "listCredentials").mockImplementationOnce(async () => {
     const store = fixture.factory.control
     const current = store.snapshot()
-    current.policy.defaults.tools =
-      current.policy.defaults.tools?.filter((name) => name !== "generate_image") ?? []
+    current.policy.tools = current.policy.tools.filter((name) => name !== "generate_image")
     const next = store.save(current.policy, current.revision, "7")
     store.applied(next.revision, true)
     return [{ providerId: "openai-codex", type: "oauth" }]
   })
-  fixture.enqueue("generate_image", { prompt: "fox" })
+  fixture.enqueue("generate_image", { prompt: "fox" }, false)
   const answer = await session.prompt("Generate", {
     delivery: { sourceMessageId: 10, mode: "default" },
   })
@@ -251,7 +250,6 @@ it("remembers imagegen without enabling it on upgrade and obeys explicit policy"
   const store = fixture.factory.control
   const before = store.snapshot()
   before.policy.tools = before.policy.tools.filter((n) => n !== "generate_image")
-  before.policy.defaults.tools = before.policy.tools
   const saved = store.save(before.policy, before.revision, "7")
   store.applied(saved.revision, true)
   store.db.prepare("DELETE FROM known_tools WHERE name='generate_image'").run()

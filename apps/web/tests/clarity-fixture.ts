@@ -1,4 +1,3 @@
-import { inherited } from "@narumitw/sumire-policy"
 import { expect, type Page } from "@playwright/test"
 import { remediationFixture } from "./remediation-fixture.js"
 
@@ -43,24 +42,16 @@ export async function clarityFixture(page: Page) {
     ],
   })
   policy.tools = [...builtin, ...remote, "source_not_known", "stored_missing"]
-  policy.defaults.tools = [...policy.tools]
   policy.servers = ["example", "second"]
-  policy.defaults.servers = [...policy.servers]
   policy.models = ["fixture/test", "fixture/other", "second/model"]
-  policy.chats["43"] = {
-    ...inherited,
-    enabled: true,
-    model: "second/model",
-    models: ["second/model"],
-  }
-  policy.chats["44"] = { ...inherited, enabled: true, tools: [] }
+  policy.pausedChatIds = [44]
   policy.privateUsers = Array.from({ length: 100 }, (_, i) => 42 + i)
   const chats = policy.privateUsers.map((id) => ({
     id,
     name: id < 44 ? "Duplicate name" : `Example chat ${id}`,
     type: "private",
   }))
-  await page.route("**/api/chats?*", async (route) => {
+  await page.route("**/api/chats*", async (route) => {
     const params = new URL(route.request().url()).searchParams
     const query = params.get("q")?.toLowerCase()
     const selected = params.get("id")

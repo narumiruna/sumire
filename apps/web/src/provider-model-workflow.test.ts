@@ -1,4 +1,4 @@
-import { inherited, initialPolicy } from "@narumitw/sumire-policy"
+import { initialPolicy } from "@narumitw/sumire-policy"
 import { Theme } from "@radix-ui/themes"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -9,11 +9,10 @@ import enMessages from "./locales/en/providers.json"
 import jaMessages from "./locales/ja/providers.json"
 import zhTWMessages from "./locales/zh-tw/providers.json"
 import { ModelRemovalImpact } from "./model-removal-impact.js"
-import { ModelSetup } from "./model-setup.js"
+import { ModelSettings } from "./model-settings.js"
 import { ProviderEditor } from "./provider-editor.js"
 import { withModelAvailability } from "./provider-policy.js"
 import { Providers } from "./providers.js"
-import { SharedDefaults } from "./shared-defaults.js"
 
 const inventory: Inventory = {
   tools: [],
@@ -40,7 +39,6 @@ const inventory: Inventory = {
 }
 afterEach(() => {
   setLocale("en")
-  vi.unstubAllGlobals()
 })
 
 describe("provider and model workflow presentation", () => {
@@ -58,28 +56,23 @@ describe("provider and model workflow presentation", () => {
   })
 
   it.each([
-    ["zh-TW", "已設定的供應商", "供應商 ID", "需要驗證", "模型移除影響", "聊天 42（已停用）"],
+    ["zh-TW", "已設定的供應商", "供應商 ID", "需要驗證", "模型移除影響", "機器人模型"],
     [
       "ja",
       "設定済みプロバイダー",
       "プロバイダー ID",
       "認証が必要",
       "モデル削除の影響",
-      "チャット 42（無効）",
+      "ボットのモデル",
     ],
   ] as const)(
     "localizes provider setup and removal review in %s without changing metadata",
-    (locale, directory, providerId, authentication, impact, disabledChat) => {
+    (locale, directory, providerId, authentication, impact, botModel) => {
       setLocale(locale)
       const policy = initialPolicy()
       policy.models = ["fixture/model"]
-      policy.defaults = {
-        ...inherited,
-        model: "fixture/model",
-        models: ["fixture/model"],
-        thinking: "high",
-      }
-      policy.chats["42"] = { ...inherited, enabled: false, model: "fixture/model" }
+      policy.model = "fixture/model"
+      policy.thinking = "high"
       const before = structuredClone(policy)
       const html = renderToStaticMarkup(
         createElement(
@@ -93,7 +86,7 @@ describe("provider and model workflow presentation", () => {
             busy: false,
             error: "",
             savedPolicy: policy,
-            onDefaults: vi.fn(),
+            onChange: vi.fn(),
             onPending: vi.fn(),
             run: vi.fn(),
             refresh: vi.fn(),
@@ -139,17 +132,24 @@ describe("provider and model workflow presentation", () => {
       expect(editor).toContain("自訂模型")
       expect(editor).not.toContain("Advanced model metadata")
       const setup = renderToStaticMarkup(
-        createElement(ModelSetup, {
-          scope: "Fixture scope",
-          model: "fixture/model",
-          selected: "fixture/model",
-          inventory: {
-            ...inventory,
-            providers: inventory.providers.map((provider) => ({ ...provider, configured: false })),
-          },
-          onModel: vi.fn(),
-          onProvider: vi.fn(),
-        }),
+        createElement(
+          Theme,
+          null,
+          createElement(ModelSettings, {
+            policy,
+            saved: policy,
+            disabled: false,
+            inventory: {
+              ...inventory,
+              providers: inventory.providers.map((provider) => ({
+                ...provider,
+                configured: false,
+              })),
+            },
+            onChange: vi.fn(),
+            onProvider: vi.fn(),
+          }),
+        ),
       )
       expect(setup).toContain(authentication)
       expect(setup).toContain("fixture/model")
@@ -160,9 +160,10 @@ describe("provider and model workflow presentation", () => {
         }),
       )
       expect(removal).toContain(impact)
-      expect(removal).toContain(disabledChat)
+      expect(removal).toContain(botModel)
+      expect(html).toContain(`aria-label="${botModel}"`)
       expect(removal).toContain("fixture/model")
-      expect(removal).not.toContain("Restoring availability does not restore")
+      expect(removal).not.toContain(enMessages["model.restorationHelp"])
       expect(policy).toEqual(before)
     },
   )
@@ -170,20 +171,26 @@ describe("provider and model workflow presentation", () => {
   it("first renders configured/reference list with explicit management entry, without a wizard or use editor", () => {
     const policy = initialPolicy()
     const html = renderToStaticMarkup(
-      createElement(Providers, {
-        snapshot: { policy, revision: 1, applied: 1, epoch: 1, status: "applied" } as Snapshot,
-        inventory,
-        csrf: "fixture",
-        dirty: false,
-        busy: false,
-        error: "",
-        savedPolicy: policy,
-        onDefaults: vi.fn(),
-        onPending: vi.fn(),
-        run: vi.fn(),
-        refresh: vi.fn(),
-      }),
+      createElement(
+        Theme,
+        null,
+        createElement(Providers, {
+          snapshot: { policy, revision: 1, applied: 1, epoch: 1, status: "applied" } as Snapshot,
+          inventory,
+          csrf: "fixture",
+          dirty: false,
+          busy: false,
+          error: "",
+          savedPolicy: policy,
+          onChange: vi.fn(),
+          onPending: vi.fn(),
+          run: vi.fn(),
+          refresh: vi.fn(),
+        }),
+      ),
     )
+    expect(html).toContain('aria-label="Bot model"')
+    expect(html).toContain('aria-label="Thinking level"')
     expect(html).toContain('aria-label="Configured providers"')
     expect(html).toContain("1 provider")
     expect(html).toContain('aria-label="Search providers"')
@@ -192,32 +199,22 @@ describe("provider and model workflow presentation", () => {
     expect(html).toContain("Add provider")
     expect(html).toContain("Credential configured")
     expect(html).not.toContain("Catalog only")
-    expect(html.indexOf('aria-label="Configured providers"')).toBeLessThan(
-      html.indexOf("<div hidden"),
+    expect(html.indexOf('aria-label="Bot model"')).toBeLessThan(
+      html.indexOf('aria-label="Configured providers"'),
     )
+    expect(html).not.toContain("Shared defaults")
+    expect(html).not.toContain("chat override")
     expect(html).not.toContain("Choose model use")
     expect(html).not.toContain("Model setup steps")
   })
 
-  it("reviews disabled and inherited results, reset thinking/lists, restore limits and GitHub uncertainty", () => {
+  it("reviews bot-wide removal, cleared selection, reset thinking, restore limits and GitHub impact", () => {
     const policy = initialPolicy()
     policy.models = ["fixture/model"]
-    policy.defaults = {
-      ...inherited,
-      models: ["fixture/model"],
-      model: "fixture/model",
-      thinking: "high",
-    }
-    policy.chats = {
-      "999999": {
-        ...inherited,
-        enabled: false,
-        models: ["fixture/model"],
-        model: "fixture/model",
-        thinking: "low",
-      },
-      "42": { ...inherited, enabled: true },
-    }
+    policy.model = "fixture/model"
+    policy.thinking = "high"
+    policy.privateUsers = [999999]
+    policy.pausedChatIds = [999999]
     const html = renderToStaticMarkup(
       createElement(ModelRemovalImpact, {
         before: policy,
@@ -225,64 +222,45 @@ describe("provider and model workflow presentation", () => {
       }),
     )
     expect(html).toContain('aria-label="Model removal impact"')
-    expect(html).toContain("Chat 999999 (disabled)")
-    expect(html).toContain("Chat 42")
-    expect(html).toContain("Allowed models: None (empty list)")
-    expect(html).toContain("Thinking: Inherit")
-    expect(html).toContain("Not configured")
-    expect(html).toContain("Restoring availability does not restore")
-    expect(html).toContain("GitHub replies use the shared model")
-    expect(html).toContain("Worker and pending outbox effects are unknown")
-    expect(html).toContain("their complete population is not known")
+    expect(html).not.toContain("999999")
+    expect(html).toContain("Allowed models: fixture/model → None (empty list)")
+    expect(html).toContain("Thinking level: high → off")
+    expect(html).toContain("Bot model: fixture/model → Not configured")
+    expect(html).toContain("Restoring an allowed model does not restore")
+    expect(html).toContain("All active chats, GitHub replies and issue analysis use the bot model")
+    expect(html).toContain("Running jobs and pending replies were not checked")
     expect(
       renderToStaticMarkup(createElement(ModelRemovalImpact, { before: policy, after: policy })),
     ).toBe("")
   })
 
-  it("keeps inline model validation and scoped summary links without detailed tool/skill lists", () => {
-    vi.stubGlobal("window", {
-      location: { href: "https://admin.example/?section=Defaults&chat=42" },
-    })
+  it("keeps inline thinking validation without detailed tool/skill lists", () => {
     const policy = initialPolicy()
     policy.models = ["fixture/model"]
     policy.tools = ["private_tool_detail"]
     policy.skills = ["example"]
-    policy.defaults = {
-      ...inherited,
-      model: "fixture/model",
-      models: ["fixture/model"],
-      thinking: "max",
-      tools: ["private_tool_detail"],
-      skills: ["example"],
-    }
+    policy.model = "fixture/model"
+    policy.thinking = "max"
     const html = renderToStaticMarkup(
       createElement(
         Theme,
         {},
-        createElement(SharedDefaults, {
+        createElement(ModelSettings, {
           policy,
-          saved: policy,
+          saved: initialPolicy(),
           inventory,
-          chat: "42",
+          disabled: false,
           onChange: vi.fn(),
-          navigate: vi.fn(),
           onProvider: vi.fn(),
         }),
       ),
     )
-    expect(html).toContain("Shared default model")
+    expect(html).toContain("Bot model")
     expect(html).toContain("Choose a supported thinking level before saving")
-    expect(html).toContain("Manage default tool permissions")
-    expect(html).toContain("Manage default skills")
-    expect(html).toContain("Manage default server gates")
-    expect(html).toContain("Manage MCP servers")
-    expect(html).toContain("default-tool-permissions")
+    expect(html).toContain("This model selection is not saved yet.")
     expect(html).not.toContain("private_tool_detail")
     expect(html).not.toContain("Detailed skill purpose must not be repeated")
     expect(html).not.toContain("Default tool summary")
     expect(html).not.toContain("Default skill summary")
-    expect(html).not.toContain("Shared selections do not override individual chat settings.")
-    expect(html).not.toContain("Shared defaults remain subject to global limits")
-    expect(html).toContain("1 tool")
   })
 })

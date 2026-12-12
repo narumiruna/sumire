@@ -31,10 +31,15 @@ async function storeCredential(agentDir: string, credential: Credential) {
   })
 }
 
-function providerAdmin(
-  agentDir: string,
-  runtime: Awaited<ReturnType<typeof createBotModelRuntime>>["modelRuntime"],
-) {
+type Runtime = Awaited<ReturnType<typeof createBotModelRuntime>>["modelRuntime"]
+
+function fixtureModel(runtime: Runtime) {
+  const model = runtime.getModel("openai", "gpt-6.1-sol")
+  if (!model) throw new Error("Missing fixture model")
+  return model
+}
+
+function providerAdmin(agentDir: string, runtime: Runtime) {
   return new ProviderAdmin(
     runtime,
     new TestAdminStore(path.join(agentDir, "admin.sqlite"), new Set([7]), 7),
@@ -58,10 +63,11 @@ describe("bot model authentication", () => {
     closeTestStores()
   })
 
-  it("allows local WebUI bootstrap without a key and uses the native Responses model", async () => {
+  it("allows local WebUI bootstrap without a key and offers the native Responses model", async () => {
     const { settings, agentDir } = await setup()
     expect(settings.admin?.origin).toBe("http://localhost:17465")
-    const { modelRuntime, model } = await createBotModelRuntime(agentDir)
+    const { modelRuntime } = await createBotModelRuntime(agentDir)
+    const model = fixtureModel(modelRuntime)
     expect(model).toMatchObject({ provider: "openai", api: "openai-responses", id: "gpt-6.1-sol" })
     expect(await modelRuntime.checkAuth("openai")).toBeUndefined()
     expect(modelRuntime.getProvider("openai")?.auth.apiKey).toBeDefined()
@@ -75,7 +81,8 @@ describe("bot model authentication", () => {
       OPENAI_BASE_URL: "not-a-url",
       OPENAI_MODEL: "not-a-real-model",
     })
-    const { modelRuntime, model } = await createBotModelRuntime(agentDir)
+    const { modelRuntime } = await createBotModelRuntime(agentDir)
+    const model = fixtureModel(modelRuntime)
     expect(model).toMatchObject({ provider: "openai", api: "openai-responses", id: "gpt-6.1-sol" })
     expect(modelRuntime.getRegisteredProviderConfig("openai")).toBeUndefined()
     expect(modelRuntime.getProvider("telegramagent-openai")).toBeUndefined()
@@ -162,13 +169,14 @@ describe("bot model authentication", () => {
     })
     await storeCredential(agentDir, credential)
     const runtime = await createBotModelRuntime(agentDir)
-    expect(runtime.model).toMatchObject({
+    const model = fixtureModel(runtime.modelRuntime)
+    expect(model).toMatchObject({
       provider: "openai",
       api: "openai-responses",
       id: "gpt-6.1-sol",
     })
     expect(runtime.modelRuntime.getProvider("telegramagent-openai")).toBeUndefined()
-    expect(await runtime.modelRuntime.getAuth(runtime.model)).toMatchObject({
+    expect(await runtime.modelRuntime.getAuth(model)).toMatchObject({
       auth: { apiKey: "fixture-access" },
       source: "OAuth",
     })
@@ -177,7 +185,8 @@ describe("bot model authentication", () => {
   it("lets Pi prefer OAuth after login and restart, then return to ambient credentials after logout", async () => {
     vi.stubEnv("OPENAI_API_KEY", "fixture-key")
     const { agentDir } = await setup()
-    const { modelRuntime, model } = await createBotModelRuntime(agentDir)
+    const { modelRuntime } = await createBotModelRuntime(agentDir)
+    const model = fixtureModel(modelRuntime)
     const provider = modelRuntime.getProvider("openai")
     if (!provider?.auth.oauth) throw new Error("Missing OAuth provider")
     modelRuntime.registerNativeProvider({
@@ -196,11 +205,15 @@ describe("bot model authentication", () => {
     })
 
     const restarted = await createBotModelRuntime(agentDir)
-    expect(await restarted.modelRuntime.getAuth(restarted.model)).toMatchObject({
+    expect(
+      await restarted.modelRuntime.getAuth(fixtureModel(restarted.modelRuntime)),
+    ).toMatchObject({
       auth: { apiKey: "fixture-access" },
     })
     await providerAdmin(agentDir, restarted.modelRuntime).credential("openai", null)
-    expect(await restarted.modelRuntime.getAuth(restarted.model)).toMatchObject({
+    expect(
+      await restarted.modelRuntime.getAuth(fixtureModel(restarted.modelRuntime)),
+    ).toMatchObject({
       auth: { apiKey: "fixture-key" },
     })
   })
@@ -209,7 +222,8 @@ describe("bot model authentication", () => {
     vi.stubEnv("OPENAI_API_KEY", "fixture-env-key")
     const { agentDir } = await setup()
     await storeCredential(agentDir, { ...credential, expires: 0 })
-    const { modelRuntime, model } = await createBotModelRuntime(agentDir)
+    const { modelRuntime } = await createBotModelRuntime(agentDir)
+    const model = fixtureModel(modelRuntime)
     const provider = modelRuntime.getProvider("openai")
     if (!provider?.auth.oauth) throw new Error("Missing OAuth provider")
     const refresh = vi.fn(async () => {

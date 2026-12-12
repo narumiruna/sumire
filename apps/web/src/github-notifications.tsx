@@ -1,5 +1,5 @@
 import type { GitHubApplicationState, GitHubConnection } from "@narumitw/sumire-contracts"
-import { githubUsernameSchema } from "@narumitw/sumire-policy"
+import { effectivePolicy, githubUsernameSchema } from "@narumitw/sumire-policy"
 import { Badge, Button, Callout, Code, Flex, Text, TextField } from "@radix-ui/themes"
 import { useEffect, useRef, useState } from "react"
 import { ApiError, type Policy, request } from "./api.js"
@@ -42,13 +42,9 @@ export function mentionBlockers(
     if (connection.mode === "invalid") blockers.push("github.blockerManaged")
     if (connection.reconnectRequired) blockers.push("github.blockerReconnect")
   }
-  const model = saved.defaults.model
-  if (
-    !model ||
-    !saved.models.includes(model) ||
-    !saved.defaults.models?.includes(model) ||
-    saved.providers.some((provider) => provider.id === model.split("/")[0] && !provider.enabled)
-  )
+  const model = effectivePolicy(saved).model
+  // Unlike Telegram, GitHub replies require an explicit provider entry.
+  if (!model || !saved.providers.some((entry) => entry.id === model.split("/")[0] && entry.enabled))
     blockers.push("github.blockerModel")
   if (!application) blockers.push("github.blockerApplicationUnknown")
   else if (application.status === "failed") blockers.push("github.blockerApplicationFailed")

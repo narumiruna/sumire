@@ -45,14 +45,11 @@ for (const viewport of [
         },
       })
     })
-    await page
-      .getByRole("list", { name: "Chats on this page", exact: true })
-      .locator(".directory-chat")
-      .first()
-      .click()
-    await expect(page.locator(".chat-header")).toContainText("Fixture chat")
+    await expect(page.getByRole("table", { name: "Chat access" })).toContainText("Fixture chat")
     for (const section of sections) {
       await navigate(page, section)
+      if (section === "Durable")
+        await page.getByRole("button", { name: "Fixture chat · 42", exact: true }).click()
       const heading = page.locator("#current-section-heading")
       await expect(heading).toHaveCount(1)
       await expect(heading).toHaveText(

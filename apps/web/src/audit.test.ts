@@ -6,6 +6,7 @@ import {
   type AuditEntry,
   auditValueLabel,
   groupActivity,
+  ImportHistory,
   operationNames,
   outcomeNames,
 } from "./activity.js"
@@ -72,6 +73,7 @@ describe("audit views", () => {
       "skills.register": "Skills registered",
       "settings.update": "Settings saved",
       "settings.apply": "Settings application",
+      "settings.shared-policy": "Migration to shared bot settings",
       "chat.model.update": "Chat model changed",
       "chat.access.approve": "Chat access approved",
       "admin.login": "Administrator signed in",
@@ -81,11 +83,13 @@ describe("audit views", () => {
       "mcp.update": "MCP configuration saved",
       "mcp.delete": "MCP server deleted",
       "models.import": "Model settings imported",
+      "providers.import": "Provider settings imported",
       "provider.credential": "Provider credential changed",
       "provider.oauth.complete": "Provider sign-in completed",
     })
     expect(outcomeNames()).toEqual({
       saved: "Saved",
+      migrated: "Migrated",
       applied: "Applied",
       failed: "Failed",
       stale: "Superseded",
@@ -140,6 +144,29 @@ describe("audit views", () => {
         0,
       ),
     ).toThrow("Start date")
+  })
+  it("distinguishes provider initialization from historical model imports", () => {
+    const html = renderToStaticMarkup(
+      createElement(ImportHistory, {
+        reports: [
+          { name: "providers", report: { providers: 2 } },
+          { name: "models", report: { imported: 1 } },
+        ],
+      }),
+    )
+    expect(html).toContain("2 providers imported.")
+    expect(html).toContain("1 model setting imported.")
+  })
+  it("preserves the newly paused count alongside migration and application history", () => {
+    const entries = [
+      { ...base, id: 2, operation: "settings.apply", outcome: "applied" },
+      { ...base, operation: "settings.shared-policy", outcome: "migrated", target: "paused:12" },
+    ]
+    expect(groupActivity(entries)).toEqual([entries])
+    const html = renderToStaticMarkup(createElement(Activity, { entries }))
+    expect(html).toContain("Migration to shared bot settings")
+    expect(html).toContain("paused:12")
+    expect(html).toContain("Migrated")
   })
   it("groups retries without hiding failed application records", () => {
     const entries = [

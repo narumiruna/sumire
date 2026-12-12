@@ -203,7 +203,6 @@ it("keeps new variable and stable publishing tools denied until explicitly appro
     for (const name of ["read_variable", "publish_markdown_to_morsel"]) {
       expect(factory.toolNames).toContain(name)
       expect(before.tools).not.toContain(name)
-      expect(before.defaults.tools).not.toContain(name)
     }
     runtime.save(
       "MORSEL_API_KEY",

@@ -1,3 +1,4 @@
+import { initialPolicy } from "@narumitw/sumire-policy"
 import { expect, type Page, test } from "@playwright/test"
 import { durableFixture } from "./durable-fixture.js"
 
@@ -63,6 +64,37 @@ for (const width of [1440, 1024, 390, 320]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   })
 }
+
+test("a chat can remain in conversation logs after revocation without regaining access", async ({
+  page,
+}) => {
+  const state = await durableFixture(page, "/?section=Durable")
+  await page.route("**/api/settings", (route) =>
+    route.fulfill({
+      json: {
+        revision: 2,
+        applied: 2,
+        status: "applied",
+        policy: { ...initialPolicy(), privateUsers: [43] },
+      },
+    }),
+  )
+  await page.reload()
+  await directory(page).getByRole("button", { name: "Loaded chat · 42", exact: true }).click()
+  await expect(history(page)).toContainText("9 matching / 9 loaded records")
+  await inspector(page).getByText("History and context", { exact: true }).click()
+  await inspector(page).getByRole("button", { name: "Manage chat access", exact: true }).click()
+  await expect(page.getByRole("searchbox", { name: "Search chats" })).toHaveValue("42")
+  const table = page.getByRole("table", { name: "Chat access" })
+  await expect(table.getByRole("rowheader")).toHaveCount(0)
+  const add = page.getByLabel("Telegram ID to approve")
+  await expect(add).toBeFocused()
+  await expect(add).toHaveValue("")
+  await expect(page.getByRole("region", { name: "Pending changes", exact: true })).toHaveCount(0)
+  await page.goBack()
+  await expect(history(page)).toContainText("9 matching / 9 loaded records")
+  expect(state.methods.every((method) => method === "GET")).toBe(true)
+})
 
 test("switching chats distinguishes unloaded, empty, and failed record reads", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })

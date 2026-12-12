@@ -48,8 +48,8 @@ it("preserves observed metadata across repeated actual administration startup", 
   let store = new AdminStore(file, new Set([42]), 42)
   const policy = fixture.factory.control.snapshot().policy
   policy.models = ["openai/gpt-6.1-sol"]
-  policy.defaults.models = [...policy.models]
-  policy.defaults.thinking = "off"
+  policy.model = "openai/gpt-6.1-sol"
+  policy.thinking = "off"
   store.save(policy, store.snapshot().revision, "42")
   store.observe(-100, "supergroup", "Persistent group")
   store.db.prepare("INSERT INTO chats VALUES (?,?,?)").run(-200, "group", "-200")

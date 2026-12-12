@@ -28,15 +28,15 @@ import {
   useRef,
   useState,
 } from "react"
-import { type Inventory, type Policy, request, type Selection, type Snapshot } from "./api.js"
-import { thinkingLabel } from "./default-model.js"
+import { type Inventory, type Policy, request, type Snapshot } from "./api.js"
 import { type MessageKey, t } from "./i18n.js"
+import { ModelSettings, supportedThinking } from "./model-settings.js"
 import { focusEditor } from "./navigation.js"
 import {
   configuredProviders,
   loginUrl,
   providerReferences,
-  savedProviderSelection,
+  providerSelection,
   withProviderModel,
 } from "./provider-policy.js"
 import { SectionActive, SectionSelect as Select } from "./sections.js"
@@ -216,27 +216,21 @@ export function Providers({
   refresh,
   error,
   onPending,
-  authRequest,
   savedPolicy,
-  onDefaults,
-  chat = "",
-  onChat,
+  onChange,
   connection,
   availability,
   onCustomEndpoint,
   onSelectProvider,
   editorTarget,
 }: {
-  chat?: string
-  onChat?(): void
+  onChange(policy: Policy): void
   connection?(provider: string): ReactNode
-  availability?(provider: string): ReactNode
+  availability?: ReactNode
   onCustomEndpoint?(): boolean
   onSelectProvider?(provider: string): boolean
   editorTarget?: string
-  authRequest?: { id: number; provider: string; model?: string; thinking?: Selection["thinking"] }
   savedPolicy: Policy
-  onDefaults(): void
   snapshot: Snapshot
   inventory: Inventory
   csrf: string
@@ -250,13 +244,12 @@ export function Providers({
   const sectionActive = useContext(SectionActive)
   const [view, setView] = useState<"list" | "add" | "detail">("list")
   const [providerQuery, setProviderQuery] = useState("")
-  const handledAuthRequest = useRef(0)
   const focusAuth = useRef<string | undefined>(undefined)
   const focusDetail = useRef(false)
-  const saved = savedProviderSelection(savedPolicy)
-  // Untouched fields follow saved settings. An explicit preview survives credential refresh.
-  const [draft, setDraft] = useState<ReturnType<typeof savedProviderSelection> | null>(null)
-  const { provider, model, thinking } = draft ?? saved
+  const bot = providerSelection(snapshot.policy)
+  // A catalog preview survives credential refreshes but never sets the bot model.
+  const [draft, setDraft] = useState<{ provider: string; model: string; pending?: boolean }>()
+  const { provider, model } = draft ?? bot
   const [directoryQuery, setDirectoryQuery] = useState("")
   const [providerFilter, setProviderFilter] = useState("all")
   const [authOpen, setAuthOpen] = useState(false)
@@ -297,14 +290,7 @@ export function Providers({
   const discovered = currentDiscovery?.models ?? []
   const blocked = busy || dirty || Boolean(oauth)
   const ref = provider && model ? `${provider}/${model}` : ""
-  const providers = [
-    ...new Map(
-      [
-        ...configuredProviders(snapshot.policy, inventory),
-        ...configuredProviders(savedPolicy, inventory),
-      ].map((entry) => [entry.id, entry]),
-    ).values(),
-  ].sort((a, b) => a.id.localeCompare(b.id))
+  const providers = configuredProviders(snapshot.policy, inventory, savedPolicy)
   const visibleProviders = providers.filter(
     (item) =>
       `${item.name} ${item.id}`.toLowerCase().includes(directoryQuery.trim().toLowerCase()) &&
@@ -312,78 +298,29 @@ export function Providers({
         (providerFilter === "configured" ? item.configured === true : item.configured !== true)),
   )
   const references = providerReferences(savedPolicy, provider)
-  const supported = selectedModel?.thinking ?? []
-  const thinkingValid = thinking !== null && supported.includes(thinking)
-  const modelChanged = Boolean(ref) && !snapshot.policy.models.includes(ref)
+  const supported = selectedModel && supportedThinking(selectedModel.thinking).length > 0
+  const allowed = snapshot.policy.models.includes(ref)
+  const pendingModel = Boolean(draft?.pending && !allowed)
 
   useLayoutEffect(() => {
     if (!sectionActive) return
     const revealAnchor = () => {
+      const target = editorTarget ?? window.location.hash
+      if (["#endpoint-provider-id", "#provider-authentication"].includes(target)) setView("detail")
       if (
-        ["#model-availability", "#endpoint-provider-id", "#provider-authentication"].includes(
-          editorTarget ?? window.location.hash,
-        )
+        [
+          "#model-availability",
+          "#bot-model-settings",
+          "#bot-model-selection",
+          "#bot-thinking-selection",
+        ].includes(target)
       )
-        setView("detail")
+        setView("list")
     }
     revealAnchor()
     window.addEventListener("hashchange", revealAnchor)
     return () => window.removeEventListener("hashchange", revealAnchor)
   }, [sectionActive, editorTarget])
-
-  useEffect(() => {
-    if (!authRequest || handledAuthRequest.current === authRequest.id) return
-    handledAuthRequest.current = authRequest.id
-    if (oauth || busy) {
-      setNotice("provider.finishOperation")
-      return
-    }
-    if (
-      authRequest.provider !== provider ||
-      (authRequest.model && (authRequest.model !== model || authRequest.thinking !== thinking))
-    ) {
-      if ((draft || key || answer || authOpen) && !window.confirm(t("provider.replacePending")))
-        return
-      if (
-        authRequest.provider !== provider &&
-        onSelectProvider &&
-        !onSelectProvider(authRequest.provider)
-      )
-        return
-      setKey("")
-      setAnswer("")
-      setLogin(undefined)
-      setAuthOpen(false)
-      setDraft(
-        authRequest.model
-          ? {
-              provider: authRequest.provider,
-              model: authRequest.model,
-              thinking: authRequest.thinking ?? null,
-            }
-          : authRequest.provider === saved.provider
-            ? saved
-            : { provider: authRequest.provider, model: "", thinking: null },
-      )
-      setDiscoveryCheck(undefined)
-    }
-    setView("detail")
-    setAuthDetails({ provider: authRequest.provider, open: true })
-    focusAuth.current = authRequest.provider
-  }, [
-    authRequest,
-    provider,
-    model,
-    thinking,
-    draft,
-    key,
-    answer,
-    authOpen,
-    oauth,
-    busy,
-    saved,
-    onSelectProvider,
-  ])
 
   useEffect(() => {
     if (
@@ -404,8 +341,8 @@ export function Providers({
   }, [authDetails, selected, sectionActive, provider])
 
   useEffect(() => {
-    onPending(Boolean(key || answer || oauth || (modelChanged && draft)))
-  }, [key, answer, oauth, modelChanged, draft, onPending])
+    onPending(Boolean(key || answer || oauth || pendingModel))
+  }, [key, answer, oauth, pendingModel, onPending])
 
   useEffect(() => {
     if (!oauth) return
@@ -489,25 +426,39 @@ export function Providers({
     return () => cancelAnimationFrame(frame)
   }, [view, sectionActive])
 
-  const openProvider = (id: string) => {
+  const openProvider = (id: string, authenticate = false) => {
     if (busy || oauth) return
+    const replace = id !== provider || (authenticate && model !== bot.model)
     if (
-      id !== provider &&
-      (draft || key || answer || authOpen) &&
+      replace &&
+      (pendingModel || key || answer || authOpen) &&
       !window.confirm(t("provider.replacePending"))
     )
       return
     if (id !== provider && onSelectProvider && !onSelectProvider(id)) return
-    if (id !== provider) {
-      setDraft(id === saved.provider ? saved : { provider: id, model: "", thinking: null })
+    if (replace) {
+      setDraft(id === bot.provider ? undefined : { provider: id, model: "" })
       setKey("")
       setAnswer("")
       setAuthOpen(false)
       setNotice("")
       setDiscoveryCheck(undefined)
     }
-    focusDetail.current = true
+    if (authenticate) {
+      setAuthDetails({ provider: id, open: true })
+      focusAuth.current = id
+    } else focusDetail.current = true
     setView("detail")
+  }
+  const editModel = () => {
+    setView("list")
+    requestAnimationFrame(() => {
+      focusEditor(
+        document.querySelector("#bot-model-selection:disabled")
+          ? "#bot-model-settings"
+          : "#bot-model-selection",
+      )
+    })
   }
   return (
     <Dialog.Root
@@ -525,6 +476,19 @@ export function Providers({
             <Callout.Text>{t("provider.dirtyHelp")}</Callout.Text>
           </Callout.Root>
         )}
+        <SectionActive.Provider value={sectionActive && view === "list"}>
+          <div className="settings-stack" hidden={view !== "list"}>
+            <ModelSettings
+              policy={snapshot.policy}
+              saved={savedPolicy}
+              inventory={inventory}
+              disabled={busy || Boolean(oauth)}
+              onChange={onChange}
+              onProvider={(id) => openProvider(id, true)}
+            />
+            {availability}
+          </div>
+        </SectionActive.Provider>
         {view === "list" && (
           <section aria-label={t("provider.configuredList")} className="settings-stack">
             <Text as="p" color="gray">
@@ -592,22 +556,17 @@ export function Providers({
                       <dt>{t("provider.availableModels")}</dt>
                       <dd>
                         {t(
-                          item.references.available.length === 1
+                          item.references.allowed.length === 1
                             ? "provider.modelCountOne"
                             : "provider.modelCount",
-                          { count: item.references.available.length },
+                          { count: item.references.allowed.length },
                         )}
                       </dd>
                     </div>
                     <div>
-                      <dt>{t("provider.explicitReferences")}</dt>
-                      <dd>
-                        {t(
-                          item.references.chats.length === 1
-                            ? "provider.referenceCountOne"
-                            : "provider.referenceCount",
-                          { count: item.references.chats.length },
-                        )}
+                      <dt>{t("model.botModel")}</dt>
+                      <dd className="provider-current">
+                        {item.references.model ?? t("provider.noReference")}
                       </dd>
                     </div>
                   </dl>
@@ -679,12 +638,15 @@ export function Providers({
                 variant="outline"
                 onClick={() => {
                   if (busy || oauth) return
-                  if ((key || answer || draft) && !window.confirm(t("provider.replacePending")))
+                  if (
+                    (key || answer || pendingModel) &&
+                    !window.confirm(t("provider.replacePending"))
+                  )
                     return
                   if (onCustomEndpoint() === false) return
                   setKey("")
                   setAnswer("")
-                  setDraft({ provider: "", model: "", thinking: null })
+                  setDraft({ provider: "", model: "" })
                   setView("detail")
                 }}
               >
@@ -883,9 +845,7 @@ export function Providers({
                       setDraft({
                         provider,
                         model: id,
-                        thinking:
-                          (selected.models.find((m) => m.id === id)
-                            ?.thinking[0] as Selection["thinking"]) ?? null,
+                        pending: !snapshot.policy.models.includes(`${provider}/${id}`),
                       })
                     }}
                   />
@@ -904,88 +864,36 @@ export function Providers({
                           {selectedModel.image ? t("model.imageInput") : t("model.textInput")}
                         </Badge>
                       </Flex>
-                      {!thinkingValid &&
-                        (supported.length > 1 || (!thinkingValid && supported.length > 0)) && (
-                          <label htmlFor="provider-thinking" className="form-field">
-                            {t("model.thinkingLevel")}
-                            <Select.Root
-                              value={thinking ?? ""}
-                              onValueChange={(v) =>
-                                setDraft({ provider, model, thinking: v as Selection["thinking"] })
-                              }
-                            >
-                              <Select.Trigger
-                                id="provider-thinking"
-                                aria-label={t("model.thinkingLevel")}
-                              />
-                              <Select.Content>
-                                {supported.map((level) => (
-                                  <Select.Item key={level} value={level}>
-                                    {thinkingLabel(level)}
-                                  </Select.Item>
-                                ))}
-                              </Select.Content>
-                            </Select.Root>
-                          </label>
-                        )}
-                      {!thinkingValid && (
-                        <Text as="p" color="orange">
+                      {!supported && (
+                        <Text as="p" color="orange" role="alert">
                           {t("model.thinkingUnavailable")}
                         </Text>
                       )}
-                      <section className="provider-save">
-                        <AlertDialog.Root>
-                          <AlertDialog.Trigger>
-                            <Button
-                              mt="3"
-                              disabled={
-                                blocked ||
-                                !thinkingValid ||
-                                !modelChanged ||
-                                custom?.enabled === false
-                              }
-                            >
-                              {t("model.saveAvailability")}
-                            </Button>
-                          </AlertDialog.Trigger>
-                          <AlertDialog.Content>
-                            <AlertDialog.Title>{t("model.saveSelectionTitle")}</AlertDialog.Title>
-                            <AlertDialog.Description>
-                              {t("model.saveSelectionHelp", { model: ref })}
-                            </AlertDialog.Description>
-                            <Flex gap="3" mt="4">
-                              <AlertDialog.Cancel>
-                                <Button variant="soft">{t("selection.cancel")}</Button>
-                              </AlertDialog.Cancel>
-                              <AlertDialog.Action>
-                                <Button
-                                  onClick={() =>
-                                    void run(async () => {
-                                      await request(
-                                        "settings",
-                                        csrf,
-                                        {
-                                          revision: snapshot.revision,
-                                          policy: withProviderModel(snapshot.policy, ref),
-                                        },
-                                        "PUT",
-                                      )
-                                      await refresh()
-                                      setNotice("model.selectionSaved")
-                                    })
-                                  }
-                                >
-                                  {t("selection.saveChanges")}
-                                </Button>
-                              </AlertDialog.Action>
-                            </Flex>
-                          </AlertDialog.Content>
-                        </AlertDialog.Root>
-                        {!blocked && !modelChanged && (
-                          <Text as="p" size="2" color="gray" mt="2">
-                            {t("model.selectionMatches")}
-                          </Text>
-                        )}
+                      <section className="provider-save provider-current">
+                        <Button
+                          disabled={
+                            busy ||
+                            Boolean(oauth) ||
+                            !supported ||
+                            allowed ||
+                            custom?.enabled === false
+                          }
+                          onClick={() => {
+                            onChange(withProviderModel(snapshot.policy, ref))
+                            setDraft({ provider, model })
+                          }}
+                        >
+                          {t("model.addAllowed")}
+                        </Button>
+                        <Text as="p" size="2" color="gray" mt="2" role="status">
+                          {allowed &&
+                            t(
+                              savedPolicy.models.includes(ref)
+                                ? "model.alreadyAllowed"
+                                : "model.addedAllowed",
+                              { model: ref },
+                            )}
+                        </Text>
                       </section>
                     </>
                   )}
@@ -1045,14 +953,14 @@ export function Providers({
               ) : (
                 <Prose size="2">{t("model.chooseProviderHelp")}</Prose>
               )}
-              {draft && modelChanged && (
+              {pendingModel && (
                 <Flex>
                   <Button
                     variant="soft"
                     mt="2"
                     disabled={busy || Boolean(oauth)}
                     onClick={() => {
-                      setDraft(null)
+                      setDraft(provider === bot.provider ? undefined : { provider, model: "" })
                       setNotice("")
                       setDiscoveryCheck(undefined)
                     }}
@@ -1061,8 +969,6 @@ export function Providers({
                   </Button>
                 </Flex>
               )}
-
-              {availability?.(provider)}
             </SettingsSection>
             <SettingsSection
               title={t("provider.policyReferences")}
@@ -1070,43 +976,13 @@ export function Providers({
             >
               <Prose>
                 {t("provider.referenceSummary", {
-                  model: references.sharedModel ?? t("provider.noReference"),
-                  allowed: references.sharedAllowed.length,
-                  chats: references.chats.length,
+                  model: references.model ?? t("provider.noReference"),
+                  allowed: references.allowed.length,
                 })}
               </Prose>
-              {references.chats.length > 0 && (
-                <ul aria-label={t("provider.explicitChatReferences")}>
-                  {references.chats.map((entry) => (
-                    <li key={entry.id}>
-                      {t(
-                        entry.enabled ? "provider.chatReference" : "provider.disabledChatReference",
-                        {
-                          id: entry.id,
-                          model: entry.model ?? t("selection.inherit"),
-                          models:
-                            entry.models?.join(", ") ||
-                            (entry.models === null ? t("selection.inherit") : t("selection.none")),
-                          thinking:
-                            entry.thinking === null
-                              ? t("selection.inherit")
-                              : thinkingLabel(entry.thinking),
-                        },
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <Flex gap="2" wrap="wrap" align="center">
-                <Button variant="outline" onClick={onDefaults}>
-                  {t("model.editShared")}
-                </Button>
-                {chat && onChat && (
-                  <Button variant="outline" onClick={onChat}>
-                    {t("provider.backChat", { chat })}
-                  </Button>
-                )}
-              </Flex>
+              <Button variant="outline" onClick={editModel}>
+                {t("model.editBot")}
+              </Button>
             </SettingsSection>
           </div>
         </SectionActive.Provider>

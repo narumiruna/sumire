@@ -21,11 +21,11 @@ for (const width of [390, 1440]) {
   test.describe(`${width}px task controls`, () => {
     test.use({ viewport: { width, height: width === 390 ? 844 : 900 } })
 
-    test("default model starts with its controls, not credential maintenance", async ({ page }) => {
+    test("bot model starts with its controls, not credential maintenance", async ({ page }) => {
       const state = await fixture(page)
-      await navigate(page, "Defaults")
-      await inViewport(page.getByRole("combobox", { name: "Shared default model", exact: true }))
-      await inViewport(page.getByRole("combobox", { name: "Shared default thinking", exact: true }))
+      await navigate(page, "Model providers")
+      await inViewport(page.getByRole("combobox", { name: "Bot model", exact: true }))
+      await inViewport(page.getByRole("combobox", { name: "Thinking level", exact: true }))
       await expect(
         page.getByRole("button", { name: "Remove credential", exact: true }),
       ).toBeHidden()
@@ -45,7 +45,7 @@ for (const width of [390, 1440]) {
       const input = page.getByRole("textbox", { name: "Telegram ID to approve", exact: true })
       await inViewport(input)
       await inViewport(page.getByRole("button", { name: "Review approval", exact: true }))
-      expect(await page.locator(".access-table tbody tr").count()).toBeLessThanOrEqual(22)
+      expect(await page.getByRole("table").locator("tbody tr").count()).toBe(20)
       await page.screenshot({ path: test.info().outputPath("access-first-viewport.png") })
       await input.fill("123")
       await page.getByRole("button", { name: "Review approval", exact: true }).click()
@@ -97,7 +97,6 @@ for (const width of [390, 1440]) {
       state.inventory.tools = tools
       state.inventory.builtInTools = tools
       state.policy().tools = tools
-      state.policy().defaults.tools = tools
       await page.reload()
       await expect(page.locator('#save-status[data-compact="true"]')).toBeVisible()
       await navigate(page, "Tool permissions")
@@ -111,30 +110,27 @@ for (const width of [390, 1440]) {
       await expect(page.locator(".permission-row:visible")).toHaveCount(1)
       await inViewport(
         page.getByRole("checkbox", {
-          name: "Default chat permission for tool example_tool_39",
+          name: "Allow tool example_tool_39",
           exact: true,
         }),
       )
       await page.screenshot({ path: test.info().outputPath("tools-filtered-viewport.png") })
-      await page.getByRole("button", { name: "Edit global limits", exact: true }).click()
       await expect(
-        page.getByRole("checkbox", { name: "Globally allow tool example_tool_39", exact: true }),
-      ).toBeVisible()
+        page.getByRole("checkbox", { name: "Allow tool example_tool_39", exact: true }),
+      ).toBeChecked()
+      await expect(page.getByRole("button", { name: "Edit global limits" })).toHaveCount(0)
       await expect(page.locator('#save-status[data-compact="true"]')).toBeVisible()
       expect(state.writes).toEqual([])
     })
 
-    test("configured chat starts with model and tool actions", async ({ page }) => {
+    test("Chats starts with access actions instead of model and tool actions", async ({ page }) => {
       const state = await fixture(page)
-      await page.locator(".chat-list .directory-chat").first().click()
-      await inViewport(page.getByRole("button", { name: "Change model", exact: true }))
-      await inViewport(page.getByRole("button", { name: "View tool permissions", exact: true }))
+      await inViewport(page.getByRole("button", { name: "Review approval" }))
+      await inViewport(page.getByRole("searchbox", { name: "Search chats" }))
       await page.screenshot({ path: test.info().outputPath("chat-first-viewport.png") })
-      await expect(
-        page
-          .getByRole("region", { name: "Chat details", exact: true })
-          .getByText("Configured locally. Model response not checked.", { exact: true }),
-      ).toBeVisible()
+      await expect(page.getByRole("button", { name: "Change model" })).toHaveCount(0)
+      await expect(page.getByRole("button", { name: "View tool permissions" })).toHaveCount(0)
+      await expect(page.getByRole("button", { name: "Pause ID 42", exact: true })).toBeVisible()
       expect(state.writes).toEqual([])
     })
   })

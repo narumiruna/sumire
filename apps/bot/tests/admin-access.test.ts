@@ -1,10 +1,10 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { inherited } from "@narumitw/sumire-policy"
 import { afterEach, expect, it, vi } from "vitest"
 import { ChatAccess } from "../src/admin/access.js"
 import { TestAdminStore as AdminStore } from "./helpers/admin-store.js"
+import { seedLegacyPolicy } from "./helpers/legacy-policy.js"
 
 const origin = "https://admin.example.test"
 const cleanup: (() => void)[] = []
@@ -36,10 +36,11 @@ it("persists hash-only bound metadata and upgrades version 2 without changing po
   const token = issue(access)
   const before = store.snapshot()
   const session = store.createSession("42")
+  seedLegacyPolicy(store)
   store.db.exec("PRAGMA user_version=2")
   const reopened = new AdminStore(file, new Set([999]), 42)
   try {
-    expect(reopened.snapshot()).toEqual(before)
+    expect(reopened.snapshot()).toEqual({ ...before, revision: 2, epoch: 2 })
     expect(reopened.session(session.value)).toBeDefined()
     expect(new ChatAccess(reopened).resolve(token, origin)).toMatchObject({
       id: -100,
@@ -88,7 +89,9 @@ it("rejects invalid targets and returns existing approval without another reques
 it("atomically approves exactly one chat, preserves selections, and rejects replay after revocation", () => {
   const { store, access } = fixture()
   const policy = store.snapshot().policy
-  policy.chats["-100"] = { ...inherited, enabled: false, tools: [] }
+  policy.groups = [-100]
+  policy.pausedChatIds = [42, -100]
+  policy.tools = ["read"]
   store.save(policy, 1, "42")
   const token = issue(access)
   const before = store.snapshot()
@@ -100,10 +103,11 @@ it("atomically approves exactly one chat, preserves selections, and rejects repl
   expect(store.snapshot().policy).toEqual({
     ...before.policy,
     groups: [-100],
-    chats: { "-100": { ...before.policy.chats["-100"], enabled: true } },
+    pausedChatIds: [42],
   })
   store.applied(3, true)
   expect(store.allows(-100)).toBe(true)
+  expect(store.allowsTool(-100, "read")).toBe(true)
   expect(store.allowsTool(-100, "bash")).toBe(false)
   expect(store.allows(-200)).toBe(false)
   const revoked = store.snapshot().policy
@@ -177,10 +181,11 @@ it("creates new tables on version 2 state without changing credentials or policy
   store.db
     .prepare("INSERT INTO passkeys VALUES (?,?,?,?,?,?,?)")
     .run("42", "fixture", Buffer.from("public-key"), 0, "user", "singleDevice", 0)
+  seedLegacyPolicy(store)
   store.db.exec("DROP TABLE chat_access_requests; DROP TABLE access_reviews; PRAGMA user_version=2")
   const reopened = new AdminStore(file, new Set([99]), 42)
   try {
-    expect(reopened.snapshot()).toEqual(before)
+    expect(reopened.snapshot()).toEqual({ ...before, revision: 2, epoch: 2 })
     expect(reopened.db.prepare("SELECT id FROM passkeys").get()).toMatchObject({ id: "fixture" })
     expect(reopened.db.prepare("SELECT * FROM chat_access_requests").all()).toEqual([])
     expect(reopened.db.prepare("SELECT * FROM access_reviews").all()).toEqual([])

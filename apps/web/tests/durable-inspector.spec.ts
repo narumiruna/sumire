@@ -123,30 +123,17 @@ for (const width of [1440, 390, 320]) {
     await expect(
       inspector.getByText(/Truncated · the server read limit/).filter({ visible: true }),
     ).toBeVisible()
-    await page.getByRole("button", { name: "Open chat settings", exact: true }).click()
-    const back = page.getByRole("button", { name: "Back to chat directory", exact: true })
-    await back.click()
-    await page
-      .getByRole("list", { name: "Chats on this page" })
-      .locator(".directory-chat")
-      .filter({ hasText: "Idle chat" })
-      .click()
-    await page.getByRole("button", { name: "Chat actions", exact: true }).click()
-    await page.getByRole("menuitem", { name: "View conversation records", exact: true }).click()
+    await click(
+      page.getByRole("button", { includeHidden: true, name: "Idle chat · 43", exact: true }),
+    )
     await click(
       inspector.getByRole("link", { includeHidden: true, name: "Branch view", exact: true }),
     )
     await expectRecord(page, "Conversation", "conversation #17")
     await openDisclosure(inspector.locator(".durable-history-context"))
-    await page.getByRole("button", { name: "Open chat settings", exact: true }).click()
-    await back.click()
-    await page
-      .getByRole("list", { name: "Chats on this page" })
-      .locator(".directory-chat")
-      .filter({ hasText: "Unloaded chat" })
-      .click()
-    await page.getByRole("button", { name: "Chat actions", exact: true }).click()
-    await page.getByRole("menuitem", { name: "View conversation records", exact: true }).click()
+    await click(
+      page.getByRole("button", { includeHidden: true, name: "Unloaded chat · 44", exact: true }),
+    )
     await expect(inspector.getByRole("heading", { name: "Not loaded", exact: true })).toBeVisible()
     await expect(inspector).toContainText("Inspection will not open its database")
     expect(state.methods.every((method) => method === "GET")).toBe(true)
@@ -1016,16 +1003,12 @@ test("cancels delayed reads on object switch, chat switch, and unmount without s
       .poll(() => state.requests.filter((url) => url.searchParams.get("objectId") === "101").length)
       .toBe(2)
     await openDisclosure(inspectorFor(page).locator(".durable-history-context"))
-    await page.getByRole("button", { name: "Open chat settings", exact: true }).click()
+    await page.getByRole("button", { name: "Manage chat access", exact: true }).click()
     await expect.poll(() => aborted.length).toBe(2)
-    await page.getByRole("button", { name: "Back to chat directory", exact: true }).click()
-    await page
-      .getByRole("list", { name: "Chats on this page" })
-      .locator(".directory-chat")
-      .filter({ hasText: "Idle chat" })
-      .click()
-    await page.getByRole("button", { name: "Chat actions", exact: true }).click()
-    await page.getByRole("menuitem", { name: "View conversation records", exact: true }).click()
+    await navigateSection(page, "Durable")
+    await click(
+      page.getByRole("button", { includeHidden: true, name: "Idle chat · 43", exact: true }),
+    )
     await click(
       inspectorFor(page).getByRole("link", {
         includeHidden: true,
@@ -1047,15 +1030,14 @@ test("policy drafts and the discard confirmation survive Inspector navigation", 
   page,
 }) => {
   await durableFixture(page, "/?section=Chats&chat=42")
-  await click(page.getByRole("tab", { name: "Access", exact: true }))
-  await click(page.getByRole("button", { includeHidden: true, name: "Revoke access", exact: true }))
-  await expect(
-    page
-      .getByRole("tabpanel", { name: "Access", exact: true })
-      .getByText("Pending access revocation", { exact: true }),
-  ).toBeVisible()
-  await page.getByRole("button", { name: "Chat actions", exact: true }).click()
-  await page.getByRole("menuitem", { name: "View conversation records", exact: true }).click()
+  await page.getByRole("button", { name: "Revoke access for ID 42", exact: true }).click()
+  const row = page.getByRole("row").filter({ hasText: "Loaded chat" })
+  await expect(row.getByRole("button", { name: "Undo changes for ID 42" })).toBeVisible()
+  await navigateSection(page, "Durable")
+  if (!new URL(page.url()).searchParams.has("chat"))
+    await click(
+      page.getByRole("button", { includeHidden: true, name: "Loaded chat · 42", exact: true }),
+    )
   await click(
     inspectorFor(page).getByRole("link", { includeHidden: true, name: "Branch view", exact: true }),
   )
@@ -1064,14 +1046,10 @@ test("policy drafts and the discard confirmation survive Inspector navigation", 
     "unsaved change",
   )
   await click(
-    page.getByRole("button", { includeHidden: true, name: "Open chat settings", exact: true }),
+    page.getByRole("button", { includeHidden: true, name: "Manage chat access", exact: true }),
   )
-  await expect(
-    page
-      .getByRole("tabpanel", { name: "Access", exact: true })
-      .getByText("Pending access revocation", { exact: true }),
-  ).toBeVisible()
-  await expect(page.locator(".chat-header code")).toHaveText("42")
+  await expect(row.getByRole("button", { name: "Undo changes for ID 42" })).toBeVisible()
+  await expect(row).toContainText("42")
   await navigateSection(page, "Durable")
   await page.getByRole("button", { name: "Account", exact: true }).click()
   const dialog = page.waitForEvent("dialog")

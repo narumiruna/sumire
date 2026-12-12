@@ -5,7 +5,6 @@ import { contrast } from "./contrast.js"
 
 const destinations = [
   ["Chats", "Chats"],
-  ["Defaults", "Shared defaults"],
   ["Model Providers", "Providers & models"],
   ["Tool permissions", "Tool permissions"],
   ["Skills", "Skills"],
@@ -23,7 +22,7 @@ for (const [width, height, zoom] of [
   [1440, 1000, 1],
   [640, 1688, 2],
 ] as const) {
-  test(`all ten pages share the design without overflow at ${width}px ${zoom}x`, async ({
+  test(`all settings and logs pages share the design without overflow at ${width}px ${zoom}x`, async ({
     page,
   }, info) => {
     test.setTimeout(90000)
@@ -34,11 +33,9 @@ for (const [width, height, zoom] of [
         document.documentElement.style.zoom = "2"
       })
     for (const [section, title] of destinations) {
-      if (section === "Durable") {
-        await navigate(page, "Chats")
-        await page.locator(".chat-card-name").click()
-      }
       await navigate(page, section)
+      if (section === "Durable")
+        await page.getByRole("button", { name: "設計驗收測試群 · 42", exact: true }).click()
       await page.evaluate(() => window.scrollTo(0, 0))
       const heading = page.locator("#current-section-heading")
       await expect(heading).toHaveText(title)
@@ -71,6 +68,7 @@ for (const [width, height, zoom] of [
       for (const control of await page
         .locator("main :is(button, input, select, textarea):visible")
         .all()) {
+        if (section === "Chats") await control.scrollIntoViewIfNeeded()
         const bounds = await control.boundingBox()
         if (!bounds) continue
         const label =
@@ -137,16 +135,14 @@ for (const width of [390, 1440]) {
     await expect(page.getByText("台灣", { exact: true })).toBeVisible()
     await page.screenshot({ path: info.outputPath("variables.png"), fullPage: true })
     await navigate(page, "Tool permissions")
-    await page
-      .getByRole("checkbox", { name: "Default chat permission for tool read", exact: true })
-      .uncheck()
+    await page.getByRole("checkbox", { name: "Allow tool read", exact: true }).uncheck()
     await expect(page.locator(".changes-bar")).toBeVisible()
     await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
     await expect(page.getByRole("alertdialog")).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({ path: info.outputPath("review-dialog.png"), fullPage: true })
     expect(fixture.methods.every((method) => method === "GET")).toBe(true)
-    expect(fixture.policy.defaults.tools).toContain("read")
+    expect(fixture.policy.tools).toContain("read")
   })
 }
 

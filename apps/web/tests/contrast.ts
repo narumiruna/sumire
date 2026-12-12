@@ -34,13 +34,17 @@ export async function contrast(locator: Locator) {
     const ratio = (front: Color, back: Color) =>
       (Math.max(luminance(front), luminance(back)) + 0.05) /
       (Math.min(luminance(front), luminance(back)) + 0.05)
+    // Radix text fields draw the control boundary with an inset shadow, not a border.
+    const inset = style.boxShadow.match(/^(rgba?\([^)]+\)) 0px 0px 0px ([\d.]+)px inset$/)
+    const borderWidth = Number.parseFloat(style.borderTopWidth)
+    const borderColor = borderWidth ? style.borderTopColor : (inset?.[1] ?? style.borderTopColor)
     return {
       text: ratio(foreground, background),
-      border: ratio(over(parse(style.borderTopColor), background), background),
+      border: ratio(over(parse(borderColor), background), background),
       color: style.color,
       background,
-      borderColor: style.borderTopColor,
-      borderWidth: Number.parseFloat(style.borderTopWidth),
+      borderColor,
+      borderWidth: borderWidth || Number(inset?.[2] ?? 0),
     }
   })
 }

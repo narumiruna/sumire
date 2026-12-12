@@ -69,7 +69,7 @@ for (const { width, zoom } of [
     const status = await page.locator(".changes-bar").boundingBox()
     expect(box && status && box.y >= 0 && box.y + box.height <= status.y).toBe(true)
     await page
-      .locator(".access-approve-form")
+      .getByRole("form", { name: "Approve chat access" })
       .getByRole("button", { name: "Clear ID input", exact: true })
       .click()
     await expect(endpoint).toHaveValue("draft-provider")
@@ -102,12 +102,10 @@ for (const width of [1440, 390]) {
     }, testInfo) => {
       await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 })
       const state = await fixture(page)
-      await page.locator(".chat-list .directory-chat").first().click()
+      await page.getByRole("searchbox", { name: "Search chats" }).fill("42")
       await navigate(page, "Skills")
       await page.getByRole("textbox", { name: "Search skills", exact: true }).fill("url")
-      await page
-        .getByRole("checkbox", { name: "Default chat selection for skill url-guide", exact: true })
-        .uncheck()
+      await page.getByRole("checkbox", { name: "Enable skill url-guide", exact: true }).uncheck()
       await navigate(page, editor.section)
       if (editor.section === "Model Providers") {
         await page.getByRole("button", { name: "Manage provider fixture", exact: true }).click()
@@ -164,35 +162,30 @@ for (const width of [1440, 390]) {
       )
       await expect(
         page.getByRole("checkbox", {
-          name: "Default chat selection for skill url-guide",
+          name: "Enable skill url-guide",
           exact: true,
         }),
       ).not.toBeChecked()
-      expect(new URL(page.url()).searchParams.get("chat")).toBe("42")
+      await navigate(page, "Chats")
+      await expect(page.getByRole("searchbox", { name: "Search chats" })).toHaveValue("42")
       expect(state.writes).toEqual([])
     })
   }
 
-  test(`F1 policy review opens the changed chat disclosure at ${width}px`, async ({ page }) => {
+  test(`F1 policy review returns to the shared tool editor at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 })
     const state = await fixture(page)
-    await page.locator(".chat-list .directory-chat").first().click()
-    await page.getByRole("button", { name: "Change model", exact: true }).click()
-    const tools = page.locator("#chat-tools-options")
-    await tools.click()
-    await page
-      .getByRole("group", { name: "Authorized tools", exact: true })
-      .getByRole("checkbox", { name: "Inherit default", exact: true })
-      .uncheck()
-    await tools.click()
+    await navigate(page, "Tool permissions")
+    const permission = page.getByRole("checkbox", {
+      name: "Allow tool read_url_content",
+      exact: true,
+    })
+    await permission.uncheck()
     await navigate(page, "Audit")
     await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
-    await page.getByRole("button", { name: "Review chat 42", exact: true }).click()
-    await expect(tools).toBeFocused()
-    await expect(tools.locator("..")).toHaveAttribute("open", "")
-    await expect(page.getByRole("group", { name: "Authorized tools", exact: true })).toContainText(
-      "No options allowed",
-    )
+    await page.getByRole("button", { name: "Review Tool permissions", exact: true }).click()
+    await expect(page.locator("#default-tool-permissions")).toBeFocused()
+    await expect(permission).not.toBeChecked()
     expect(state.writes).toEqual([])
   })
 
@@ -202,13 +195,11 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 })
     const state = await fixture(page)
     await navigate(page, "Skills")
-    await page
-      .getByRole("checkbox", { name: "Default chat selection for skill url-guide", exact: true })
-      .uncheck()
-    await navigate(page, "Chats")
-    await page.locator(".chat-list .directory-chat").first().click()
-    await page.getByRole("button", { name: "Change model", exact: true }).click()
-    const field = page.getByRole("combobox", { name: "Chat model override", exact: true })
+    await page.getByRole("checkbox", { name: "Enable skill url-guide", exact: true }).uncheck()
+    await navigate(page, "Model providers")
+    await page.getByRole("button", { name: "Manage provider fixture", exact: true }).click()
+    await page.getByRole("button", { name: "Edit bot model", exact: true }).click()
+    const field = page.getByRole("combobox", { name: "Bot model", exact: true })
     await expect(field).toBeFocused()
     const box = await field.boundingBox()
     const bar = await page.locator(".changes-bar").boundingBox()
@@ -245,12 +236,13 @@ test("F2 navigation and authentication preserve an availability draft without co
   const state = await fixture(page)
   await navigate(page, "Model Providers")
   await chooseOtherModel(page)
-  await page.getByRole("button", { name: "Edit shared default", exact: true }).click()
-  await expect(
-    page.getByRole("combobox", { name: "Shared default model", exact: true }),
-  ).toHaveAttribute("title", "fixture/test")
+  await page.getByRole("button", { name: "Edit bot model", exact: true }).click()
+  await expect(page.getByRole("combobox", { name: "Bot model", exact: true })).toHaveAttribute(
+    "title",
+    "fixture/test",
+  )
   await expect(page.locator("#save-status")).toContainText("Provider: Unsaved selection")
-  await navigate(page, "Model Providers")
+  await page.getByRole("button", { name: "Manage provider fixture", exact: true }).click()
   await openDisclosure(page, "Authentication")
   await page.getByRole("button", { name: "Configure authentication", exact: true }).click()
   await page.getByLabel("API key", { exact: true }).fill("synthetic-key-for-test")
@@ -261,32 +253,30 @@ test("F2 navigation and authentication preserve an availability draft without co
   await expect(page.getByRole("heading", { name: "Models", exact: true })).toBeVisible()
   await expect(page.getByRole("button", { name: /^Model: / })).toContainText("Other")
   await expect(
-    page.getByRole("button", { name: "Save model availability", exact: true }),
+    page.getByRole("button", { name: "Add to allowed models", exact: true }),
   ).toBeEnabled()
   expect(state.writes.some((write) => write.path === "/api/settings")).toBe(false)
-  expect(state.policy().defaults.model).toBe("fixture/test")
+  expect(state.policy().model).toBe("fixture/test")
 })
 
-test("F2 a failed default-model save retains its exact draft for retry", async ({
-  page,
-}, testInfo) => {
+test("F2 a failed bot model save retains its exact draft for retry", async ({ page }, testInfo) => {
   const state = await fixture(page)
   state.policy().models.push("fixture/other")
   await page.reload()
-  await navigate(page, "Defaults")
-  await page.getByRole("combobox", { name: "Shared default model", exact: true }).click()
+  await navigate(page, "Model providers")
+  await page.getByRole("combobox", { name: "Bot model", exact: true }).click()
   await page.getByRole("option", { name: "Other", exact: true }).click()
   state.fail()
   await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
   await page.getByRole("button", { name: "Save changes", exact: true }).click()
   await expect(page.getByRole("alert").first()).toContainText("Settings changed; reload")
-  await expect(page.getByRole("heading", { name: "Shared defaults", exact: true })).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath("failed-default-save.png"), fullPage: true })
-  expect(state.policy().defaults.model).toBe("fixture/test")
+  await expect(page.getByRole("heading", { name: "Providers & models", exact: true })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath("failed-bot-model-save.png"), fullPage: true })
+  expect(state.policy().model).toBe("fixture/test")
   state.fail(false)
   await reviewPolicyRecovery(page)
   await page.getByRole("button", { name: "Save changes", exact: true }).click()
-  await expect.poll(() => state.policy().defaults.model).toBe("fixture/other")
+  await expect.poll(() => state.policy().model).toBe("fixture/other")
   expect(state.writes[0]?.body).toEqual(state.writes[1]?.body)
 })
 
@@ -380,9 +370,7 @@ for (const value of ["historical.operation", "constructor"]) {
   }) => {
     const state = await fixture(page)
     await navigate(page, "Skills")
-    await page
-      .getByRole("checkbox", { name: "Default chat selection for skill url-guide", exact: true })
-      .uncheck()
+    await page.getByRole("checkbox", { name: "Enable skill url-guide", exact: true }).uncheck()
     await navigate(page, "Audit")
     await openDisclosure(page, "Filters")
     for (const field of ["operation", "outcome"]) {

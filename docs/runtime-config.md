@@ -8,7 +8,7 @@ Sign in to the administration Web UI with a Passkey. Use the **Secrets** tab for
   - The browser receives names, configured state, update times, and revisions, never saved secret values, hashes, or partial values.
   - A replacement field starts empty. There is no saved-secret reveal, copy, or export action.
 - Variables are literal, non-confidential strings. They are displayed in the Web UI.
-  - Approved chats with `read_variable` can read every variable in this installation. Returned values can remain in durable conversation history.
+  - If you enable `read_variable` in **Tool permissions**, every approved, unpaused chat can read every variable in this installation. Returned values can remain in durable conversation history.
   - Values are untrusted data, not instructions or executable configuration. They do not change `process.env`, shell configuration, or bot runtime limits.
 - Names must not contain sensitive values.
 - The installation supports at most 256 entries and 8 KiB of UTF-8 per value. Empty variables are valid; empty secrets are not. Values retain whitespace and are not expanded.
@@ -114,7 +114,7 @@ Lazy refresh updates native shell credentials only. It does not update credentia
 
 For fine-grained repository restrictions, create a GitHub PAT and use **Add secret → GH_TOKEN → Save secret**. Do not use a public variable. Manual PATs and non-expiring OAuth tokens do not trigger refresh. A public variable named `GH_TOKEN` is not a credential. Without `GITHUB_OAUTH_STATE`, it does not block shell execution and is never injected into the shell environment. Reset that kind collision before connecting GitHub. A companion entry still requires a valid managed pair; malformed or orphaned state fails closed.
 
-Approve `bash` only for trusted chats, within global and chat policy limits. Every chat with `bash` access can use the shared GitHub account. Connection does not grant permissions and is not an admin-only GitHub action. The account owner must explicitly verify intended repository access, including organization/SSO approval where required; `gh api user --jq .login` is a read-only account check. Never send credentials through Telegram or include them in commands, URLs, or logs.
+Allow `bash` only if you trust **every approved, unpaused chat** to use the shared GitHub account. The shared tool permission cannot exclude one active chat. Connection does not grant permissions and is not an admin-only GitHub action. The account owner must explicitly verify intended repository access, including organization/SSO approval where required; `gh api user --jq .login` is a read-only account check. Never send credentials through Telegram or include them in commands, URLs, or logs.
 
 Sumire resolves the token for each shell call without changing `process.env`. It does not run `gh auth login` or write the token to CLI credential files. Host `GH_TOKEN`, `GITHUB_TOKEN`, and enterprise tokens are not inherited or imported. GitHub Enterprise, multiple accounts, and SSH-key provisioning are not included.
 
@@ -141,16 +141,16 @@ Production handoff remains external to automated verification:
 
 ## Upgrade and import
 
-Runtime secret storage was added in schema v4, preserving existing policies, Passkeys, administrator sessions, imports, and audit history. The current administration schema is v5; the [GitHub mention migration](#migration-and-trust-limits) clears legacy Telegram recipient lists. Existing Telegram durable databases are unchanged.
+Runtime secret storage was added in schema v4, preserving existing policies, Passkeys, administrator sessions, imports, and audit history. The v5 [GitHub mention migration](#migration-and-trust-limits) clears legacy Telegram recipient lists. The [current admin schema, v6](admin-webui.md#upgrade-to-admin-schema-v6), uses one bot policy, can pause approved chats, and invalidates work under the previous authorization epoch. It does not merge Telegram durable databases.
 
-1. Stop the bot and prepare the backups described below before upgrade.
+1. Stop new work and drain pending tasks and replies before stopping the bot. Prepare the backups described below.
 2. Configure and separately back up `ENCRYPTION_KEY`.
 3. Start the upgraded image with the existing state volume.
    - Before MCP import and consumer creation, the first unlocked startup imports nonempty legacy `FIRECRAWL_API_KEY` and `MORSEL_API_KEY` values only when their names are absent.
    - Existing entries of either kind win. No other environment values are scanned or imported.
    - Restart does not repeat a completed import, even if it imported no values. Deleting a managed value does not restore its legacy environment value.
    - Missing, invalid, or mismatched keys defer import and its marker. Variables created while locked do not prevent later import of absent service-key names.
-4. Review **Audit → Import reports**, stored entries, capability permissions, and applied status.
+4. Review **Audit log → Import reports**, stored entries, shared permissions, and applied status. Complete the [v6 administrator handoff](admin-webui.md#operator-and-administrator-handoff) before resuming traffic.
 5. Add values for other existing MCP references explicitly. Entries skipped by an older completed MCP import are not automatically resurrected; recreate the intended connection through the Web UI.
 6. After explicit live verification by the service account owner, remove legacy service keys from deployment environment settings. They are not runtime fallback sources after upgrade. Revoke obsolete keys at the service when appropriate.
 
@@ -158,7 +158,7 @@ Import source MCP files remain administrator-owned and read-only. Inline MCP cre
 
 ## Backup, recovery, and rollback
 
-- Back up a stopped service or use a consistent SQLite backup. Include durable state and provider credentials according to the administration guide.
+- Before an upgrade, [drain work and deliveries, stop the service, and back up all state together](admin-webui.md#backup-and-recovery). Include the admin database, durable state, pending artifacts, and provider credentials.
 - Keep the master key and bootstrap configuration under restricted access, separately from state backup bundles. A stolen database alone must not include the decryption key.
 - Retain a matched database/key pair and image reference. Test restore with temporary copies before production activation.
 - If the key is wrong or unavailable, keep the store locked and restore the matching key. Never repair this by deleting the complete administration database, bypassing authentication, or restoring environment fallback.
@@ -178,7 +178,7 @@ COMMIT;
 
 Retain variables, policies, Passkeys, administrator sessions, audit history, import markers, and transcripts. The import marker prevents legacy credentials from returning. Provision a new master key through trusted host configuration, restart, and enter replacement service credentials in the authenticated UI.
 
-For rollback, stop ingress and the bot and restore the old image with its matching pre-upgrade state/bootstrap snapshot. Older binaries reject databases newer than their supported schema. Review access and revoke administrator sessions before reopening ingress; old backups can restore revoked permissions or keys. Do not delete volumes or automatically replay interrupted Morsel/MCP side effects.
+For rollback, stop ingress and the bot. [Reconcile deliveries and external actions](admin-webui.md#failed-upgrade-or-rollback) before restoring the old image with its matching pre-upgrade state/bootstrap snapshot. Older binaries reject databases newer than their supported schema. Review access and revoke administrator sessions before reopening ingress; old backups can restore revoked permissions or keys. Do not delete volumes or automatically replay interrupted Morsel/MCP side effects.
 
 ## Verification and deployment handoff
 
@@ -217,7 +217,7 @@ The allowlist identifies **authors on GitHub**, not Telegram recipients. If an a
 
 1. In **Secrets & variables → Secrets**, save the shared GitHub.com token as `GH_TOKEN`. Use a token accepted by the Notifications REST API, such as a classic PAT with `notifications` and the repository permissions needed to read sources and write comments (`public_repo` for public repositories or `repo` for private repositories). Confirm organization requirements and the account's repository access.
 2. In **GitHub mentions**, enter each allowed author's **GitHub username**, without `@`, and select **Add username**. Select **Review and save changes → Save changes**.
-3. Configure an authenticated provider and an allowed shared default model and thinking level. Both global and default model selections must permit that model.
+3. In **Providers & models**, authenticate the provider, add the model to **Allowed models**, then select **Bot model** and a supported **Thinking level**. Review and save. This choice also affects Telegram and issue analysis.
 4. Wait for **Settings saved and applied**. Have an allowed author mention the token account in a GitHub issue, PR, comment, or review. The reply appears on GitHub, not Telegram. Telegram chat access and tool permissions do not control this channel.
 5. To stop automatic replies, remove the relevant usernames, review, and save. An empty saved allowlist disables polling and replies.
 
@@ -239,7 +239,7 @@ Names are stored in lowercase; duplicates are rejected regardless of case. The p
 
 ### Migration and trust limits
 
-Admin database schema v5 replaces the incorrect Telegram-recipient policy. Valid legacy `allowedUserIds` lists become **empty** GitHub allowlists, never usernames. Converted settings receive a new pending revision and must apply before use. Missing blocks default empty. Current save requests reject the legacy field; malformed legacy state stops migration. Restore a matching database backup and encryption key before downgrading to v4.
+The v5 step of the admin database upgrade replaces the incorrect Telegram-recipient policy. Valid legacy `allowedUserIds` lists become **empty** GitHub allowlists, never usernames. Converted settings receive a new pending revision and must apply before use. Missing blocks default empty. Current save requests reject the legacy field; malformed legacy state stops migration. Never open v6 state with an older image; restore the matching pre-upgrade state and key.
 
 Only the applied encrypted `GH_TOKEN` is used. There is no host environment or GitHub CLI credential fallback. Chats with `bash` access can independently use this shared account through the Gondolin credential proxy, although their environment contains only placeholders. The mention-author allowlist does not restrict shell API operations; trusted host tools can still access credentials.
 

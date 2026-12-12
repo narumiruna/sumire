@@ -17,18 +17,18 @@ const server: Inventory["mcp"][number] = {
 }
 const policy = initialPolicy()
 const snapshot = { policy, revision: 2, applied: 2, status: "applied", epoch: 1 }
-function markup(connection = server) {
+function markup(connection = server, draft = policy) {
   return renderToStaticMarkup(
     createElement(
       Theme,
       {},
       createElement(McpConnections, {
         inventory: { tools: [], providers: [], mcp: [connection] },
-        policy,
+        policy: draft,
         snapshot,
         csrf: "fixture",
         busy: false,
-        dirty: false,
+        dirty: draft !== policy,
         localPending: false,
         mcpDirty: false,
         secretPending: false,
@@ -113,12 +113,34 @@ describe("MCP observation presentation", () => {
     expect(html).toContain('dateTime="1970-01-01T00:00:02.000Z"')
     expect(html).toContain("No published tool names.")
     expect(html).toContain("not every remote tool")
-    expect(html).toContain("does not add global")
-    expect(html).not.toContain("adds new tools to global and default permissions")
-    expect(html).toContain("Not globally available")
-    expect(html).toContain("Shared default server gate: not selected")
+    expect(html).toContain("without granting permissions")
+    expect(html).not.toContain("Shared default")
+    expect(html).toContain("Server not allowed")
+    expect(html).toContain("Approved published tools: 0")
+    expect(html).toContain("allow both the server and the tool")
     expect(policy.tools).toEqual([])
-    expect(policy.defaults.tools).toEqual([])
+    expect(policy.servers).toEqual([])
+  })
+
+  it("shows the server permission independently of published names and tool approval", () => {
+    const current = {
+      ...server,
+      observation: { state: "succeeded", revision: 2, completedAt: 2000 } as const,
+      tools: ["allowed", "new"],
+    }
+    const draft = { ...policy, tools: ["allowed", "absent"] }
+    const html = markup(current, draft)
+    expect(html).toContain("2 published tool names")
+    expect(html).toContain("Server not allowed")
+    expect(html).toContain("Approved published tools: 1")
+    expect(html).toContain("Policy draft")
+    const approved = markup(current, { ...draft, servers: ["fixture"] })
+    expect(approved).toContain("Server allowed")
+    expect(approved).toContain("Approved published tools: 1")
+    expect(markup({ ...current, observation: { state: "untested" } }, draft)).toContain(
+      "Approved published tools: Unknown",
+    )
+    expect(policy.tools).toEqual([])
     expect(policy.servers).toEqual([])
   })
 })

@@ -276,13 +276,8 @@ export class McpAdmin {
     const state = this.store.snapshot()
     if (state.revision !== revision) throw new AdminError(409, "Settings changed; reload")
     if (!Object.hasOwn(this.raw(), name)) throw new AdminError(404, "MCP server not found")
-    if (
-      state.policy.servers.includes(name) ||
-      [state.policy.defaults, ...Object.values(state.policy.chats)].some((s) =>
-        s.servers?.includes(name),
-      )
-    )
-      throw new AdminError(409, "Remove the server from global, default, and chat selections first")
+    if (state.policy.servers.includes(name))
+      throw new AdminError(409, "Remove the server from Tool permissions first")
     this.commitChange(revision, () => {
       this.store.db.prepare("DELETE FROM mcp WHERE name=?").run(name)
       this.store.audit(actor, "mcp.delete", revision + 1, "deleted", `mcp:${name}`)

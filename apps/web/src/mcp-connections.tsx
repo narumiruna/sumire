@@ -383,28 +383,19 @@ export function McpConnections({
                             <Flex direction="column" align="start" gap="2">
                               <Badge color={policy.servers.includes(m.name) ? "green" : "gray"}>
                                 {policy.servers.includes(m.name)
-                                  ? t("mcp.globallyAvailable")
-                                  : t("mcp.notGloballyAvailable")}
+                                  ? t("mcp.serverAllowed")
+                                  : t("mcp.serverNotAllowed")}
                               </Badge>
                               <Text size="1" color="gray">
                                 {view.succeeded
-                                  ? countText(
-                                      m.tools.filter((name) => policy.tools.includes(name)).length,
-                                      "globally approved published tool name",
-                                    )
+                                  ? t("mcp.approvedTools", {
+                                      count: m.tools.filter((name) => policy.tools.includes(name))
+                                        .length,
+                                    })
                                   : t("mcp.approvedUnknown")}{" "}
                                 · {dirty ? t("mcp.policyDraft") : t("mcp.savedPolicy")}
                               </Text>
-                              <Text size="2">
-                                {t("mcp.gateSummary", {
-                                  state:
-                                    policy.defaults.servers === null
-                                      ? t("mcp.inheritsGlobal")
-                                      : policy.defaults.servers.includes(m.name)
-                                        ? t("mcp.selected")
-                                        : t("mcp.notSelected"),
-                                })}
-                              </Text>
+                              <Text size="2">{t("mcp.gateSummary")}</Text>
                             </Flex>
                           </DataList.Value>
                         </DataList.Item>

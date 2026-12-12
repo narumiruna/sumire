@@ -2,10 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { inherited, initialPolicy } from "@narumitw/sumire-policy"
+import { initialPolicy } from "@narumitw/sumire-policy"
 import { afterEach, describe, expect, it } from "vitest"
 import { RuntimeConfigAdmin } from "../src/admin/runtime-config.js"
 import { AdminStore } from "../src/admin/store.js"
+import { inherited, legacyPolicy } from "./helpers/legacy-policy.js"
 
 const directories: string[] = []
 const stores = new Set<AdminStore>()
@@ -80,12 +81,12 @@ function legacy(
     "42",
   )
   const policy: Record<string, unknown> = {
-    ...initialPolicy(),
+    ...legacyPolicy(),
     tools: ["read", "bash"],
     skills: ["fixture-skill"],
     privateUsers: [42],
     groups: [-100],
-    defaults: { ...initialPolicy().defaults, tools: ["read"], skills: ["fixture-skill"] },
+    defaults: { ...legacyPolicy().defaults, tools: ["read"], skills: ["fixture-skill"] },
     chats: {
       "42": { ...inherited, enabled: true, tools: [] },
       "-100": { ...inherited, enabled: false },
@@ -129,19 +130,26 @@ function legacy(
 
 describe("retired status-notification policy compatibility", () => {
   it("opens persisted feature settings before startup skill registration without discarding data", () => {
-    const { file, policy, before, rows, audit, session } = legacy()
+    const { file, before, rows, audit, session } = legacy()
     const store = open(file)
     store.registerSkills(["fixture-skill"])
     store.registerTools(["read", "bash"])
-    const { statusNotifications: _retired, ...activePolicy } = policy
     expect(store.snapshot()).toEqual({
-      revision: 8,
+      revision: 9,
       applied: 7,
-      epoch: 12,
+      epoch: 13,
       status: "pending",
-      policy: activePolicy,
+      policy: {
+        ...initialPolicy(),
+        tools: ["read"],
+        skills: ["fixture-skill"],
+        privateUsers: [42],
+        groups: [-100],
+        pausedChatIds: [42, -100],
+        githubNotifications: { allowedUsernames: ["fixture-author"] },
+      },
     })
-    expect(store.db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 5 })
+    expect(store.db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 6 })
     expect(store.db.prepare("SELECT * FROM retired_status_notifications").all()).toEqual([before])
     expect(preserved(store.db)).toEqual(rows)
     expect(store.session(session.value)).toBeDefined()
@@ -149,6 +157,11 @@ describe("retired status-notification policy compatibility", () => {
       "fixture-secret",
     )
     expect(store.listAudit(0)).toEqual([
+      expect.objectContaining({
+        operation: "settings.shared-policy",
+        revision: 9,
+        target: "paused:1",
+      }),
       expect.objectContaining({
         actor: "system",
         operation: "settings.retire-status-notifications",
@@ -163,8 +176,8 @@ describe("retired status-notification policy compatibility", () => {
     expect(store.allows(42)).toBe(false)
     store.applied(7, true)
     expect(store.allows(42)).toBe(false)
-    store.applied(8, true)
-    expect(store.allows(42)).toBe(true)
+    store.applied(9, true)
+    expect(store.allows(42)).toBe(false)
     expect(store.allows(-100)).toBe(false)
     expect(store.allowsTool(42, "read")).toBe(false)
     expect(store.allows(99)).toBe(false)
@@ -181,13 +194,17 @@ describe("retired status-notification policy compatibility", () => {
     expect(store.listAudit(0)).toEqual(audit)
     expect(() => store.save(migrated.policy, 7, "42")).toThrow("Settings changed")
     expect(() =>
-      store.save({ ...migrated.policy, statusNotifications: notifications }, 8, "42"),
+      store.save(
+        { ...migrated.policy, statusNotifications: notifications },
+        migrated.revision,
+        "42",
+      ),
     ).toThrow()
     expect(store.snapshot()).toEqual(migrated)
-    store.save(migrated.policy, 8, "42")
+    store.save(migrated.policy, migrated.revision, "42")
     close(store)
     store = open(file)
-    expect(store.snapshot()).toMatchObject({ revision: 9, epoch: 13, status: "pending" })
+    expect(store.snapshot()).toMatchObject({ revision: 10, epoch: 14, status: "pending" })
     expect(store.db.prepare("SELECT * FROM retired_status_notifications").all()).toEqual([before])
   })
 
@@ -245,14 +262,16 @@ describe("retired status-notification policy compatibility", () => {
     },
   )
 
-  it("does not normalize unrelated stored values while retiring the field", () => {
-    const { file, policy } = legacy({
+  it("preserves raw values in the archive while normalizing the v6 policy", () => {
+    const { file, raw } = legacy({
       statusNotifications: notifications,
       githubNotifications: { allowedUsernames: ["Fixture-Author"] },
     })
     const store = open(file)
-    const { statusNotifications: _retired, ...activePolicy } = policy
-    expect(JSON.parse(String(settings(store.db)?.policy))).toEqual(activePolicy)
+    expect(store.db.prepare("SELECT policy FROM retired_status_notifications").get()?.policy).toBe(
+      raw,
+    )
+    expect(JSON.parse(String(settings(store.db)?.policy))).toEqual(store.snapshot().policy)
     expect(store.snapshot().policy.githubNotifications.allowedUsernames).toEqual(["fixture-author"])
   })
 
@@ -329,12 +348,20 @@ describe("retired status-notification policy compatibility", () => {
     }
   })
 
-  it("does not rewrite or archive current policy without the retired field", () => {
+  it("only performs the shared migration without the retired field", () => {
     const { file, before, rows, audit } = legacy({})
     const store = open(file)
-    expect(settings(store.db)).toEqual(before)
+    expect(settings(store.db)).toMatchObject({
+      revision: 8,
+      applied: before?.applied,
+      epoch: 12,
+      status: "pending",
+    })
     expect(preserved(store.db)).toEqual(rows)
-    expect(store.listAudit(0)).toEqual(audit)
+    expect(store.listAudit(0)).toEqual([
+      expect.objectContaining({ operation: "settings.shared-policy" }),
+      ...audit,
+    ])
     expect(
       store.db
         .prepare("SELECT name FROM sqlite_master WHERE name='retired_status_notifications'")

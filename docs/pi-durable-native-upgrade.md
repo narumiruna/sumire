@@ -60,9 +60,9 @@ The migration tests create representative pre-upgrade SQLite fixtures, close the
 
 ## Operator procedure
 
-Production deployment requires a separately authorized maintenance window.
+Production deployment requires a separately authorized maintenance window. The session-routing migration preserves pending work, but the [admin schema v6 upgrade](admin-webui.md#upgrade-to-admin-schema-v6) changes the authorization epoch and invalidates old work. When crossing that boundary, drain all work and deliveries before shutdown. Test pending-work recovery only on disposable fixtures with an unchanged authorization epoch.
 
-1. Confirm that the required gates passed and that deployment is authorized. Before starting, privately record the exact old and new image digests and backup location. Stop new Telegram input. Drain admitted work or record every admitted or pending request. Ordinary shutdown preserves pending work; it does not drain it.
+1. Confirm that the required gates passed and that deployment is authorized. Before starting, privately record the exact old and new image digests and backup location. Stop new Telegram input. Drain admitted work and pending replies. Record and reconcile any unresolved deliveries before upgrading. Ordinary shutdown preserves pending work; it does not drain it.
 2. Stop the sole owner. Back up complete consistent state: shared administration state, every chat database, reply indexes, and referenced delivery artifacts. Include SQLite WAL recovery files when present. Do not copy only the main SQLite file while its owner is writing. Keep backups private and outside Git.
 3. Rehearse migration and rollback on disposable copies with external transports disabled and offline fixtures. Verify repeat opens preserve chat identity, legacy-active-to-main adoption, history, forks, valid mappings, and outbox ownership. Verify rollback with the matching old image and pre-upgrade backup. Never attach two owners to the same database or test rollback on production volumes.
 4. On copied state, verify historical checkpoints, pending work in every conversation, inspector links, permissions, cancellation, and recovery. Retain existing admitted legacy runs, including counts above four; verify new admissions wait. Verify settled peer deliveries are not blocked by an unsettled article, with no repeated confirmed effects.

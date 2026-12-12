@@ -1,209 +1,193 @@
-import { inherited } from "@narumitw/sumire-policy"
 import { expect, type Page, test } from "@playwright/test"
-import {
-  navigate,
-  openChatConfiguration,
-  openDirectoryFilters,
-  openGlobalLimits,
-} from "./admin-fixture.js"
+import { navigate } from "./admin-fixture.js"
 import { remediationFixture } from "./remediation-fixture.js"
 
 async function fixture(page: Page) {
   const state = await remediationFixture(page)
-  state.policy().chats["42"] = { ...inherited, enabled: false, tools: ["read_url_content"] }
+  state.policy().pausedChatIds = [42]
   const chats = [
-    { id: 42, name: "Approved but disabled 👩‍💻 日本語 ".repeat(6), type: "private" },
+    { id: 42, name: "Approved but paused 👩‍💻 日本語 ".repeat(6), type: "private" },
     { id: 43, name: "Unapproved chat", type: "private" },
   ]
   const reads: URLSearchParams[] = []
   await page.route("**/api/chats?*", async (route) => {
-    const params = new URL(route.request().url()).searchParams
-    reads.push(params)
-    const id = params.get("id")
-    const query = params.get("q") ?? ""
-    return route.fulfill({
-      json: chats.filter((chat) =>
-        id ? String(chat.id) === id : chat.name.includes(query) || String(chat.id) === query,
-      ),
-    })
+    reads.push(new URL(route.request().url()).searchParams)
+    return route.fulfill({ json: chats })
   })
   await page.reload()
-  await expect(page.locator(".chat-card")).toHaveCount(2)
+  await expect(row(page, 42)).toContainText("Approved but paused")
   return { ...state, reads }
 }
 
 function row(page: Page, id: number) {
   return page
-    .locator(".chat-card")
-    .filter({ has: page.locator(`.directory-chat[href*="chat=${id}"]`) })
+    .getByRole("table", { name: "Chat access", exact: true })
+    .locator(`tr[data-chat-id="${id}"]`)
 }
 
 for (const width of [1440, 390, 320]) {
-  test(`management columns keep access, saved diagnostics, copy and repairs separate at ${width}px`, async ({
+  test(`chat access separates saved and draft decisions from shared settings at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 })
-    await page.addInitScript(() => {
-      Object.defineProperty(navigator, "clipboard", {
-        value: {
-          writeText: async (value: string) => {
-            Object.assign(window, { copiedChatId: value })
-          },
-        },
-      })
-    })
     const state = await fixture(page)
+    const before = structuredClone(state.policy())
+    const table = page.getByRole("table", { name: "Chat access", exact: true })
+    await expect(table.getByRole("columnheader")).toHaveText([
+      "Name and ID",
+      "Type",
+      "Access status",
+      "Actions",
+    ])
+    await expect(table.locator('th[scope="col"]')).toHaveCount(4)
     const approved = row(page, 42)
-    await expect(approved.locator(".chat-card-status")).toHaveText("Disabled")
-    await expect(approved.locator(".chat-card-facts")).toContainText("Test")
-    await expect(approved.locator(".chat-card-facts")).toContainText("Shared settings")
-    await expect(approved.getByRole("button", { name: "Chat disabled", exact: true })).toBeVisible()
-    await expect(approved.getByRole("button", { name: "Configure", exact: true })).toBeVisible()
-    await approved.getByRole("button", { name: /^More actions for / }).click()
-    await page.getByRole("menuitem", { name: "Copy chat ID", exact: true }).click()
-    await expect(approved.getByRole("status")).toHaveText("Chat ID copied.")
-    expect(await page.evaluate(() => Reflect.get(window, "copiedChatId"))).toBe("42")
-    await expect(approved.getByRole("link")).toHaveAttribute("href", /chat=42/)
+    await expect(approved.getByRole("rowheader")).toContainText("日本語")
+    await expect(approved.getByText("42", { exact: true })).toBeVisible()
+    await expect(approved).toContainText("Saved: Paused")
+    await expect(approved.getByRole("button", { name: "Resume ID 42" })).toBeVisible()
+    await expect(approved.getByRole("button", { name: "Configure" })).toHaveCount(0)
     await expect(approved.locator("a button, button button")).toHaveCount(0)
-    await row(page, 43).getByRole("button", { name: "Approve", exact: true }).click()
-    await expect(row(page, 43).locator(".chat-card-status")).toHaveText("Pending approval")
-    await expect(row(page, 43)).toContainText("Approval not saved")
-    await approved.getByRole("button", { name: /^More actions for / }).click()
-    await page.getByRole("menuitem", { name: "Revoke approval", exact: true }).click()
-    await expect(approved.locator(".chat-card-status")).toHaveText("Disabled")
-    await expect(approved).toContainText("Revocation not saved")
-    await expect(approved.getByRole("button", { name: "Chat disabled", exact: true })).toBeVisible()
+    await expect(row(page, 43)).toHaveCount(0)
+    await page.getByRole("textbox", { name: "Telegram ID to approve" }).fill("43")
+    await page.getByRole("button", { name: "Review approval", exact: true }).click()
+    const review = page.getByRole("alertdialog")
+    await expect(review).toContainText("approve 43")
+    await review.getByRole("button", { name: "Cancel", exact: true }).click()
+    await expect(row(page, 43)).toContainText("Saved: Not approved")
+    await expect(row(page, 43)).toContainText("Draft: Enabled")
+    await approved.getByRole("button", { name: "Revoke access for ID 42" }).click()
+    await expect(approved).toContainText("Saved: Paused")
+    await expect(approved).toContainText("Draft: Revoked")
+    const undo = approved.getByRole("button", { name: "Undo changes for ID 42" })
+    await expect(undo).toBeFocused()
+    await undo.press("Enter")
+    await expect(approved).not.toContainText("Draft:")
+    await expect(approved.getByRole("button", { name: "Resume ID 42" })).toBeFocused()
     expect(state.writes).toEqual([])
-    expect(state.policy().privateUsers).toEqual([42])
+    expect(state.policy()).toEqual(before)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   })
 }
 
-test("directory return retains query, page filters, selected row focus and exact metadata lookup", async ({
+test("chat access search uses local names and complete IDs, without individual chat lookups", async ({
   page,
 }) => {
   const state = await fixture(page)
-  const search = page.getByRole("textbox", {
-    name: /Search chats|Search stored chats/,
-    exact: true,
-  })
+  const search = page.getByRole("searchbox", { name: "Search chats", exact: true })
+  await search.fill("4")
+  await expect(row(page, 42)).toHaveCount(0)
+  await search.fill("日本語")
+  await expect(row(page, 42)).toBeVisible()
   await search.fill("42")
-  await expect(page.locator(".chat-card")).toHaveCount(1)
-  await openDirectoryFilters(page)
-  await page.getByRole("combobox", { name: "Chat type", exact: true }).click()
-  await page.getByRole("option", { name: "Private", exact: true }).click()
-  await row(page, 42).getByRole("link").click()
-  await expect(page).toHaveURL(/chat=42/)
-  await expect.poll(() => state.reads.some((params) => params.get("id") === "42")).toBe(true)
-  await page.getByRole("button", { name: "Back to chat directory", exact: true }).click()
+  await expect(row(page, 42)).toBeVisible()
+  await expect(row(page, -100)).toHaveCount(0)
+  await row(page, 42).getByRole("button", { name: "Resume ID 42" }).press("Space")
+  await expect(row(page, 42)).toContainText("Draft: Enabled")
+  expect(state.reads.map((params) => params.toString())).toEqual(["offset=0"])
+  await navigate(page, "Tool permissions")
+  await navigate(page, "Chats")
   await expect(search).toHaveValue("42")
-  await expect(page.getByRole("combobox", { name: "Chat type", exact: true })).toHaveText("Private")
-  await expect(row(page, 42).getByRole("link")).toBeFocused()
+  await expect(row(page, 42)).toContainText("Draft: Enabled")
+  expect(state.reads.every((params) => !params.has("id") && !params.has("q"))).toBe(true)
   expect(state.writes).toEqual([])
 })
 
-test("unknown inventory is a saved diagnostic with a visible configuration repair", async ({
+test("provider diagnostics stay outside chat access even with an unknown inventory", async ({
   page,
 }) => {
   const state = await fixture(page)
   state.inventory.providers = []
   await page.reload()
-  await expect(row(page, 43)).not.toContainText("Ready")
-  await row(page, 42).getByRole("button", { name: "Needs attention", exact: true }).click()
+  const approved = row(page, 42)
+  await expect(approved).toContainText("Saved: Paused")
+  await expect(approved).not.toContainText(/Ready|Needs attention|fixture\/test/)
+  await expect(approved.getByRole("link")).toHaveCount(0)
+  await navigate(page, "Model providers")
   await expect(page.getByRole("heading", { name: "Providers & models", exact: true })).toBeVisible()
   expect(state.writes).toEqual([])
 })
 
-test("permission scopes route the selected chat to its category editor and leave explicit selections unchanged", async ({
+test("legacy chat links cannot open a permission override or change the bot policy", async ({
   page,
 }) => {
   const state = await fixture(page)
-  await row(page, 42).getByRole("link").click()
+  const before = structuredClone(state.policy())
+  await page.goto("/?section=Chats&chat=42")
+  await expect(row(page, 42)).toBeVisible()
+  await expect(page.getByRole("group", { name: "Authorized tools", exact: true })).toHaveCount(0)
   await navigate(page, "Tool permissions")
   const scope = page.getByRole("region", { name: "Permission editing scope", exact: true })
-  await expect(scope.getByRole("button", { name: "Global policy", exact: true })).toBeVisible()
-  await expect(scope.getByRole("button", { name: "Shared defaults", exact: true })).toBeVisible()
-  await scope.getByRole("button", { name: "Selected chat 42", exact: true }).click()
-  await expect(page).toHaveURL(/chat=42/)
-  await openChatConfiguration(page)
-  const tools = page.getByRole("group", { name: "Authorized tools", exact: true })
-  await expect(tools).toContainText("Allow read_url_content; deny other names in this category")
+  await expect(scope).toContainText("all active chats")
+  await expect(scope.getByRole("button")).toHaveCount(0)
   await expect(
-    tools.getByRole("checkbox", { name: "Inherit default", exact: true }),
-  ).not.toBeChecked()
-  await tools
-    .getByRole("button", { name: "Reset authorized tools to default", exact: true })
-    .click()
-  await expect(tools.getByRole("checkbox", { name: "Inherit default", exact: true })).toBeChecked()
-  await tools.getByRole("checkbox", { name: "Inherit default", exact: true }).uncheck()
-  await expect(tools).toContainText("Deny all names in this category")
-  await expect(tools).toContainText("This does not inherit shared defaults")
-  expect(state.policy().chats["42"]?.tools).toEqual(["read_url_content"])
+    page.getByRole("checkbox", { name: "Allow tool read_url_content", exact: true }),
+  ).toBeChecked()
+  await expect(page.getByRole("checkbox", { name: /Inherit|Default chat/ })).toHaveCount(0)
+  expect(state.policy()).toEqual(before)
   expect(state.writes).toEqual([])
 })
 
-test("filtered conflicts retain names and scopes, link to the global rule, and cannot bypass save validation", async ({
+test("a filtered permission removal stays in review and saves without affecting paused chats", async ({
   page,
 }) => {
   const state = await fixture(page)
+  const before = structuredClone(state.policy())
   await navigate(page, "Tool permissions")
-  await openGlobalLimits(page)
-  const global = page.getByRole("checkbox", {
-    name: "Globally allow tool read_url_content",
+  const permission = page.getByRole("checkbox", {
+    name: "Allow tool read_url_content",
     exact: true,
   })
-  await global.uncheck()
+  await permission.uncheck()
   await page
     .getByRole("textbox", { name: "Search tools and servers", exact: true })
     .fill("no-matching-tool")
-  const conflicts = page.getByRole("region", { name: "Retained permission conflicts", exact: true })
-  await expect(conflicts).toContainText("1 tool/server name")
-  await expect(conflicts).toContainText("read_url_content")
-  await expect(conflicts).toContainText("Shared defaults")
-  await expect(conflicts).toContainText("1 explicit chat override: 42")
   await expect(page.getByText("No matching tools or servers.", { exact: true })).toBeVisible()
+  await expect(
+    page.getByRole("region", { name: "Permission editing scope" }).getByRole("status"),
+  ).toContainText("1 pending policy change")
   await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
-  await page.getByRole("button", { name: "Save changes", exact: true }).click()
-  await expect(page.getByRole("alert")).toContainText("tools selection exceeds global availability")
-  expect(state.policy().tools).toContain("read_url_content")
+  const review = page.getByRole("alertdialog")
+  await expect(review).toContainText("Authorized tools: 0 added, 1 removed")
+  await expect(review).toContainText("applies to all active chats")
+  await review.getByRole("button", { name: "Cancel", exact: true }).click()
+  await page.getByRole("button", { name: "Clear tool filters", exact: true }).click()
+  await expect(permission).not.toBeChecked()
+  expect(state.policy()).toEqual(before)
   expect(state.writes).toEqual([])
-  await conflicts
-    .getByRole("button", { name: "Review global permission for read_url_content", exact: true })
-    .click()
-  await expect(global).toBeFocused()
-  await expect(global).not.toBeChecked()
-  await expect(
-    page.getByRole("checkbox", {
-      name: "Default chat permission for tool read_url_content",
-      exact: true,
-    }),
-  ).toBeChecked()
-  await expect(
-    page.getByRole("region", { name: "Permission editing scope", exact: true }),
-  ).toContainText("Global policy")
+  await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
+  await review.getByRole("button", { name: "Save changes", exact: true }).click()
+  await expect.poll(state.policy).toEqual({ ...before, tools: [] })
+  expect(state.writes.map((write) => write.path)).toEqual(["/api/settings"])
 })
 
-test("a blocked MCP tool names the server rule and its repair focuses the retained gate", async ({
+test("a blocked MCP tool names the server rule and its repair focuses the matching gate", async ({
   page,
 }) => {
   const state = await fixture(page)
   state.policy().tools.push("mcp_fixture_read")
-  state.policy().defaults.tools?.push("mcp_fixture_read")
   const server = state.inventory.mcp[0]
   if (!server) throw new Error("Missing fixture MCP server")
   server.tools = ["mcp_fixture_read"]
   await page.reload()
   await navigate(page, "Tool permissions")
-  await page
-    .getByRole("textbox", { name: "Search tools and servers", exact: true })
-    .fill("mcp_fixture_read")
+  await page.getByRole("button", { name: "Collapse all", exact: true }).click()
+  const search = page.getByRole("textbox", { name: "Search tools and servers", exact: true })
+  await search.fill("mcp_fixture_read")
   const tool = page.locator('.permission-row[data-permission-name="mcp_fixture_read"]')
-  await expect(tool).toContainText("Configured: Allow · Shared defaults")
-  await expect(tool).toContainText("Blocking source: MCP server permission: fixture")
+  await expect(tool.getByRole("checkbox")).toBeChecked()
+  await expect(tool).toContainText("MCP server permission required: fixture")
   await expect(tool).toContainText("Server gate blocked")
   await tool.getByRole("button", { name: "Review server gate fixture", exact: true }).click()
-  await expect(
-    page.getByRole("checkbox", { name: "Globally allow server fixture", exact: true }),
-  ).toBeFocused()
+  const gate = page.getByRole("checkbox", { name: "Allow server fixture", exact: true })
+  await expect(gate).toBeFocused()
+  await expect(gate).not.toBeChecked()
+  await expect(search).toHaveValue("")
+  await expect(page.getByRole("button", { name: /Built-in tools ·/ })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  )
+  await gate.press("Space")
+  await expect(tool.getByRole("checkbox")).toHaveAccessibleDescription("Allowed")
+  expect(state.policy().servers).toEqual([])
   expect(state.writes).toEqual([])
 })

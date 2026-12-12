@@ -3,7 +3,6 @@ import { expect, expectTypeOf, it } from "vitest"
 import type {
   AuditEntry,
   Chat,
-  ChatResponse,
   DurableConversationItem,
   DurableEntryItem,
   DurableInspectionLoadedResponse,
@@ -20,7 +19,7 @@ import type {
 it("defines shared wire types without runtime dependencies", async () => {
   expectTypeOf<Snapshot["policy"]>().toEqualTypeOf<Policy>()
   expectTypeOf<Snapshot["epoch"]>().toEqualTypeOf<number>()
-  expectTypeOf<ChatResponse>().toExtend<Chat>()
+  expectTypeOf<Chat>().toEqualTypeOf<{ id: number; name: string; type: string }>()
   expectTypeOf<DurableInspectionLoadedResponse["selectedConversation"]>().toEqualTypeOf<
     DurableConversationItem | null | undefined
   >()

@@ -272,7 +272,6 @@ export class GithubMentionWorker {
           return (
             responseModel &&
             policy.models.includes(responseModel) &&
-            policy.defaults.models?.includes(responseModel) &&
             policy.providers.some(
               (provider) => provider.id === responseModel.split("/")[0] && provider.enabled,
             )

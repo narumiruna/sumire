@@ -13,7 +13,7 @@ it.each(["bash", "codemode"] as const)(
       vi.stubEnv("GITHUB_TOKEN", "host-github-fallback")
       const { runtime, control } = fixture.factory
       if (!runtime) throw new Error("Missing runtime fixture")
-      const session = await fixture.createSession()
+      let session = await fixture.createSession()
       const args = { command: 'printf "%s|%s" "$GH_TOKEN" "$GH_PROMPT_DISABLED"', timeout: 5 }
       const call = () =>
         callDurableTool(
@@ -30,7 +30,14 @@ it.each(["bash", "codemode"] as const)(
       }
       const save = (value: string, kind: "secret" | "variable" = "secret") =>
         runtime.save("GH_TOKEN", { revision: control.snapshot().revision, kind, value }, "7")
-      const apply = (success = true) => control.applied(control.snapshot().revision, success)
+      const apply = async (success = true) => {
+        control.applied(control.snapshot().revision, success)
+        if (!success) return
+        // The old handle cannot use the replacement credentials, even after application.
+        expect((await call()).isError).toBe(true)
+        await session.dispose()
+        session = await fixture.createSession()
+      }
       const expectWithheld = async () => {
         expect(adminShellEnvironment(process.env, runtime)).not.toHaveProperty("GH_TOKEN")
         expect((await call()).isError).toBe(true)
@@ -40,20 +47,20 @@ it.each(["bash", "codemode"] as const)(
       await expectToken("")
       save("managed-github-first")
       await expectWithheld()
-      apply(false)
+      await apply(false)
       await expectWithheld()
-      apply()
+      await apply()
       await expectToken("managed-github-first")
 
       save("managed-github-replacement")
       await expectWithheld()
-      apply(false)
+      await apply(false)
       await expectWithheld()
-      apply()
+      await apply()
       await expectToken("managed-github-replacement")
 
       save("github-invalid-sentinel\0private")
-      apply()
+      await apply()
       const invalidMessage = "Stored GH_TOKEN is invalid; replace it in Secrets & variables."
       expect(() => adminShellEnvironment(process.env, runtime)).toThrow(invalidMessage)
       const invalid = await call()
@@ -61,7 +68,7 @@ it.each(["bash", "codemode"] as const)(
       expect(JSON.stringify(invalid.content)).toContain(invalidMessage)
       expect(JSON.stringify(invalid)).not.toContain("github-invalid-sentinel")
       save("managed-github-repaired")
-      apply()
+      await apply()
       await expectToken("managed-github-repaired")
 
       const locked = new RuntimeConfigAdmin(control, Buffer.alloc(32, 9).toString("base64"))
@@ -73,12 +80,12 @@ it.each(["bash", "codemode"] as const)(
 
       runtime.remove("GH_TOKEN", control.snapshot().revision, "7")
       await expectWithheld()
-      apply(false)
+      await apply(false)
       await expectWithheld()
-      apply()
+      await apply()
       await expectToken("")
       save("public-variable-is-not-a-credential", "variable")
-      apply()
+      await apply()
       await expectToken("")
       expect(control.snapshot().policy).toEqual(originalPolicy)
       expect(JSON.stringify(runtime.snapshot())).not.toContain("managed-github")

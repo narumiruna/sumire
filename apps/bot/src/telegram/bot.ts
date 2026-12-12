@@ -7,6 +7,7 @@ import type { BotFullInfo } from "grammy/types"
 
 import { ChatAccess } from "../admin/access.js"
 import { createPasskeySetup } from "../admin/auth.js"
+import { MissingChatModelError } from "../admin/providers.js"
 import { AdminError } from "../admin/store.js"
 import { checkpointAttributes } from "../agent/durable/entries.js"
 import type {
@@ -1727,24 +1728,21 @@ export function createTelegramAgentBot(
         error,
       })
       await progressStatus.close()
+      const message =
+        error instanceof MissingChatModelError ? error.message : "AI 服務暫時無法使用，請稍後再試。"
       if (status) {
         const replacement = await delivery.editOrReply(
           context,
           status.chat.id,
           status.message_id,
-          "AI 服務暫時無法使用，請稍後再試。",
+          message,
           replyOptions,
           isCurrent,
         )
         if (replacement.message) status = replacement.message
         if (replacement.result === "stale") await cancelStatus()
       } else {
-        const errorReply = await delivery.guardedReply(
-          context,
-          "AI 服務暫時無法使用，請稍後再試。",
-          replyOptions,
-          isCurrent,
-        )
+        const errorReply = await delivery.guardedReply(context, message, replyOptions, isCurrent)
         status = errorReply.message
         if (errorReply.result === "stale") await cancelStatus()
       }

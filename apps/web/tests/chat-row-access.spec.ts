@@ -1,57 +1,16 @@
-import { inherited } from "@narumitw/sumire-policy"
 import { expect, type Page, test } from "@playwright/test"
-import { navigate, openChatAccess, openDirectoryFilters } from "./admin-fixture.js"
-import { remediationFixture } from "./remediation-fixture.js"
+import { navigate } from "./admin-fixture.js"
+import { chatAccessFixture } from "./chat-access-fixture.js"
 
-const chats = [
-  { id: 42, name: "Alice", type: "private" },
-  { id: 43, name: "Unapproved user", type: "private" },
-  { id: -100, name: "Group with a long name 中文測試群組 ".repeat(5), type: "supergroup" },
-  { id: -101, name: "Channel", type: "channel" },
-]
-
-async function fixture(page: Page) {
-  const state = await remediationFixture(page)
-  await page.route("**/api/chats?*", async (route) => {
-    const url = new URL(route.request().url())
-    const id = url.searchParams.get("id")
-    const query = (url.searchParams.get("q") ?? "").toLowerCase()
-    const offset = Number(url.searchParams.get("offset") ?? 0)
-    await route.fulfill({
-      json:
-        id !== null
-          ? chats.filter((chat) => String(chat.id) === id)
-          : chats
-              .filter(
-                (chat) => chat.name.toLowerCase().includes(query) || String(chat.id) === query,
-              )
-              .slice(offset, offset + 100),
-    })
-  })
-  await page.reload()
-  await expect(page.locator(".chat-card")).toHaveCount(chats.length)
-  return state
-}
-
-function row(page: Page, id: number) {
-  return page.locator(".chat-card").filter({
-    has: page.getByRole("link", { name: new RegExp(` · ${id}$`) }),
-  })
-}
-
-async function action(page: Page, id: number, name: string) {
-  await row(page, id)
-    .getByRole("button", { name: /^More actions for / })
-    .click()
-  await page.getByRole("menuitem", { name, exact: true }).click()
-}
+const action = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
+const row = (page: Page, id: number) => page.locator(`tr[data-chat-id="${id}"]`)
 
 for (const width of [1440, 390, 320]) {
-  test(`chat row menus are separate, contained, and keyboard accessible at ${width}px`, async ({
+  test(`keyboard access, draft state and undo for all chat types at ${width}px`, async ({
     page,
-  }, testInfo) => {
+  }) => {
     await page.setViewportSize({ width, height: 900 })
-    const state = await fixture(page)
+    const { table, writes } = await chatAccessFixture(page)
     const navigation = page.getByRole("navigation", {
       name: "Administration sections",
       includeHidden: true,
@@ -62,190 +21,206 @@ for (const width of [1440, 390, 320]) {
     await expect(
       navigation.getByRole("link", { name: "Chat access", exact: true, includeHidden: true }),
     ).toHaveCount(0)
-    await expect(page.locator("#chat-access-management")).not.toHaveAttribute("open", "")
+    await expect(table.getByRole("columnheader")).toHaveText([
+      "Name and ID",
+      "Type",
+      "Access status",
+      "Actions",
+    ])
+    await expect(table.locator("code")).toHaveText(["-101", "-100", "42"])
+    await expect(table.getByText("Unapproved user")).toHaveCount(0)
+    await expect(table.getByRole("link")).toHaveCount(0)
+    await expect(page.getByRole("tab")).toHaveCount(0)
+    await expect(page.getByRole("searchbox", { name: "Search chats" })).not.toBeFocused()
     const initialUrl = page.url()
-    for (const chat of chats) {
-      const entry = row(page, chat.id)
-      const identity = entry.locator(".directory-chat")
-      const menu = entry.getByRole("button", {
-        name: `More actions for ${chat.name.trim()}`,
-      })
-      const identityBox = await identity.boundingBox()
-      const menuBox = await menu.boundingBox()
-      const entryBox = await entry.boundingBox()
-      const actionsBox = await entry.locator(".chat-card-actions").boundingBox()
-      if (!identityBox || !menuBox || !entryBox || !actionsBox)
-        throw new Error("Missing chat row geometry")
-      expect(menuBox.width).toBeGreaterThanOrEqual(44)
-      expect(menuBox.height).toBeGreaterThanOrEqual(44)
-      expect(menuBox.x).toBeGreaterThanOrEqual(actionsBox.x)
-      expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(actionsBox.x + actionsBox.width + 1)
-      expect(menuBox.y).toBeGreaterThanOrEqual(entryBox.y)
-      expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(entryBox.y + entryBox.height + 1)
-      expect(actionsBox.x).toBeGreaterThanOrEqual(entryBox.x)
-      expect(actionsBox.x + actionsBox.width).toBeLessThanOrEqual(entryBox.x + entryBox.width + 1)
-      expect(
-        menuBox.y >= identityBox.y + identityBox.height ||
-          menuBox.x >= identityBox.x + identityBox.width,
-      ).toBe(true)
-      await expect(identity).toHaveAttribute("href", new RegExp(`chat=${chat.id}(?:&|$)`))
-      await expect(entry.locator("a button, button button")).toHaveCount(0)
-    }
-    const trigger = row(page, 42).getByRole("button", {
-      name: "More actions for Alice",
-      exact: true,
-    })
-    await trigger.focus()
-    await trigger.press("Enter")
-    await expect(page.getByRole("menuitem", { name: "View details", exact: true })).toBeFocused()
-    await page.keyboard.press("End")
-    await expect(page.getByRole("menuitem", { name: "Revoke approval", exact: true })).toBeFocused()
-    await page.keyboard.press("Escape")
-    await expect(trigger).toBeFocused()
-    await expect(page.locator(".directory-chat[aria-current]")).toHaveCount(0)
-    await expect(page.locator(".pending-bar")).toHaveCount(0)
-    expect(page.url()).toBe(initialUrl)
-    expect(state.writes).toEqual([])
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    await page.screenshot({
-      path: testInfo.outputPath(`chat-directory-${width}.png`),
-      fullPage: true,
-    })
-  })
-
-  test(`row revoke and undo remain staged for private chats and groups at ${width}px`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 })
-    const state = await fixture(page)
-    const original = structuredClone(state.policy())
-    const initialUrl = page.url()
-    for (const id of [42, -100]) {
-      await action(page, id, "Revoke approval")
-      await expect(row(page, id)).toContainText("Revocation not saved")
-      await expect(row(page, id).locator(".chat-card-status")).toHaveText("Enabled")
+    const scroll = page.locator(".chat-access-scroll")
+    await scroll.focus()
+    await page.keyboard.press("Tab")
+    await expect(action(page, "Resume ID -101")).toBeFocused()
+    for (const id of [-101, -100, 42]) {
+      const paused = id === -101
+      const entry = row(page, id)
+      const toggle = action(page, `${paused ? "Resume" : "Pause"} ID ${id}`)
+      const undo = action(page, `Undo changes for ID ${id}`)
+      const revoke = action(page, `Revoke access for ID ${id}`)
+      const saved = paused ? "Saved: Paused" : "Saved: Enabled"
+      await expect(entry).toContainText(saved)
+      await expect(toggle).toBeFocused()
+      await expect(toggle).toBeInViewport()
+      expect(await toggle.evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe("none")
+      await page.keyboard.press("Enter")
+      await expect(entry).toContainText(saved)
+      await expect(entry).toContainText(paused ? "Draft: Enabled" : "Draft: Paused")
+      await expect(undo).toBeFocused()
       await expect(page.locator("#save-status")).toContainText("1 unsaved change")
-      await action(page, id, "Cancel pending revocation")
-      await expect(row(page, id).locator(".chat-card-pending")).toHaveCount(0)
-      await expect(page.locator(".pending-bar")).toHaveCount(0)
+      await page.keyboard.press("Space")
+      await expect(entry).not.toContainText("Draft:")
+      await expect(toggle).toBeFocused()
+      await page.keyboard.press("Tab")
+      await expect(revoke).toBeFocused()
+      await page.keyboard.press("Enter")
+      await expect(entry).toContainText(saved)
+      await expect(entry).toContainText("Draft: Revoked")
+      await expect(undo).toBeFocused()
+      await expect(revoke).toHaveCount(0)
+      await page.keyboard.press("Enter")
+      await expect(toggle).toBeFocused()
+      await expect(entry).not.toContainText("Draft:")
+      await expect(page.getByRole("region", { name: "Pending changes", exact: true })).toHaveCount(
+        0,
+      )
+      await page.keyboard.press("Tab")
+      await page.keyboard.press("Tab")
     }
     expect(page.url()).toBe(initialUrl)
-    expect(state.policy()).toEqual(original)
-    expect(state.writes).toEqual([])
+    expect(writes).toEqual([])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   })
 }
 
-test("row actions preserve disabled overrides and save only explicit approval changes", async ({
+test("pause, resume, and revocation save once per review, removing revoked paused IDs", async ({
   page,
 }) => {
-  const state = await fixture(page)
-  state.policy().chats["42"] = { ...inherited, enabled: false }
-  await page.reload()
+  const state = await chatAccessFixture(page)
   const original = structuredClone(state.policy())
-  await action(page, 42, "Revoke approval")
-  await action(page, 43, "Approve access")
-  await expect(row(page, 43)).toContainText("Approval not saved")
-  await action(page, 43, "Cancel pending approval")
-  await action(page, -100, "Revoke approval")
+  await action(page, "Pause ID 42").click()
+  await action(page, "Resume ID -101").click()
+  await action(page, "Revoke access for ID -100").click()
   expect(state.writes).toEqual([])
-  await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
+  await action(page, "Review and save changes").click()
   const dialog = page.getByRole("alertdialog")
-  await expect(dialog).toContainText("Private-message access: revoke 42")
+  await expect(dialog).toContainText("Private-message access: pause 42")
+  await expect(dialog).toContainText("Group/channel access: resume -101")
   await expect(dialog).toContainText("Group/channel access: revoke -100")
   await dialog.getByRole("button", { name: "Save changes", exact: true }).click()
-  const expected = { ...original, privateUsers: [], groups: [-101] }
-  await expect.poll(() => state.policy()).toEqual(expected)
-  expect(state.writes).toEqual([{ path: "/api/settings", body: { revision: 1, policy: expected } }])
+  const first = { ...original, groups: [-101], pausedChatIds: [42] }
+  await expect(row(page, 42)).toContainText("Saved: Paused")
+  await expect(row(page, -101)).toContainText("Saved: Enabled")
+  await expect(row(page, -100)).toHaveCount(0)
+  await expect(state.table).not.toContainText("Draft:")
+  expect(state.policy()).toEqual(first)
+  await action(page, "Revoke access for ID 42").click()
+  await action(page, "Review and save changes").click()
+  await expect(dialog).toContainText("Private-message access: revoke 42")
+  await expect(dialog).not.toContainText("resume 42")
+  await dialog.getByRole("button", { name: "Save changes", exact: true }).click()
+  await expect(row(page, 42)).toHaveCount(0)
+  const second = { ...first, privateUsers: [], pausedChatIds: [] }
+  expect(state.writes).toEqual([
+    { method: "PUT", path: "/api/settings", body: { revision: 1, policy: first } },
+    { method: "PUT", path: "/api/settings", body: { revision: 2, policy: second } },
+  ])
 })
 
-test("revoking a filtered row keeps saved-state access until review", async ({ page }) => {
-  const state = await fixture(page)
-  const search = page.getByLabel(/Search chats|Search stored chats/, { exact: true })
-  await search.fill("Alice")
-  await openDirectoryFilters(page)
-  await page.getByRole("combobox", { name: "Access status", exact: true }).click()
-  await page.getByRole("option", { name: "Approved and enabled", exact: true }).click()
-  await action(page, 42, "Revoke approval")
-  await expect(page.locator(".chat-card")).toHaveCount(1)
-  await expect(page.getByRole("menu")).toHaveCount(0)
-  await expect(page.locator(".chat-card")).toContainText("Revocation not saved")
+test("undo restores the saved pause after a resume and revocation without losing another draft", async ({
+  page,
+}) => {
+  const state = await chatAccessFixture(page)
+  await action(page, "Pause ID 42").click()
+  await action(page, "Resume ID -101").click()
+  await action(page, "Revoke access for ID -101").click()
+  await action(page, "Undo changes for ID -101").click()
+  await expect(action(page, "Resume ID -101")).toBeVisible()
+  await expect(row(page, -101)).not.toContainText("Draft:")
+  await expect(row(page, 42)).toContainText("Draft: Paused")
+  await action(page, "Review and save changes").click()
+  const dialog = page.getByRole("alertdialog")
+  await expect(dialog).toContainText("Private-message access: pause 42")
+  await expect(dialog).not.toContainText("Group/channel access")
+  await dialog.getByRole("button", { name: "Review Chats", exact: true }).click()
+  await expect(page.locator("#chat-access-management")).toBeFocused()
   expect(state.writes).toEqual([])
 })
 
-test("row menus close when history hides the directory and can open chat details", async ({
+test("a new approval can be undone or saved paused without granting active access first", async ({
   page,
 }) => {
-  const state = await fixture(page)
-  await action(page, 42, "View details")
-  await expect(page.locator(".chat-header").getByRole("heading")).toHaveText("Alice")
-  await expect(page.getByRole("menu")).toHaveCount(0)
-  await page.getByRole("button", { name: "Back to chat directory", exact: true }).click()
-  const trigger = row(page, 42).getByRole("button", { name: /^More actions for / })
-  await trigger.click()
-  await page.evaluate(() => {
-    history.pushState(null, "", "?section=Defaults&chat=42")
-    dispatchEvent(new PopStateEvent("popstate"))
+  const state = await chatAccessFixture(page)
+  const original = structuredClone(state.policy())
+  const input = page.getByRole("textbox", { name: "Telegram ID to approve" })
+  const dialog = page.getByRole("alertdialog")
+  for (const id of [43, -9999]) {
+    await input.fill(String(id))
+    await input.press("Enter")
+    await expect(dialog).toContainText(`approve ${id}`)
+    await dialog.getByRole("button", { name: "Cancel" }).click()
+    const entry = row(page, id)
+    await expect(entry).toContainText("Saved: Not approved")
+    await expect(entry).toContainText("Draft: Enabled")
+    await expect(entry).toContainText(id > 0 ? "Unapproved user" : "Unnamed chat")
+    await action(page, `Pause ID ${id}`).click()
+    await expect(entry).toContainText("Draft: Paused")
+    if (id > 0) {
+      await action(page, `Undo changes for ID ${id}`).click()
+      await expect(input).toBeFocused()
+      await expect(entry).toHaveCount(0)
+      await expect(page.getByRole("region", { name: "Pending changes", exact: true })).toHaveCount(
+        0,
+      )
+    }
+  }
+  expect(state.writes).toEqual([])
+  await action(page, "Review and save changes").click()
+  await expect(dialog).toContainText("Group/channel access: approve and pause -9999")
+  await dialog.getByRole("button", { name: "Save changes", exact: true }).click()
+  await expect(row(page, -9999)).toContainText("Saved: Paused")
+  expect(state.policy()).toEqual({
+    ...original,
+    groups: [-100, -101, -9999],
+    pausedChatIds: [-101, -9999],
   })
-  await expect(page.getByRole("menu")).toHaveCount(0)
-  await page.goBack()
-  await expect(page.locator(".chat-directory")).toBeVisible()
-  await expect(page.getByRole("menu")).toHaveCount(0)
+  expect(state.writes).toHaveLength(1)
+})
+
+test("invalid, unsafe, duplicate, and ambiguous IDs cannot enter the draft", async ({ page }) => {
+  const state = await chatAccessFixture(page)
+  const input = page.getByRole("textbox", { name: "Telegram ID to approve" })
+  await action(page, "Revoke access for ID -101").click()
+  for (const value of ["0", "42,43", "4.2", "9007199254740992", "1e3", "0x20", "42", "-101"]) {
+    await input.fill(value)
+    await action(page, "Review approval").click()
+    await expect(input).toBeFocused()
+    await expect(input).toHaveAttribute("aria-invalid", "true")
+    await expect(input).toHaveAccessibleDescription(
+      ["42", "-101"].includes(value) ? /already approved/ : /non-zero whole-number/,
+    )
+    await expect(page.getByRole("alertdialog")).toHaveCount(0)
+  }
+  await action(page, "Clear ID input").click()
+  await expect(input).toHaveAttribute("aria-invalid", "false")
+  await expect(row(page, -101)).toContainText("Draft: Revoked")
   expect(state.writes).toEqual([])
 })
 
-test("legacy Access links reveal merged management on load, reload, and history", async ({
-  page,
-}) => {
-  const state = await fixture(page)
-  await page.goto("/?section=Access&chat=42&existing=1")
+test("legacy Access links focus approval input on load, reload and history", async ({ page }) => {
+  const state = await chatAccessFixture(page, { href: "/?section=Access&chat=42&existing=1" })
   const input = page.getByLabel("Telegram ID to approve", { exact: true })
   await expect(input).toBeFocused()
   await expect(page.getByRole("heading", { name: "Chats", exact: true })).toBeVisible()
-  await expect(page.locator(".chat-header code")).toHaveText("42")
+  await expect(state.table.locator("code")).toHaveText("42")
   await page.reload()
   await expect(input).toBeFocused()
-  await navigate(page, "Defaults")
+  await navigate(page, "Model providers")
   await page.goBack()
   await expect(input).toBeFocused()
   expect(new URL(page.url()).searchParams.get("existing")).toBe("1")
   expect(state.writes).toEqual([])
 })
 
-test("unfinished manual approval resumes in a collapsed management area with a retained chat", async ({
+test("direct access anchors preserve the selected ID and unfinished input across sections", async ({
   page,
 }) => {
-  const state = await fixture(page)
-  await action(page, 42, "View details")
-  await page.getByRole("tab", { name: "History", exact: true }).click()
-  await openChatAccess(page)
-  await page.getByRole("button", { name: "Show selected chat", exact: true }).click()
+  const state = await chatAccessFixture(page, {
+    href: "/?section=Chats&chat=42#chat-access-management",
+  })
+  await expect(page.locator("#chat-access-management")).toBeFocused()
   const input = page.getByLabel("Telegram ID to approve", { exact: true })
+  await expect(state.table.locator("code")).toHaveText("42")
   await input.fill("-246")
-  await page.locator("#chat-access-management > summary").click()
-  await navigate(page, "Defaults")
-  await page
-    .getByRole("button", {
-      name: "Continue editing: Chat access — Telegram ID to approve",
-      exact: true,
-    })
-    .click()
+  await navigate(page, "Model providers")
+  await action(page, "Continue editing: Chat access — Telegram ID to approve").click()
   await expect(input).toBeFocused()
   await expect(input).toHaveValue("-246")
-  await expect(page.getByRole("tab", { name: "History", exact: true })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  )
-  expect(state.writes).toEqual([])
-})
-
-test("direct management anchors open the same approval editor without losing selection", async ({
-  page,
-}) => {
-  const state = await fixture(page)
-  await page.goto("/?section=Chats&chat=42#chat-access-management")
-  await expect(page.locator("#chat-access-management")).toHaveAttribute("open", "")
-  await expect(page.locator("#chat-access-management")).toBeFocused()
-  await expect(page.getByLabel("Telegram ID to approve", { exact: true })).toBeVisible()
-  await expect(page.locator(".chat-header code")).toHaveText("42")
+  await expect(state.table.locator("code")).toHaveText("42")
   expect(state.writes).toEqual([])
 })

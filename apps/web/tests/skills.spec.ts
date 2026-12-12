@@ -1,14 +1,13 @@
-import { inherited, initialPolicy, policySchema, validateReferences } from "@narumitw/sumire-policy"
+import { initialPolicy, policySchema, validateReferences } from "@narumitw/sumire-policy"
 import { expect, type Page, test } from "@playwright/test"
 import type { Inventory, Policy } from "../src/api.js"
-import { navigate, openChatConfiguration } from "./admin-fixture.js"
+import { navigate } from "./admin-fixture.js"
 
 async function setup(page: Page) {
   let saved = initialPolicy()
-  saved.skills = ["load-public-url", "expenses", "missing"]
-  saved.defaults.skills = ["load-public-url", "missing"]
+  saved.skills = ["load-public-url", "missing"]
   saved.privateUsers = [42, 43]
-  saved.chats["43"] = { ...inherited, enabled: false, skills: ["missing"] }
+  saved.pausedChatIds = [43]
   const inventory: Inventory = {
     tools: [],
     providers: [],
@@ -16,7 +15,7 @@ async function setup(page: Page) {
     skills: [
       { name: "load-public-url", description: "Load a public page with URL tools." },
       { name: "expenses", description: "Manage expenses safely." },
-      { name: "new-skill", description: "An unavailable default choice." },
+      { name: "new-skill", description: "Not enabled yet." },
     ],
   }
   let revision = 1
@@ -43,17 +42,13 @@ async function setup(page: Page) {
       })
     }
     if (url.pathname === "/api/inventory") return route.fulfill({ json: inventory })
-    if (url.pathname === "/api/chats") {
-      const chats = [
-        { id: 42, name: "Inherited chat", type: "private" },
-        { id: 43, name: "Disabled explicit chat", type: "private" },
-      ]
+    if (url.pathname === "/api/chats")
       return route.fulfill({
-        json: url.searchParams.has("id")
-          ? chats.filter((chat) => String(chat.id) === url.searchParams.get("id"))
-          : chats,
+        json: [
+          { id: 42, name: "Active chat", type: "private" },
+          { id: 43, name: "Paused chat", type: "private" },
+        ],
       })
-    }
     return route.fulfill({ json: [] })
   })
   await page.goto("/?section=Skills")
@@ -70,47 +65,46 @@ for (const width of [1440, 390]) {
   test(`skills retain drafts and save independently of tools at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     const state = await setup(page)
-    const defaults = page.getByRole("checkbox", {
-      name: "Default chat selection for skill expenses",
-      exact: true,
-    })
+    const enable = page.getByRole("checkbox", { name: "Enable skill expenses", exact: true })
     const loaded = page.getByRole("region", { name: "Skill load-public-url", exact: true })
     await expect(
       loaded.getByText("Load a public page with URL tools.", { exact: true }).first(),
     ).toBeVisible()
-    await expect(loaded.getByText("Selected by default", { exact: true })).toBeVisible()
+    await expect(loaded.getByText("Enabled", { exact: true })).toBeVisible()
+    await expect(loaded.getByRole("checkbox")).toHaveCount(1)
+    await expect(loaded.getByRole("checkbox")).toBeChecked()
     const expenses = page.getByRole("region", { name: "Skill expenses", exact: true })
-    await expect(expenses.getByText("Not selected", { exact: true })).toBeVisible()
+    await expect(expenses.getByText("Disabled", { exact: true })).toBeVisible()
     await expect(
-      page.getByRole("checkbox", {
-        name: "Default chat selection for skill new-skill",
-        exact: true,
-      }),
-    ).toBeDisabled()
-    await defaults.focus()
+      page.getByRole("checkbox", { name: "Enable skill new-skill", exact: true }),
+    ).not.toBeChecked()
+    await expect(page.getByRole("checkbox", { name: /Default chat|Globally enable/ })).toHaveCount(
+      0,
+    )
+    await enable.focus()
     await page.keyboard.press("Space")
-    await expect(defaults).toBeChecked()
-    await expect(expenses.getByText("Selected by default", { exact: true })).toBeVisible()
+    await expect(enable).toBeChecked()
+    await expect(enable).toBeFocused()
+    await expect(expenses.getByText("Enabled", { exact: true })).toBeVisible()
+    await expect(expenses.getByText("Pending change", { exact: true })).toBeVisible()
     await page.getByRole("textbox", { name: "Search skills" }).fill("expenses")
     await expect(
       page.getByRole("region", { name: "Skill load-public-url", exact: true }),
     ).toHaveCount(0)
-    await navigate(page, "Defaults")
-    await expect(
-      page.getByRole("region", { name: "Shared defaults", exact: true }).getByText("3 skills", {
-        exact: true,
-      }),
-    ).toBeVisible()
-    await page.getByRole("link", { name: "Manage default skills", exact: true }).click()
+    await expect(page.getByText("1 of 4 skills", { exact: true })).toBeVisible()
+    await navigate(page, "Tool permissions")
+    await navigate(page, "Skills")
     await expect(page.getByRole("textbox", { name: "Search skills" })).toHaveValue("expenses")
-    await expect(defaults).toBeChecked()
+    await expect(enable).toBeChecked()
     expect(state.writes).toEqual([])
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await save(page)
     await expect(page.getByText("Settings saved and applied.", { exact: true })).toBeVisible()
-    expect(state.saved().defaults.skills).toEqual(["load-public-url", "missing", "expenses"])
+    expect(state.saved().skills).toEqual(["load-public-url", "missing", "expenses"])
     expect(state.saved().tools).toEqual([])
-    expect(state.saved().chats["43"]?.skills).toEqual(["missing"])
+    expect(state.saved().pausedChatIds).toEqual([43])
+    expect(state.saved().privateUsers).toEqual([42, 43])
+    expect(state.writes).toEqual(["/api/settings"])
   })
 }
 
@@ -135,75 +129,49 @@ test("installation instructions explain host maintenance without changing policy
   expect(state.saved()).toEqual(saved)
 })
 
-test("chat skills distinguish inheritance, explicit empty, and reset", async ({ page }) => {
+test("an empty skills list stays empty after saving and reloading for all chats", async ({
+  page,
+}) => {
   const state = await setup(page)
-  await page.goto("/?section=Chats&chat=42")
-  await openChatConfiguration(page)
-  const skills = page.getByRole("group", { name: "Enabled skills", exact: true })
-  await expect(
-    skills.getByText("Effective: load-public-url, missing", { exact: true }),
-  ).toBeVisible()
-  await skills.getByRole("checkbox", { name: "Inherit default", exact: true }).uncheck()
-  await expect(
-    skills.getByText("No options allowed. This does not inherit shared defaults.", { exact: true }),
-  ).toBeVisible()
-  await save(page)
-  expect(state.saved().chats["42"]?.skills).toEqual([])
-  await skills.getByRole("checkbox", { name: "expenses", exact: true }).check()
-  await save(page)
-  expect(state.saved().chats["42"]?.skills).toEqual(["expenses"])
-  await skills.getByRole("button", { name: "Reset enabled skills to default", exact: true }).click()
-  await save(page)
-  expect(state.saved().chats["42"]?.skills).toBeNull()
+  const before = structuredClone(state.saved())
+  await page.getByRole("checkbox", { name: "Enable skill load-public-url" }).uncheck()
+  await page.getByRole("checkbox", { name: "Enable skill missing" }).uncheck()
+  await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
+  const review = page.getByRole("alertdialog")
+  await expect(review).toContainText("Enabled skills: 0 added, 2 removed")
+  await expect(review).toContainText("applies to all active chats")
+  await review.getByRole("button", { name: "Save changes", exact: true }).click()
+  await expect.poll(state.saved).toEqual({ ...before, skills: [] })
+  await page.reload()
+  await expect(page.getByRole("checkbox", { name: /Enable skill/ })).toHaveCount(3)
+  await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(0)
+  await navigate(page, "Chats")
+  await expect(page.getByRole("table", { name: "Chat access" })).toContainText("Saved: Paused")
+  await expect(page.getByRole("group", { name: "Enabled skills", exact: true })).toHaveCount(0)
+  expect(state.writes).toEqual(["/api/settings"])
 })
 
 for (const width of [1440, 390]) {
-  test(`global removal retains missing default and disabled chat selections for explicit review at ${width}px`, async ({
-    page,
-  }) => {
+  test(`missing skill stays editable until removal is saved at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     const state = await setup(page)
+    const before = structuredClone(state.saved())
     const missing = page.getByRole("region", { name: "Skill missing", exact: true })
     await expect(missing.getByText("Not loaded", { exact: true })).toBeVisible()
-    await missing
-      .getByRole("checkbox", { name: "Globally enable skill missing", exact: true })
-      .uncheck()
-    await expect(
-      missing.getByText(
-        "Clear retained default and chat selections, or restore global availability before saving.",
-        { exact: true },
-      ),
-    ).toBeVisible()
-    await expect(
-      missing.getByRole("checkbox", {
-        name: "Default chat selection for skill missing",
-        exact: true,
-      }),
-    ).toBeChecked()
+    const toggle = missing.getByRole("checkbox", { name: "Enable skill missing", exact: true })
+    await expect(toggle).toBeChecked()
+    await toggle.uncheck()
+    await expect(missing.getByText("Pending change", { exact: true })).toBeVisible()
+    await toggle.check()
+    await expect(missing.getByText("Pending change", { exact: true })).toHaveCount(0)
+    await toggle.uncheck()
+    await expect(toggle).not.toBeChecked()
+    expect(state.saved()).toEqual(before)
+    expect(state.writes).toEqual([])
     await save(page)
-    await expect(
-      page.getByRole("alert").filter({ hasText: "selection exceeds global availability" }),
-    ).toBeVisible()
-    expect(state.saved().skills).toContain("missing")
-    await missing
-      .getByRole("checkbox", { name: "Default chat selection for skill missing", exact: true })
-      .uncheck()
-    await missing.getByRole("button", { name: "Chat 43", exact: true }).click()
-    await expect(page.getByRole("region", { name: "Chat details", exact: true })).toBeVisible()
-    await openChatConfiguration(page)
-    const chatSkills = page.getByRole("group", { name: "Enabled skills", exact: true })
-    await chatSkills
-      .getByRole("checkbox", { name: "missing (no longer available)", exact: true })
-      .click()
-    await expect(
-      chatSkills.getByText("No options allowed. This does not inherit shared defaults.", {
-        exact: true,
-      }),
-    ).toBeVisible()
-    await save(page)
-    expect(state.saved().skills).not.toContain("missing")
-    expect(state.saved().defaults.skills).not.toContain("missing")
-    expect(state.saved().chats["43"]?.skills).toEqual([])
-    expect(state.saved().chats["43"]?.enabled).toBe(false)
+    await expect(missing).toHaveCount(0)
+    expect(state.saved()).toEqual({ ...before, skills: ["load-public-url"] })
+    expect(state.writes).toEqual(["/api/settings"])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   })
 }

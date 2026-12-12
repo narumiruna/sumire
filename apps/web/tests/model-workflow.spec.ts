@@ -1,18 +1,10 @@
-import { inherited, validateReferences } from "@narumitw/sumire-policy"
+import { policySchema, validateReferences } from "@narumitw/sumire-policy"
 import { expect, type Page, test } from "@playwright/test"
-import type { Policy } from "../src/api.js"
 import { basePolicy, inventory, navigate, reviewPolicyRecovery } from "./admin-fixture.js"
 
-async function fixture(
-  page: Page,
-  options: { oauth?: boolean; configured?: boolean; chat?: boolean } = {},
-) {
+async function fixture(page: Page, options: { oauth?: boolean; configured?: boolean } = {}) {
   const state = {
-    policy: structuredClone({
-      ...basePolicy,
-      skills: [],
-      defaults: { ...basePolicy.defaults, skills: null, thinking: "off" },
-    }) as Policy,
+    policy: structuredClone(basePolicy),
     inventory: structuredClone(inventory),
     revision: 1,
     applied: 1,
@@ -35,6 +27,7 @@ async function fixture(
   if (!provider) throw new Error("Missing fixture provider")
   provider.configured = options.configured ?? false
   provider.oauth = options.oauth ?? false
+  for (const model of provider.models) model.thinking = ["off", "high"]
   await page.route("**/api/**", async (route) => {
     const req = route.request()
     const path = new URL(req.url()).pathname.slice(5)
@@ -46,7 +39,7 @@ async function fixture(
         return route.fulfill({ status: 409, json: { error: "Revision conflict" } })
       if (path === "settings") {
         try {
-          validateReferences(body.policy)
+          validateReferences(policySchema.parse(body.policy))
         } catch (error) {
           return route.fulfill({ status: 400, json: { error: (error as Error).message } })
         }
@@ -80,13 +73,12 @@ async function fixture(
       settings: snapshot(),
       inventory: state.inventory,
       chats: [chat],
-      "chats/42": chat,
       audit: [],
       imports: [],
     }
     return route.fulfill({ json: data[path] ?? {} })
   })
-  await page.goto(options.chat ? "/?section=Chats&chat=42" : "/?section=Model+Providers")
+  await page.goto("/?section=Model+Providers")
   return state
 }
 
@@ -106,20 +98,23 @@ async function chooseOther(page: Page) {
   await expect(page.getByRole("button", { name: "Model: Other", exact: true })).toBeVisible()
   await expect(page.getByRole("listbox", { name: "Model results", exact: true })).toHaveCount(0)
 }
-async function enableModel(page: Page) {
-  await page.getByRole("button", { name: "Save model availability", exact: true }).click()
-  await page
-    .getByRole("alertdialog")
-    .getByRole("button", { name: "Save changes", exact: true })
-    .click()
+async function allowOther(page: Page) {
+  const add = page.getByRole("button", { name: "Add to allowed models", exact: true })
+  await add.click()
+  await expect(add).toBeDisabled()
   await expect(
-    page.getByRole("button", { name: "Save model availability", exact: true }),
-  ).toBeDisabled()
+    page.getByRole("status").filter({ hasText: "Added fixture/other to the draft" }),
+  ).toBeVisible()
 }
-async function stageSharedModel(page: Page) {
-  await page.getByRole("button", { name: "Edit shared default", exact: true }).click()
-  await page.getByRole("combobox", { name: "Shared default model", exact: true }).click()
+async function stageOther(page: Page) {
+  await page.getByRole("button", { name: "Edit bot model", exact: true }).click()
+  const model = page.getByRole("combobox", { name: "Bot model", exact: true })
+  await expect(model).toBeFocused()
+  await expect(model).toHaveText("Test")
+  await model.click()
   await page.getByRole("option", { name: "Other", exact: true }).click()
+  await page.getByRole("combobox", { name: "Thinking level", exact: true }).click()
+  await page.getByRole("option", { name: "high", exact: true }).click()
 }
 async function review(page: Page) {
   await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
@@ -209,56 +204,56 @@ test("endpoint draft survives list/detail navigation and provider switching requ
   expect(state.writes).toEqual([])
 })
 
-test("model removal review covers disabled/off-page entries, inherited result and restore limits", async ({
+test("model removal shows the bot-wide impact, resets thinking and never selects a replacement", async ({
   page,
 }) => {
   const state = await fixture(page, { configured: true })
   state.policy.models.push("fixture/other")
-  state.policy.defaults.models?.push("fixture/other")
-  state.policy.chats = {
-    "999999": {
-      ...inherited,
-      enabled: false,
-      tools: [],
-      models: ["fixture/test", "fixture/other"],
-      model: "fixture/test",
-      thinking: "high",
-    },
-    "43": { ...inherited, enabled: true },
-    "44": { ...inherited, enabled: true, models: [] },
-  }
+  state.policy.thinking = "high"
+  state.policy.pausedChatIds = [-101]
   const before = structuredClone(state.policy)
   await page.getByRole("button", { name: "Refresh settings", exact: true }).click()
-  await enterProviderDetail(page)
   const availability = page.locator("#model-availability")
   const model = availability.getByRole("checkbox", { name: "fixture/test", exact: true })
   const preview = availability.getByRole("region", { name: "Model removal impact", exact: true })
+  const selected = page.getByRole("combobox", { name: "Bot model", exact: true })
+  const thinking = page.getByRole("combobox", { name: "Thinking level", exact: true })
   await expect(model).toBeChecked()
+  await expect(thinking).toHaveText("high")
   await expect(preview).toHaveCount(0)
-  await expect(availability).not.toContainText("Restoring availability does not restore")
   await model.uncheck()
-  await expect(preview).toContainText("Chat 999999 (disabled)")
-  await expect(preview).toContainText("Restoring availability does not restore")
+  await expect(preview).toContainText("Bot model: fixture/test → Not configured")
+  await expect(preview).toContainText("Thinking level: high → off")
+  await expect(preview).toContainText("Restoring an allowed model does not restore")
+  await expect(selected).toHaveText("Not configured")
+  await expect(thinking).toHaveText("off")
+  await expect(thinking).toBeDisabled()
   expect(state.writes).toEqual([])
   expect(state.policy).toEqual(before)
   const dialog = await review(page)
   const impact = dialog.getByRole("region", { name: "Model removal impact", exact: true })
-  await expect(impact).toContainText("Chat 999999 (disabled)")
-  await expect(impact).toContainText("Chat 43")
-  await expect(impact).toContainText("Not configured")
-  await expect(impact).toContainText("Restoring availability does not restore")
-  await expect(impact).toContainText("GitHub replies use the shared model")
-  await expect(impact).toContainText("pending outbox effects are unknown")
+  await expect(impact).toContainText("No longer allowed: fixture/test")
+  await expect(impact).toContainText("Bot model: fixture/test → Not configured")
+  await expect(impact).toContainText("Restoring an allowed model does not restore")
+  await expect(impact).toContainText(
+    "All active chats, GitHub replies and issue analysis use the bot model",
+  )
+  await expect(impact).toContainText("Running jobs and pending replies were not checked")
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  await enterProviderDetail(page)
+  await page.getByRole("button", { name: "Back to providers", exact: true }).click()
   await model.check()
+  await expect(selected).toHaveText("Not configured")
   const restoredReview = await review(page)
   await expect(
     restoredReview.getByRole("region", { name: "Model removal impact", exact: true }),
-  ).toContainText("Restoring availability does not restore")
+  ).toContainText("Restoring an allowed model does not restore")
   await restoredReview.getByRole("button", { name: "Cancel", exact: true }).click()
   page.once("dialog", (dialog) => dialog.accept())
   await page.getByRole("button", { name: "Discard settings changes", exact: true }).click()
   await expect(model).toBeChecked()
+  await expect(selected).toHaveText("Test")
+  await expect(thinking).toHaveText("high")
   expect(state.policy).toEqual(before)
   await model.uncheck()
   await review(page)
@@ -266,16 +261,8 @@ test("model removal review covers disabled/off-page entries, inherited result an
   expect(state.policy).toEqual({
     ...before,
     models: ["fixture/other"],
-    defaults: { ...before.defaults, models: ["fixture/other"], model: null, thinking: null },
-    chats: {
-      ...before.chats,
-      "999999": {
-        ...before.chats["999999"],
-        models: ["fixture/other"],
-        model: null,
-        thinking: null,
-      },
-    },
+    model: null,
+    thinking: "off",
   })
   expect(state.writes.map((write) => write.path)).toEqual(["settings"])
 })
@@ -298,7 +285,7 @@ test("authentication check reports local credential availability without grantin
   expect(state.writes.map((entry) => entry.path)).toEqual(["providers/fixture/test"])
 })
 
-test("credentials, one-model availability and inline shared default have separate writes", async ({
+test("credentials save separately; one review saves the allowed list, bot model and thinking", async ({
   page,
 }) => {
   const state = await fixture(page)
@@ -310,59 +297,64 @@ test("credentials, one-model availability and inline shared default have separat
   await expect(page.getByRole("button", { name: "Model: Other", exact: true })).toBeVisible()
   expect(state.writes.map((write) => write.path)).toEqual(["providers/fixture/credential"])
   expect(state.policy.models).toEqual(["fixture/test"])
-  await enableModel(page)
-  expect(state.policy.defaults.model).toBe("fixture/test")
-  expect(state.policy.chats).toEqual({})
-  expect(state.policy.models).toEqual(["fixture/test", "fixture/other"])
-  await stageSharedModel(page)
+  const before = structuredClone(state.policy)
+  await allowOther(page)
+  expect(state.policy).toEqual(before)
+  await stageOther(page)
   const dialog = await review(page)
   await expect(dialog).toContainText("fixture/other")
+  await expect(dialog).toContainText("Thinking level: off → high")
   await expect(dialog).not.toContainText("fixture-secret-not-real")
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
-  expect(state.policy.defaults.model).toBe("fixture/test")
-  expect(state.writes).toHaveLength(2)
+  expect(state.policy).toEqual(before)
+  expect(state.writes).toHaveLength(1)
   await review(page)
   await saveReview(page)
-  expect(state.policy.defaults.model).toBe("fixture/other")
-  expect(state.policy.defaults.models).toEqual(["fixture/test", "fixture/other"])
+  expect(state.policy).toEqual({
+    ...before,
+    models: ["fixture/test", "fixture/other"],
+    model: "fixture/other",
+    thinking: "high",
+  })
   expect(state.writes.map((write) => write.path)).toEqual([
     "providers/fixture/credential",
-    "settings",
     "settings",
   ])
   expect(page.url()).not.toContain("fixture-secret-not-real")
 })
 
-test("provider repair returns to chat editor and never duplicates model-use editing", async ({
+test("provider repair opens the selected model and clearing it leaves credentials and allowed models intact", async ({
   page,
 }) => {
-  const state = await fixture(page, { chat: true })
-  state.policy.chats["42"] = {
-    ...inherited,
-    enabled: true,
-    model: "fixture/test",
-    models: ["fixture/test"],
-    thinking: "off",
-    tools: [],
-  }
+  const state = await fixture(page, { configured: true })
+  state.policy.models.push("fixture/other")
+  state.policy.model = "fixture/other"
+  state.policy.thinking = "high"
+  const before = structuredClone(state.policy)
   await page.getByRole("button", { name: "Refresh settings", exact: true }).click()
-  await page.getByRole("button", { name: "Configure authentication", exact: true }).click()
-  await expect(page.getByRole("button", { name: "Back to chat 42", exact: true })).toBeVisible()
-  await chooseOther(page)
-  await enableModel(page)
-  const explicit = structuredClone(state.policy.chats)
-  await stageSharedModel(page)
+  await page.getByRole("button", { name: "Configure provider", exact: true }).click()
+  await expect(page.locator("#provider-authentication")).toBeFocused()
+  await expect(page.getByRole("button", { name: "Model: Other", exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: /Back to chat|Choose model use/ })).toHaveCount(0)
+  await page.getByRole("button", { name: "Edit bot model", exact: true }).click()
+  const clear = page.getByRole("button", { name: "Clear bot model", exact: true })
+  await clear.click()
+  await page.getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(page.getByRole("combobox", { name: "Bot model", exact: true })).toHaveText("Other")
+  await clear.click()
+  await page.getByRole("button", { name: "Clear model in draft", exact: true }).click()
+  await expect(page.getByRole("combobox", { name: "Bot model", exact: true })).toHaveText(
+    "Not configured",
+  )
+  await expect(page.getByRole("combobox", { name: "Thinking level", exact: true })).toHaveText(
+    "off",
+  )
+  expect(state.writes).toEqual([])
   await review(page)
   await saveReview(page)
-  expect(state.policy.chats).toEqual(explicit)
-  expect(state.policy.defaults.model).toBe("fixture/other")
-  await page.goBack()
-  await page.getByRole("button", { name: "Back to chat 42", exact: true }).click()
-  await expect(page.getByRole("tab", { name: "Model & Tools", exact: true })).toHaveAttribute(
-    "data-state",
-    "active",
-  )
-  expect(state.policy.chats).toEqual(explicit)
+  expect(state.policy).toEqual({ ...before, model: null, thinking: "off" })
+  expect(state.inventory.providers[0]?.configured).toBe(true)
+  expect(state.writes.map((write) => write.path)).toEqual(["settings"])
 })
 
 test("OAuth completion retains model preview; availability still does not choose model use", async ({
@@ -379,8 +371,12 @@ test("OAuth completion retains model preview; availability still does not choose
   state.login = "completed"
   await expect(page.getByRole("dialog", { name: "Connect Fixture", exact: true })).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Model: Other", exact: true })).toBeVisible()
-  await enableModel(page)
-  expect(state.policy.defaults.model).toBe("fixture/test")
+  await allowOther(page)
+  expect(state.writes.map((write) => write.path)).toEqual(["providers/fixture/oauth"])
+  await review(page)
+  await saveReview(page)
+  expect(state.policy.model).toBe("fixture/test")
+  expect(state.policy.models).toEqual(["fixture/test", "fixture/other"])
   expect(state.writes.map((write) => write.path)).toEqual(["providers/fixture/oauth", "settings"])
 })
 
@@ -390,8 +386,8 @@ test("conflicts retain inline model drafts and failed application is not failed 
   const state = await fixture(page, { configured: true })
   await enterProviderDetail(page)
   await chooseOther(page)
-  await enableModel(page)
-  await stageSharedModel(page)
+  await allowOther(page)
+  await stageOther(page)
   await review(page)
   state.conflict = true
   await page
@@ -402,7 +398,8 @@ test("conflicts retain inline model drafts and failed application is not failed 
   await expect(
     page.getByRole("button", { name: "Review and save changes", exact: true }),
   ).toBeVisible()
-  expect(state.policy.defaults.model).toBe("fixture/test")
+  expect(state.policy.model).toBe("fixture/test")
+  expect(state.policy.models).toEqual(["fixture/test"])
   state.conflict = false
   state.failApply = true
   await reviewPolicyRecovery(page)
@@ -411,7 +408,9 @@ test("conflicts retain inline model drafts and failed application is not failed 
     .getByRole("button", { name: "Save changes", exact: true })
     .click()
   await expect(page.locator("#save-status")).toContainText("Saved, but application failed")
-  expect(state.policy.defaults.model).toBe("fixture/other")
+  expect(state.policy.model).toBe("fixture/other")
+  expect(state.policy.models).toEqual(["fixture/test", "fixture/other"])
+  expect(state.policy.thinking).toBe("high")
 })
 
 test("credential failure retains input for retry; cancellation and expiry clear sensitive inputs", async ({
@@ -448,7 +447,7 @@ test("OAuth cancellation and history retain preview without extra policy writes"
   const state = await fixture(page, { oauth: true })
   await enterProviderDetail(page)
   await chooseOther(page)
-  await navigate(page, "Defaults")
+  await navigate(page, "Tool permissions")
   await page.goBack()
   await expect(page.getByRole("button", { name: "Model: Other", exact: true })).toBeVisible()
   await openAuthentication(page)
@@ -464,42 +463,59 @@ test("OAuth cancellation and history retain preview without extra policy writes"
   expect(state.inventory.providers[0]?.configured).toBe(false)
 })
 
-test("chat authentication repair carries its model rather than the shared default", async ({
+test("first setup on a narrow screen works by keyboard and does not infer a model from credentials", async ({
   page,
 }) => {
-  const state = await fixture(page, { chat: true })
-  state.policy.models.push("fixture/other")
-  state.policy.chats["42"] = {
-    ...inherited,
-    enabled: true,
-    model: "fixture/other",
-    models: ["fixture/other"],
-    thinking: "off",
-  }
+  await page.setViewportSize({ width: 375, height: 800 })
+  const state = await fixture(page, { configured: true })
+  state.policy.models = []
+  state.policy.model = null
   await page.getByRole("button", { name: "Refresh settings", exact: true }).click()
-  await page.getByRole("button", { name: "Configure authentication", exact: true }).click()
-  await expect(page.getByRole("button", { name: "Model: Other", exact: true })).toBeVisible()
+  const bot = page.getByRole("combobox", { name: "Bot model", exact: true })
+  await expect(bot).toHaveText("Not configured")
+  await expect(bot).toBeDisabled()
+  await enterProviderDetail(page)
+  await page.getByRole("button", { name: "Model: Choose model", exact: true }).press("Enter")
+  await page.getByRole("combobox", { name: "Search model", exact: true }).fill("Other")
+  await page.keyboard.press("Enter")
+  await allowOther(page)
+  await page.getByRole("button", { name: "Edit bot model", exact: true }).press("Enter")
+  await expect(bot).toBeFocused()
+  await expect(bot).toHaveText("Not configured")
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await bot.press("Enter")
+  await page.keyboard.press("End")
+  await page.keyboard.press("Enter")
+  await expect(bot).toHaveText("Other")
   expect(state.writes).toEqual([])
+  await review(page)
+  await saveReview(page)
+  expect(state.policy.model).toBe("fixture/other")
+  expect(state.policy.models).toEqual(["fixture/other"])
 })
 
-test("missing catalog and unsupported thinking prevent model availability saves without erasing references", async ({
+test("missing catalog and unsupported thinking prevent additions without erasing saved references", async ({
   page,
 }) => {
   const state = await fixture(page)
-  const model = state.inventory.providers[0]?.models[0]
-  if (!model) throw new Error("Missing fixture model")
-  model.thinking = []
+  const models = state.inventory.providers[0]?.models
+  if (!models) throw new Error("Missing fixture models")
+  for (const model of models) model.thinking = []
   await page.getByRole("button", { name: "Refresh settings", exact: true }).click()
+  await expect(page.getByRole("combobox", { name: "Bot model", exact: true })).toHaveText(
+    "fixture/test (unavailable)",
+  )
   await enterProviderDetail(page)
+  await chooseOther(page)
+  const add = page.getByRole("button", { name: "Add to allowed models", exact: true })
+  await expect(add).toBeDisabled()
   await expect(
-    page.getByRole("button", { name: "Save model availability", exact: true }),
-  ).toBeDisabled()
-  await expect(
-    page.getByText("The selected thinking level is unavailable. Choose a supported level.", {
+    page.getByText("This model has no supported thinking levels. Choose another model.", {
       exact: true,
     }),
   ).toBeVisible()
-  state.inventory.providers[0]?.models.splice(0)
+  await page.getByRole("button", { name: "Use saved selection", exact: true }).click()
+  models.splice(0)
   await page.getByRole("button", { name: "Refresh settings", exact: true }).click()
   await expect(
     page.getByText(
@@ -513,33 +529,37 @@ test("missing catalog and unsupported thinking prevent model availability saves 
     page.getByRole("heading", { name: "Usage policy references", exact: true }),
   ).toBeVisible()
   await expect(
-    page.getByRole("button", { name: "Save model availability", exact: true }),
-  ).toHaveCount(0)
-  expect(state.policy.defaults.model).toBe("fixture/test")
+    page.getByText("Bot model: fixture/test. Allowed models from this provider: 1.", {
+      exact: true,
+    }),
+  ).toBeVisible()
+  await expect(add).toHaveCount(0)
+  expect(state.policy.model).toBe("fixture/test")
   expect(state.writes).toEqual([])
 })
 
-test("inline shared model review preserves unrelated drafts and explicit chat overrides", async ({
+test("bot model review includes unrelated tool drafts and preserves chat access", async ({
   page,
 }) => {
   const state = await fixture(page, { configured: true })
   await enterProviderDetail(page)
   await chooseOther(page)
-  await enableModel(page)
+  await allowOther(page)
   await navigate(page, "Tool permissions")
-  await page
-    .getByRole("checkbox", {
-      name: "Default chat permission for tool read_url_content",
-      exact: true,
-    })
-    .uncheck()
+  await page.getByRole("checkbox", { name: "Allow tool read_url_content", exact: true }).uncheck()
   await navigate(page, "Model providers")
-  await stageSharedModel(page)
+  await stageOther(page)
   const dialog = await review(page)
-  await expect(dialog).toContainText("Shared defaults")
-  expect(state.policy.defaults.tools).toEqual(["read_url_content"])
+  await expect(dialog).toContainText("fixture/other")
+  await expect(dialog).not.toContainText("Shared defaults")
+  expect(state.policy.tools).toEqual(["read_url_content"])
   await saveReview(page)
-  expect(state.policy.defaults.tools).toEqual([])
-  expect(state.policy.defaults.model).toBe("fixture/other")
-  expect(state.writes).toHaveLength(2)
+  expect(state.policy).toEqual({
+    ...basePolicy,
+    tools: [],
+    models: ["fixture/test", "fixture/other"],
+    model: "fixture/other",
+    thinking: "high",
+  })
+  expect(state.writes).toHaveLength(1)
 })
