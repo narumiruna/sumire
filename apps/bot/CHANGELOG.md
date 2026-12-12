@@ -1,5 +1,21 @@
 # @narumitw/sumire
 
+## 0.25.0
+
+### Minor Changes
+
+- 7e188ee: Configure one model, thinking level, and set of permissions for all active Telegram chats. Use the Chats table to approve, pause, resume, or revoke access without changing chat history.
+  
+  Before upgrading to admin schema v6, drain work and replies and back up all state together. Migration pauses approved chats that would gain permissions or change models. Review the shared settings, select a bot model if none is set, and resume only the intended chats. Older images require their matching pre-upgrade backup.
+
+### Patch Changes
+
+- a2f97dd: Show shared 3D scenes without a frame. Put scene details, view controls, and animation controls behind the information button.
+- cda5b43: Pan shared 3D scenes by dragging with the right mouse button or two fingers, or by pressing Shift and an arrow key.
+- 8c99a44: Click the middle mouse button to reset the view of a shared 3D scene. Scroll the mouse wheel to zoom as before.
+- 129a7c0: Restore the 3D worker image build by pinning Vite to a version compatible with the guest lockfile generator. Check the guest dependency install in CI.
+- 0508e6e: Update Pi to 1.10 and refresh workspace dependencies. Keep OpenTelemetry on versions compatible with Logfire and retain the existing Polymarket SDK and native curl bundle.
+
 ## 0.24.0
 
 ### Minor Changes
