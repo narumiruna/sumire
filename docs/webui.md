@@ -26,7 +26,7 @@ Old **Defaults** links open **Providers & models**. Old access and chat settings
 
 Desktop navigation starts as a slim icon rail. **Expand navigation** restores the page labels; **Collapse navigation** restores the rail. The browser saves this preference when storage is available. On narrow screens, use **Sections**.
 
-One sidebar account button shows the administrator role and ID when navigation is expanded. The compact rail and narrow header use its person icon. The same menu shows the account ID and **Sign out** at every width. First-level pages show the title and page actions without a subtitle or breadcrumb. Look for instructions and warnings next to the controls they apply to. **Refresh settings** refreshes configuration and related metadata. **Refresh records**, **Refresh chats**, and **Reload safe metadata** retain their separate read scopes. Page changes do not save settings. Editors remain mounted where needed to retain ordinary drafts; secret editors keep their existing navigation guards and clear sensitive state on expiry/sign-out.
+One sidebar account button shows the administrator role and ID when navigation is expanded. The compact rail and narrow header use its person icon. The same menu shows the account ID and **Sign out** at every width. Look for instructions and warnings next to the controls they apply to. **Refresh settings** refreshes configuration and related metadata. **Refresh records**, **Refresh chats**, and **Reload safe metadata** retain their separate read scopes. Page changes do not save settings. Editors remain mounted where needed to retain ordinary drafts; secret editors keep their existing navigation guards and clear sensitive state on expiry/sign-out.
 
 Body and input text use 16 px at the default browser size. Navigation and primary list text use 15–16 px; help and secondary metadata use 14 px. Relative text sizes support browser font enlargement. Primary controls retain at least 44 px targets. Forms use a bounded reading width; data lists use the content width. Sections put their title and necessary context before controls rather than reserving a wide explanation column. Keyboard focus remains visible above the fixed changes bar.
 
@@ -187,7 +187,7 @@ Telegram does not provide `/model`, `/provider`, `/login`, or `/thinking`. `/res
 
 ## Presentation
 
-The app uses an explicit light appearance, including when the operating system prefers dark mode. Dark mode is not supported in this presentation pass. Teal identifies links and navigation controls; destructive controls have a visible boundary. Shared panels use one border, radius, spacing, and heading rhythm. Control groups retain fieldset semantics without a border notch. Selectors use the section-aware Radix control; date fields retain native date semantics within Radix text fields.
+The WebUI uses a light background even when the operating system prefers dark mode. A forest-green highlight marks the current section in the navigation. The floral header shows the page title and, where available, the **Refresh settings** button. Destructive controls have a visible boundary. Control groups retain fieldset semantics without a border notch. Selectors use the section-aware Radix control; date fields retain native date semantics within Radix text fields.
 
 Each section has an error boundary. A malformed record shows a local error and a retry action, not a blank app. Navigation, the save bar, and other sections remain available. Retrying a display does not submit a mutation.
 

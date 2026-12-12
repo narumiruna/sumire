@@ -128,6 +128,8 @@ test("keeps consent in the hash across reload and passkey sign-in, then explicit
   const consent = page.getByRole("main")
   const approve = consent.getByRole("button", { name: "Approve access" })
   await expect(approve).toBeEnabled()
+  await expect(consent.locator(".session-garden")).toBeVisible()
+  await expect(consent.getByRole("heading", { name: "Review Issues MCP access" })).toBeVisible()
   await expect(page).toHaveURL(url)
   await expect(consent.getByText(clientName, { exact: true })).toBeVisible()
   await expect(consent.locator("dl img")).toHaveCount(0)
@@ -300,10 +302,13 @@ test("confirming same-tab consent clears discarded local flags only", async ({ p
 test("explicitly denies access and returns an OAuth denial to the local client", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 320, height: 680 })
   const state = await fixture(page)
   await page.goto(requestUrl)
   const deny = page.getByRole("button", { name: "Deny access" })
   await expect(deny).toBeVisible()
+  await expect(page.getByText(callback, { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   expect(state.decisions).toEqual([])
   await deny.click()
   await expect(page).toHaveURL(new RegExp(`^${callback}\\?.*error=access_denied$`))

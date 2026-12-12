@@ -9,11 +9,13 @@ import { LanguageSelector } from "./language-selector.js"
 import "./session-screen.css"
 
 export function SessionScreen({
+  title = t("app.title"),
   checking,
   description,
   error,
   children,
 }: {
+  title?: string
   checking?: boolean
   description?: string
   error?: string
@@ -27,7 +29,7 @@ export function SessionScreen({
         <header>
           <BrandIcon />
           <Heading as="h1" id="current-section-heading" tabIndex={-1}>
-            {t("app.title")}
+            {title}
           </Heading>
         </header>
         {description && <p>{description}</p>}

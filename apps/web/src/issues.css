@@ -309,10 +309,10 @@
   box-sizing: border-box;
   inline-size: min(38rem, calc(100% - 2rem));
   padding: 1.25rem;
-  color: var(--gray-12);
-  background: var(--color-panel-solid);
-  border: 1px solid var(--gray-7);
-  border-radius: 12px;
+  color: var(--ink);
+  background: var(--surface-main);
+  border: 1px solid var(--surface-line);
+  border-radius: 14px;
   overscroll-behavior: contain;
 }
 .issues-mcp-dialog::backdrop {
@@ -345,10 +345,23 @@
   display: grid;
   gap: 0.75rem;
   max-inline-size: 100%;
-  margin-block-end: 0;
+  margin: 0;
+  padding: 16px;
+  background: var(--garden-soft);
+  border-radius: 12px;
   overflow-wrap: anywhere;
 }
+@media (max-width: 780px) {
+  .session-page:has(.issues-mcp-details) {
+    grid-template-rows: clamp(88px, 14svh, 132px) auto 1fr;
+  }
+  .session-content:has(.issues-mcp-details) {
+    width: min(400px, 100% - 32px);
+    padding-top: 24px;
+  }
+}
 .issues-mcp-details dt {
+  color: var(--garden-deep);
   font-weight: 600;
 }
 .issues-mcp-details dd {
