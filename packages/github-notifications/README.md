@@ -5,7 +5,7 @@ Discover direct mentions of the GitHub account authenticated by `GH_TOKEN`. Retu
 ## Administration setup
 
 1. Save the encrypted **Secret** `GH_TOKEN` in **Secrets & variables** and apply it. The token must support GitHub's Notifications REST API, source reads, and comment writes. A classic PAT needs `notifications` and applicable repository permissions, such as `public_repo` or `repo`. Confirm organization restrictions with the account owner. GitHub CLI uses this same managed secret.
-2. In **GitHub mentions**, add the **GitHub usernames of mention authors**. Enter names without `@`; review and save the list. Names are normalized to lowercase. The list permits at most 1,000 unique usernames, each 1–39 ASCII letters/digits with single interior hyphens.
+2. In **GitHub mentions**, add the **GitHub usernames of mention authors**. Enter names without `@`; review and save the list.
 3. In **Providers & models**, authenticate the provider, add the model to **Allowed models**, then select the **Bot model** and a supported **Thinking level**. This selection also applies to Telegram and issue analysis. Wait for successful application.
 4. Have an allowed author directly mention the token's account on GitHub. Sumire replies there. Nonallowlisted authors are ignored without starting a model turn. An empty allowlist disables polling and replies. Telegram chat access and the bot’s tool permissions do not authorize this channel.
 
@@ -39,7 +39,7 @@ This exception applies only to the typed source pagination limit. Other failures
 
 The host owns `authorize()`, applied credentials, and the allowlist. It must bind them to trusted application state, not model arguments. Each operation uses one token; credential replacement interrupts it. A persisted mention from another account is never posted under the new account.
 
-All requests use validated paths on `https://api.github.com`, reject redirects, and have a 15-second deadline. Each response is limited to 2 MiB while streaming. One operation is limited to 120 seconds, 200 requests, and 8 MiB total response bytes. Invalid data and exceeded bounds fail closed without returning partial source lists. Errors omit upstream bodies, tokens, private URLs, and raw transport details. No CLI or environment credential fallback is used.
+The [API transport](src/api.ts) defines the request, time, and byte budgets. Invalid data and exceeded bounds fail closed without returning partial source lists. Do not add CLI or environment credential fallback.
 
 ## Bot orchestration and recovery
 

@@ -12,37 +12,13 @@ npm run build --workspace @narumitw/sumire-pi-url-reader
 pi -e ./packages/pi-url-reader
 ```
 
-The Pi manifest loads `dist/index.js` and discovers the skill under `skills/`. Pi core libraries are peer dependencies; `@narumitw/sumire-url-reader`, `ipaddr.js`, and `undici` are runtime dependencies. Browser-based fallbacks require Playwright Chromium and its system dependencies; the Sumire container provides them.
+Browser-based fallbacks require Playwright Chromium and its system dependencies; the Sumire container provides them.
 
 Pi packages execute with the current user's permissions. Review source before installation.
 
 ## Audio fallback
 
-YouTube uses captions first. When audio fallback is needed, the underlying
-URL reader uses Transformers.js 4.3.2 in a shared, serial, killable Node.js child.
-It needs native CPU ONNX dependencies, FFmpeg, and Python with pinned
-`yt-dlp[default,deno]` (including EJS and Deno), not `openai-whisper` or PyTorch.
-The production native target is Linux x86_64 with glibc and Node.js 26.
-
-The default is multilingual `Xenova/whisper-tiny`, revision
-`5332fcc35e32a33b86612b9a57a89be7906102b1`, CPU `q8`, with two inference threads.
-The backend derives a language token from model logits because Transformers.js
-4.3.2 otherwise defaults to English; it does not parse warning text. First use
-downloads weights into `XDG_CACHE_HOME/transformers`; Compose persists
-`/app/.cache/transformers` in `transformers-cache`. Registration, imports, and
-caption-only requests do not load weights. No runtime variable is added.
-
-Admission, download, decode, model loading, and inference remain within the
-3,600-second total URL deadline. Metadata and download share 300 seconds; the
-transcription budget is at most 3,000 seconds and cannot extend the total deadline.
-The 12,000-character text limit is unchanged. Cancellation stops active decode
-and inference before shared capacity is released. In the bot, Telegram audio
-uses the same slot. Separate CLI processes have their own slots. This is not a
-long-job or subtitle-delivery system and does not guarantee long-video completion
-or faster inference. See the
-[URL reader audio contract](../url-reader/README.md#yt-dlp-and-transformersjs-audio)
-for native setup, lifecycle, `model: "tiny"` and full Hub model IDs, and removal
-of the `whisperPath` constructor option.
+The underlying [URL reader audio contract](../url-reader/README.md#yt-dlp-and-transformersjs-audio) covers native setup, model selection, and migration from `whisperPath`. Audio fallback remains part of the same URL load, not a separate long-running job or subtitle service.
 
 ## Bundled skill
 
@@ -99,26 +75,11 @@ flowchart LR
 
 Use `normalizeUrlFailure(error, url?)` for user-facing failures and `sanitizeUrlAttempts(attempts)` for telemetry. Both functions are exported. Supply `url` when one abort reason can belong to several concurrent URL loads; this selects that URL's retained attempts and excludes other `LoaderError` targets.
 
-```typescript
-interface UrlFailure {
-  code: UrlFailureCode
-  attempts: readonly SafeFailureAttempt[]
-  diagnostic?: SafeFailureDiagnostic
-}
-
-interface SafeFailureAttempt {
-  loaderId: string
-  status: AttemptRecord["status"]
-  elapsedSeconds?: number
-  diagnostic?: SafeFailureDiagnostic
-}
-```
-
-`SafeFailureDiagnostic` contains only `code`, optional `phase`, `limit`, `observed`, `dependency`, and `httpStatus`. `UrlFailureCode` includes URL reader's `FailureCode` plus `invalid_url`, `unsafe_url`, `unsupported_content_type`, `response_size_limit`, and `redirect_limit`. `PublicUrlError` gives package-owned validation failures typed codes at their source. Classification uses typed exceptions and structured facts, not message fragments. For older attempt records without `diagnostic`, the sanitizer also accepts the existing bounded HTTP, TLS, and transport `errorCode` values. An explicit diagnostic remains authoritative; legacy curl transport codes do not override an unknown content-extraction diagnostic.
+See the [failure types and sanitizer](src/url-failure.ts). Use structured diagnostics, not message fragments. An explicit diagnostic remains authoritative over legacy transport codes.
 
 The normalizer keeps ordered caption and fallback attempts. Its top-level diagnostic selects a useful observed failure; whole-operation expiry and cancellation take precedence. Missing fallback configuration or a later unknown failure does not replace an earlier specific cause. Direct typed errors retain their diagnostic even without attempts. Codes distinguish caption outcomes, metadata/download/transcription failures, phase timeouts, whole-operation expiry, cancellation, confirmed media limits, missing dependencies, target HTTP errors, service HTTP errors, transport/TLS failures, configuration, and unknown failures. A target HTTP 403 does not prove that a source is private. Missing captions do not prove that the author disabled them.
 
-Safe results exclude exception messages, stderr, stack traces, URLs, local paths, arbitrary error types/codes, and unrecognized string fields. Loader IDs use the registered loader allowlist; other IDs become `unknown`. Phases and dependencies use fixed allowlists. Numeric fields must be finite, non-negative, and at most `Number.MAX_SAFE_INTEGER`; HTTP status must be an integer from 100 through 599. Invalid fields are omitted, and unknown diagnostic codes become `unknown`. Normalization visits at most 64 errors across eight aggregate levels and returns at most 32 attempts. Cyclic aggregates do not recurse. These limits also apply to malformed metadata.
+Do not add raw exception messages, stderr, URLs, or paths to user-facing diagnostics or telemetry.
 
 ## Bounds and safety
 

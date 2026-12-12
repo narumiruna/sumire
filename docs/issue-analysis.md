@@ -86,24 +86,19 @@ model turn by itself. Blocked/failed/cancelled attempts require an explicit new 
 
 ## Bounds
 
-- One model analysis executes at a time per process; at most 32 queued/running analyses.
-- At most three session attempts per issue, including blocked, cancelled and failed attempts.
-  An initial empty session is reused for the first explicit request. Subsequent attempts
-  receive separate private storage and do not reuse another attempt's transcript. Only the
-  nearest earlier clarification questions from this issue are explicitly included as data.
-- Five-minute persisted execution deadline, including provider-authentication wait. Queueing
-  and local session initialization do not start model execution. Restart does not reset
-  that deadline.
-- Four tool rounds, one Harness retry, a 60-second stream timeout, no provider/SDK retries,
-  and a requested maximum of 4,096 output tokens per model response. Providers are responsible
-  for enforcing their response limits; this is not an OS sandbox or hard memory quota.
-- Session disk-budget checks before opening and after analysis: 16 MiB per session including
-  sidecars, 512 MiB total and a bounded directory scan. These are admission/result checks,
-  not a streaming filesystem quota; an in-flight request may temporarily cross a budget.
-- Description/context/report fields are independently bounded. Analysis context is at most
-  4,000 characters; the JSON admission request is streamed with a 16 KiB body limit.
-- The detail API returns at most three validated report records. It never exposes raw native
-  entries, prompt documents, credentials, arbitrary paths or full session databases.
+See the [analysis contracts](../packages/issues/src/analysis.ts),
+[model-session settings](../apps/bot/src/issues/session.ts), and
+[worker](../apps/bot/src/issues/runtime.ts) for current limits.
+
+- Blocked, cancelled, and failed attempts count toward the limit. The first request can
+  reuse the initial empty session. Later attempts use separate private storage. Only
+  the nearest earlier clarification questions from the same issue are carried forward.
+- Queueing and session initialization do not start the execution deadline. Waiting for
+  provider authentication consumes it. Restart does not reset it.
+- Providers enforce their own response limits. Session disk-budget checks run before
+  opening and after analysis. A running request can temporarily exceed that budget.
+- The detail API does not expose raw native entries, prompt documents, credentials,
+  arbitrary paths, or full session databases.
 
 A full model queue does not discard collected feedback. If the administrator opts in to
 analysis during collection, the system records a blocked intent with the capacity reason.

@@ -36,12 +36,10 @@ DOM, URL, query, fragment, local storage, session token, or input values. It sub
 flattened final crop, not the original screenshot or editable layers. The browser decodes
 uploaded images into canvas and re-encodes them without retaining file metadata.
 
-- **Browser upload:** PNG, JPEG, or WebP, at most 8 MiB, 16 megapixels, and 8192 pixels per
-  side. The browser scales the image to at most 2000 pixels per side.
-- **Final image:** At most 2 MiB. The server independently verifies static PNG, JPEG, or WebP
-  container bytes, dimensions (4096 pixels per side and 4 megapixels), and payload bounds. It
-  enforces caller limits before PNG inflation. The existing imagegen raster validator is not
-  a complete JPEG/WebP entropy decoder.
+- **Image limits:** See [browser preprocessing](../apps/web/src/feedback-image.ts) and
+  [server validation](../apps/bot/src/admin/server.ts). The server validates the submitted
+  raster independently of the browser. The raster validator is not a complete JPEG/WebP
+  entropy decoder.
 - **Request and rate limits:** The server enforces a 3 MiB limit while streaming JSON requests.
   Collection has a per-administrator budget of 10 per minute, in addition to general
   limits.

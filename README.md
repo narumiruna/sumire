@@ -25,7 +25,7 @@ Bot-owned shared runtime resources stay at the repository root:
 - `instructions/SOUL.md`: bot persona and runtime context inserted into the template.
 - `skills/`: Bot-owned Agent Skills; package-specific Pi skills live in their owning package's `skills/` directory.
 - `.events` and `.telegramagent`: ignored runtime state.
-- `.env`: ignored credentials and startup settings; copy it from `.env.example`. Bot credentials and the required administrator ID remain bootstrap settings. The required `BOT_ADMIN_ID` configures the [administration WebUI](docs/admin-webui.md) at `http://localhost:17465`. `ADMIN_ORIGIN` selects an HTTPS origin for remote access; `ADMIN_HOST` and `ADMIN_PORT` change the backend binding. The saved SQLite policy is the only source of chat authorization; new databases deny all chats until approval. The coding sandbox uses [QEMU](docs/gondolin-sandbox.md#vm-backend). Other runtime limits remain fixed.
+- `.env`: ignored credentials and startup settings. Copy it from `.env.example`; keep bot credentials and the administrator ID in bootstrap settings. See [WebUI setup](docs/admin-webui.md#enable-passkey-login) and [sandbox backend setup](docs/gondolin-sandbox.md#vm-backend).
 
 ## TypeScript bot
 
@@ -70,20 +70,9 @@ Administrators manage service credentials and non-confidential values on **Secre
 docker compose --progress plain build sumire
 ```
 
-Docker BuildKit caches npm, pip, and apt downloads. Each workspace compiles in its own stage, so bot-only source changes reuse shared package builds, Chromium, and the audio stack. Tests and documentation are excluded from compilation inputs; skills and instructions are copied separately without recompiling TypeScript. Python remains only for pinned `yt-dlp[default,deno]`; the image does not install PyTorch or `openai-whisper`.
+Keep the same Docker builder to reuse local cache. Do not use `--no-cache` or prune the cache unless you intend a clean build. GitHub Actions layer caching does not preserve cache-mount contents. A fresh runner can still need downloads after dependency inputs change.
 
-Keep the same Docker builder to reuse local cache; avoid `--no-cache` or pruning build cache unless a clean build is intended. Container publishing exports all intermediate layers to GitHub Actions cache (`mode=max`) for reuse on later runs. GitHub Actions cache does not preserve cache-mount contents, so changed dependency inputs may still require downloads on a fresh runner.
-
-Audio uses Transformers.js 4.3.2 in one shared, serial, killable Node.js inference
-child for URL fallback and Telegram audio. The default is multilingual
-`Xenova/whisper-tiny` at revision
-`5332fcc35e32a33b86612b9a57a89be7906102b1`, CPU `q8`, with two inference threads.
-The first transcription downloads weights into `/app/.cache/transformers`,
-persisted by `transformers-cache`. Imports and caption-only requests need no
-weights. Keep the old `whisper-cache` volume for rollback; its Python weights
-cannot be reused by ONNX. No runtime variable is added. See
-[local audio operation and verification](apps/bot/README.md#local-audio-transcription)
-for limits, native platform requirements, and unverified production checks.
+Keep the old `whisper-cache` volume for rollback. ONNX cannot reuse its Python weights. See [local audio operation and verification](apps/bot/README.md#local-audio-transcription) for first-use downloads, native platform requirements, and rollout checks.
 
 See the [TypeScript app README](apps/bot/README.md) for local development, configuration, and behavior. Before upgrading existing durable conversations, read the [native Pi Durable upgrade and recovery procedure](docs/pi-durable-native-upgrade.md).
 
@@ -105,18 +94,7 @@ For an existing Husky checkout, check `git config --local --get core.hooksPath`.
 If it is `.husky/_`, run `git config --local --unset core.hooksPath` before
 `prek install`.
 
-The hooks preserve the original repository-wide sequence:
-`biome migrate --write`, `biome format --write`, then `biome check --write`.
-All three steps use the official
-[Biome hook repository](https://biomejs.dev/recipes/git-hooks/#pre-commit), which
-prek installs in an isolated environment on the first run. The repository has
-no migrate hook, so the first step overrides `biome-ci` to run
-`biome migrate --write`, with the alias `biome-migrate`. Formatting and checks
-use `biome-format` and `biome-check` without command overrides. Keep the Biome
-versions in `prek.toml` aligned with the root `package.json`.
-
-All three Biome hooks run even when no staged files match. The run stops if a
-hook fails or changes files. Review and stage any fixes, then retry the commit.
+The [Biome hooks](prek.toml) run repository-wide and use the official hook's isolated environment. Keep the Biome versions in `prek.toml` aligned with the root `package.json`. If a hook changes files, review and stage the intended fixes before retrying the commit.
 
 After Biome, the official
 [zizmor hook](https://github.com/zizmorcore/zizmor-pre-commit) checks supported
@@ -158,32 +136,9 @@ npm test --workspace @narumitw/sumire-url-reader
 
 ## CI execution
 
-CI runs quality checks and four test jobs concurrently: two complementary Vitest
-shards for the bot, the web tests, and all `packages/` tests. `fail-fast: false`
-lets every shard report its result. The existing `typescript-checks` status is an
-aggregate gate: it fails if quality checks or any test job fails, is cancelled,
-or is skipped. The separate container check builds `three-build-dependencies`
-to verify the Vite and Three.js install, and `runtime-application` to verify
-production application imports.
+See the [CI workflow](.github/workflows/ci.yml) for the test matrix and required-check gate. Shared packages build once **per runner** to avoid transferring build artifacts between jobs. More runners can reduce wall-clock time at the cost of additional runner-minutes. Compare completed Actions runs before claiming a speedup; a local run is not equivalent to a hosted runner.
 
-Each runner executes `npm run build:packages` once, building shared packages in
-local dependency order without recursively running their `prebuild` hooks. It
-ignores directories in `packages/` that do not contain a `package.json` file. It
-then runs tests/type checks or application builds with `--ignore-scripts` so
-those operations do not build the same dependencies again. This deliberately
-builds once **per runner**, not once for the entire workflow; it avoids an
-artifact-transfer dependency between otherwise independent jobs. npm download
-and Docker layer caches remain enabled. More runners may reduce wall-clock
-latency at the cost of additional runner-minutes.
-
-`npm run test:ci` validates the package build plan, workspace/shard coverage,
-local hook preservation, the required-check gate, and root-only Biome and npm
-lockfile rules. The quality job also runs the generated Polymarket API check
-that `pretest` previously supplied.
-Existing local `npm test`, `npm run typecheck`, and `npm run build` commands keep
-their normal dependency-building hooks. This CI-only change does not alter
-product behavior or require a release changeset. Compare completed Actions runs
-before claiming a measured speedup; a local sandbox is not the hosted runner.
+Use `npm run test:ci` when changing CI or repository policy. For normal local work, use the [workspace commands](#node-workspaces) and keep their dependency-building hooks enabled.
 
 ## GitHub Actions dependencies
 
@@ -201,10 +156,7 @@ For changes that should ship, including admin or shared-package changes, run
 Other workspaces keep their existing manifest versions for internal dependency
 resolution; they are not released separately.
 
-On each push to `main`, the [release workflow](.github/workflows/publish.yml)
-uses Changesets to maintain a release pull request or tag an untagged Sumire
-version. It uses the `PAT_TOKEN` repository secret for GitHub operations and
-does not publish to npm.
+Configure the `PAT_TOKEN` repository secret for the [release workflow](.github/workflows/publish.yml). Sumire releases are Git tags, not npm publications.
 
 ### Deployment
 

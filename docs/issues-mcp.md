@@ -74,10 +74,8 @@ only clients you trust with these data.
   Dynamic Client Registration, Authorization Code with S256 PKCE, and an HTTP loopback
   callback on `127.0.0.1`, `[::1]`, or `localhost` with an explicit port. Hosted callbacks,
   client secrets, and Client ID Metadata Documents are not supported.
-- Access tokens last at most one hour; each browser-approved grant lasts at most 30 days.
-  Refresh rotates the tokens and invalidates the previous access token. Reusing an already
-  used refresh token revokes the grant. Sumire stores hashes, not token values. Revoking a
-  grant does not affect the Passkey account or other grants.
+- See the [OAuth implementation](../apps/bot/src/admin/issue-mcp-oauth.ts) for token lifetimes
+  and rotation. Revoking a grant does not affect the Passkey account or other grants.
 - MCP uses stateless JSON responses. It does not open a standalone event stream or accept
   batches.
 - Public registrations and pending requests have limits.
