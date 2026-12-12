@@ -70,9 +70,9 @@ not rewrite the scheduler's historical failed or unknown result.
 
 ## API and storage bounds
 
-`repeatMinutes` is `null`, `60`, `1440`, or `10080`. `requestId` is a UUID reused for an unchanged creation retry. While the record exists, an identical retry returns that task rather than creating another; changed content or actor under the same key conflicts. The key is not an unbounded tombstone store after deletion. Normal stale mutation revisions return 409; refresh before acting again. The browser does not automatically retry writes and reuses the unchanged creation key after an ambiguous network failure.
+See the [schedule schema](../apps/bot/src/schedules/schema.ts) for input fields. Reuse the original `requestId` only for an unchanged creation retry. While the record exists, an identical retry returns that task rather than creating another; changed content or actor under the same key conflicts. The key is not an unbounded tombstone store after deletion. Normal stale mutation revisions return 409; refresh before acting again. The browser does not automatically retry writes and reuses the unchanged creation key after an ambiguous network failure.
 
-At most **100 tasks**, including completed entries, are retained; delete old entries to release space. The bounded list refreshes every five seconds only while the page is active and the document visible. The task payload is private persisted user content, like a chat transcript; do not put credentials in tasks. Audit values and new scheduler logs contain operation/receipt identifiers and outcomes, never task text or raw upstream exceptions.
+Completed tasks still count against the [storage limit](../apps/bot/src/schedules/schema.ts). Delete old entries to release space. Task text is private persisted user content, like a chat transcript. Do not put credentials in tasks.
 
 ## Verification boundaries
 

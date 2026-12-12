@@ -34,11 +34,7 @@ Only the entered prompt and fixed generation options are sent. Treat prompts and
 
 ## Limits and errors
 
-Prompts contain 1–32,000 JavaScript string units and cannot be blank. Authentication waits are bounded to 30 seconds within a 300-second total operation; an earlier caller deadline wins. Headers can take the remaining total budget because generation may precede them.
-
-Streamed JSON is bounded to the canonical Base64 length of a 32 MiB image plus 64 KiB. Decoded images are bounded to 32 MiB, 16,384 pixels per side, and 16,777,216 total pixels. Static PNG, JPEG, and WebP are supported. Animations, malformed/noncanonical Base64, damaged containers, and invalid dimensions are rejected. PNG checks include bounded raster inflation; JPEG/WebP checks are not full entropy decoding or a codec-security guarantee. These per-image bounds are not a total process memory limit.
-
-`ImagegenError.kind` distinguishes input, auth, denied, quota, timeout, cancelled, response, and transport failures. Messages do not expose upstream bodies or credential errors. A bounded token-like image request ID can be returned as metadata. Redirects are rejected. There is no generation retry or provider/model fallback.
+See the [request client](src/index.ts) for input limits, deadlines, and safe error kinds, and the [decoder](src/image.ts) for supported formats and raster limits. Headers can take the remaining total budget because generation may precede them. JPEG and WebP checks are not full entropy decoding or a codec-security guarantee. Per-image bounds are not a total process memory limit.
 
 ## Bot integration
 
@@ -61,11 +57,3 @@ To stop new generation, disable `generate_image` through the bot's existing poli
 ## License
 
 MIT. Static image validation and fixture portions are adapted from `@narumitw/pi-codex-imagegen`; its copyright notice is retained in [LICENSE](LICENSE).
-
-### Tighter raster validation budgets
-
-`decodeImage(base64, { maxBytes, maxDimension, maxPixels })` accepts optional positive integer
-limits that can only tighten its built-in ceilings. Header dimensions and pixel count are
-checked before PNG inflation; images within those limits still receive the complete existing
-container validation. For example, feedback uses 2 MiB, 4096 pixels per side and 4 megapixels.
-Omitting the options preserves the image-generation client's existing limits.

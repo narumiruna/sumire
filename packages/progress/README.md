@@ -7,9 +7,6 @@ Branch-aware multi-step progress for Pi hosts. The package registers one strict 
 
 ## Features
 
-- Registers only the canonical `update_progress` tool.
-- Supports `pending`, `in_progress`, `completed`, and `blocked` steps.
-- Allows at most one active step. Describe external blockers in the step text.
 - Restores the latest valid snapshot from the active session branch.
 - Adds hidden state after compaction when the matching tool result is no longer model-visible.
 - Exports strict parsers and TypeScript types for SDK hosts.
@@ -46,9 +43,7 @@ Pi packages execute with the current user's permissions. Review third-party sour
 }
 ```
 
-Send an empty `steps` array to clear the state. The package accepts at most 50 steps, 503 grapheme clusters and 8,192 code points per step, and one `in_progress` step.
-
-Steps contain only `text` and `status`; `reason` is not accepted. When restoring version 1 results, the parser merges each blocked reason into its step text as `text — reason`.
+Send an empty `steps` array to clear the state. Describe external blockers in the step text. See [the validator and snapshot parser](src/progress-state.ts) for bounds and legacy result handling.
 
 Successful results contain versioned details:
 
@@ -69,16 +64,6 @@ The tool uses `exposure: "model-only"`: the model can call it directly, but code
 - Calls must be direct, including when codemode is enabled; nested tool orchestration is unsupported.
 - The package reports step completion, not elapsed time or a measured percentage.
 - It does not provide a TUI widget. Host applications own presentation and delivery throttling.
-
-## Package layout
-
-```text
-packages/progress/
-├── src/                 # Extension lifecycle, validation, and state restoration
-├── tests/               # Contract and lifecycle tests
-├── package.json         # npm and Pi package manifests
-└── README.md
-```
 
 ## License
 

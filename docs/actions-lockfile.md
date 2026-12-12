@@ -3,20 +3,13 @@
 All workflows are onboarded to
 [`.github/workflows/actions.lock`](../.github/workflows/actions.lock), generated
 by the official [gh-actions-lock](https://github.com/github/gh-actions-lock)
-extension. It records exact action commits, upstream references, repository and
-owner IDs, and any transitive action dependencies discovered by the tool.
-Never edit the lockfile by hand.
+extension. Never edit the lockfile by hand.
 
 ## Update workflow dependencies
 
-Install the same extension version used by CI with an authenticated GitHub CLI:
-
-```bash
-gh extension install github/gh-actions-lock --pin v0.5.1
-```
-
-If the extension is already installed, check `gh actions-lock --version` and
-explicitly upgrade or reinstall it when changing the version used by CI.
+Use an authenticated GitHub CLI and install the verifier version pinned in the
+[CI workflow](../.github/workflows/verify-lockfile.yml). If the extension is already
+installed, check `gh actions-lock --version` and reinstall if necessary.
 
 After adding or deleting a workflow, or changing any `uses:` reference, run from
 the repository root:

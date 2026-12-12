@@ -408,11 +408,7 @@ If polling warnings continue, check the container's outbound HTTPS connection to
 
 ## Telegram attachment download retries
 
-Current and replied images, on-demand channel images (`read_image`), documents, and audio use the same bounded download helper. If a transport error has a structured `code` of `ECONNRESET`, the helper waits **250 ms** and retries once. Each attempt includes Telegram `getFile`, media fetch, and body reading; these phases share a maximum of **two complete attempts**. Native `cause` and grammY `HttpError.error` wrappers are inspected without matching error text. Cyclic or excessively deep wrappers are not retried.
-
-Both attempts and the retry wait share the original **60-second total deadline** and caller abort signal. The deadline does not restart. Each attempt checks metadata, Content-Length, and actual streamed bytes against the existing file-size limit. Partial bytes are discarded and response readers are released before another attempt. A retry can transfer the file again, but it cannot join bytes from different attempts or bypass a size limit. Redirects remain disabled.
-
-Aborts, timeouts, other network codes, Telegram API errors, HTTP responses (including `429` and `5xx`), missing paths, empty bodies, and oversized files are not retried. Exhaustion uses the existing error response. No model request, image-generation call, transcription/conversion, or outgoing Telegram message is repeated by this download policy. No new runtime setting is added. The shared download span records bounded retry metadata without file IDs, URLs, or attachment content.
+The [shared download helper](src/telegram/files.ts) can repeat the file transfer within its original deadline. This is not a retry of model work, transcription, conversion, or a Telegram send. A retry can increase transferred bytes; it does not relax file-size limits.
 
 A caller abort signal stops the retry wait and download. Ordinary message `/cancel` and `/reset` retain their existing behavior: they invalidate input and suppress late errors/results rather than immediately aborting active attachment transport. Invalidated input cannot reach Pi, and main submission order is preserved. Article and group reply conversations use the independent routing described above.
 
@@ -430,7 +426,7 @@ Live verification is pending and is not part of this pull request. Automated tes
 
 `generate_image` generates one new image from a text prompt and sends it to the originating Telegram chat. Pi selects the tool from ordinary intent; there is no required command or keyword route.
 
-**Experimental:** The fixed endpoint is `https://chatgpt.com/backend-api/codex/images/generations`, using `gpt-image-2` with automatic quality/size and an opaque background. This is an internal ChatGPT endpoint, not the public OpenAI Images API. Account entitlement and live delivery require controlled verification; offline tests do not establish access.
+**Experimental:** The [image client](../../packages/imagegen/README.md) uses an internal ChatGPT endpoint, not the public OpenAI Images API. Account entitlement and live delivery require controlled verification; offline tests do not establish access.
 
 ### Setup and permissions
 

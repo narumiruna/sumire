@@ -11,7 +11,6 @@ Sign in to the administration Web UI with a Passkey. Use the **Secrets** tab for
   - If you enable `read_variable` in **Tool permissions**, every approved, unpaused chat can read every variable in this installation. Returned values can remain in durable conversation history.
   - Values are untrusted data, not instructions or executable configuration. They do not change `process.env`, shell configuration, or bot runtime limits.
 - Names must not contain sensitive values.
-- The installation supports at most 256 entries and 8 KiB of UTF-8 per value. Empty variables are valid; empty secrets are not. Values retain whitespace and are not expanded.
 - Names are unique across kinds. To convert a secret into a public variable, delete the secret and explicitly create a variable after reviewing the disclosure warning.
 - `BOT_TOKEN`, `BOT_ADMIN_ID`, `LOGFIRE_TOKEN`, `SENTRY_DSN`, `ADMIN_*`, and `ENCRYPTION_KEY` remain host bootstrap settings. Model-provider authentication stays in Pi's existing credential store.
 
@@ -227,10 +226,8 @@ Names are stored in lowercase; duplicates are rejected regardless of case. The p
 
 - The worker checks each mention source's author and direct `@account` address. Repository ownership and the latest comment author do not authorize an earlier source.
 - Supported sources are issue/PR bodies, issue/PR comments, submitted PR reviews, and inline review comments. Inline comments receive a reply in their review thread; other sources receive an issue/PR comment. Discussions, commit comments, team mentions, assignments, subscriptions, and review requests do not trigger replies.
-- An enabled poll resolves the managed GitHub credential before reading notifications. Expiring OAuth credentials use the existing refresh process without Telegram shell activity. Applied settings and the author allowlist are checked before refresh and again before polling. An empty allowlist causes no refresh request.
 - Downtime can delay replies. A scan advances its account checkpoint only after it completes; older historical mentions are not replayed. See [polling and recovery](../packages/github-notifications/README.md#bot-orchestration-and-recovery) for scan continuation and [API bounds](../packages/github-notifications/README.md#api) for request limits.
 - Discovery skips a whole thread if its source list exceeds the page limit. This exception applies only to source pagination; other failures stop the scan. The worker logs a warning without source data. Investigate oversized histories: skipped mentions are not replayed. If the worker cannot finish checking for a previous reply, it retains the saved response without posting.
-- The worker does not mark notifications read, change subscriptions, or follow upstream pagination URLs.
 - Keep `.telegramagent/github/`, including mention transcripts and delivery state, with the application's persistent state.
 - Pi Durable owns generation, retries, and transcript persistence. The channel uses no shell, file, MCP, or publication tools. The model receives the allowed mention's title, body, author, repository, and URL; it cannot inspect code or follow links.
 - Generated replies are saved before delivery. A hidden source marker permits duplicate checks after restart or an uncertain POST result. Issue/PR body identity uses body content, not the issue activity timestamp. Marker checks for body replies scan the bounded comment history without an activity-time cutoff. A body or author change prevents delivery of an old answer.

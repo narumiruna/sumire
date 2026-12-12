@@ -10,5 +10,4 @@ npm run changeset
 Select only `@narumitw/sumire`, choose a SemVer bump for the product change,
 and summarize what changed. Omit the changeset when no release is needed.
 
-The [release workflow](../.github/workflows/publish.yml) maintains the release
-pull request and tags the merged Sumire version. It does not publish to npm.
+See [release and deployment setup](../README.md#package-releases).

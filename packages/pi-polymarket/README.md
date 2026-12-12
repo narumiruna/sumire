@@ -1,10 +1,8 @@
 # Pi Polymarket
 
-Pi tools backed by
-[`@polymarket/client`](https://github.com/Polymarket/ts-sdk/tree/main/packages/client)
-**0.20.1**. Requires Node.js 26 or newer.
-
-The package exposes all **125 action methods** of the published default client. It does not execute model-supplied code. Public queries work without a wallet. Trading requires an authenticated client supplied by the host.
+Pi tools backed by the official
+[`@polymarket/client`](https://github.com/Polymarket/ts-sdk/tree/main/packages/client).
+Public queries work without a wallet. Trading requires an authenticated client supplied by the host.
 
 ## Load the public extension
 
