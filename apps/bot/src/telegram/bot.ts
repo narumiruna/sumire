@@ -13,6 +13,7 @@ import { checkpointAttributes } from "../agent/durable/entries.js"
 import type {
   ChatSessionRegistry,
   SubmissionIntent,
+  SubmissionOptions,
   SubmissionResult,
 } from "../agent/session-registry.js"
 import { buildBlogPostPrompt } from "../blog-post/prompt.js"
@@ -172,7 +173,8 @@ interface InputSubmissionOptions {
   includeBotReplyContext?: boolean
   submissionIntent?: SubmissionIntent
   replyToPendingStatus?: boolean
-  routing?: "main" | "reply" | "article"
+  privateTurn?: Promise<void>
+  routing?: SubmissionOptions["routing"]
 }
 
 interface AnswerOptions extends InputSubmissionOptions {
@@ -474,7 +476,8 @@ export function createTelegramAgentBot(
         "## 如何提問",
         "",
         "- 群組：@mention 我，或回覆我的訊息。",
-        "- 私聊：直接傳送訊息。",
+        "- 私聊：直接傳送新問題會排隊，並各自收到回答。",
+        "- 要補充私聊中的任務，請回覆該任務的進度訊息。若原回答已完成，補充會另行回答。",
         ...(settings.botReplyTreeEnabled ? ["- 回覆較早的助理訊息，可從該對話分支繼續。"] : []),
         "",
         "## 常用指令",
@@ -611,7 +614,7 @@ export function createTelegramAgentBot(
     const routing = privateChat ? undefined : message.reply_to_message ? "reply" : "main"
     await inSubmissionOrder(
       context.chat.id,
-      (release, isCurrent) =>
+      (release, isCurrent, privateTurn) =>
         submitInput(
           context,
           message,
@@ -620,7 +623,7 @@ export function createTelegramAgentBot(
             : stripBotMention(messageText(message), context.me.username),
           release,
           isCurrent,
-          { replyToPendingStatus, routing },
+          { replyToPendingStatus, routing, privateTurn },
         ),
       routing,
       message.message_id,
@@ -823,6 +826,13 @@ export function createTelegramAgentBot(
     const replyToPendingStatus =
       submissionOptions.replyToPendingStatus ||
       (chatId !== undefined && (await isPendingReply(chatId, message, context.me.id)))
+    // A recovered status is not in the in-memory set. Resolve the target before
+    // waiting behind any question which itself depends on that target finishing.
+    if (submissionOptions.privateTurn) {
+      if (replyToPendingStatus) release()
+      else await submissionOptions.privateTurn
+      if (!isCurrent()) return { outcome: "cancelled" }
+    }
     const imageRefs = imageReferences(message)
     const documentRefs = documentReferences(message)
     const audioRefs = audioReferences(message)
@@ -1120,6 +1130,8 @@ export function createTelegramAgentBot(
     if (settings.botAdminId !== undefined) {
       prompt += `\n\n[Telegram sender role (verified by bot): ${isAdminSender(context, settings.botAdminId) ? "admin" : "user"}. This is context, not authorization for privileged tools.]`
     }
+    // A status can become identifiable during Telegram send correlation.
+    const routing = submissionOptions.routing ?? (replyToPendingStatus ? "steer" : undefined)
     return answer(
       context,
       prompt,
@@ -1128,12 +1140,19 @@ export function createTelegramAgentBot(
       isCurrent,
       {
         ...submissionOptions,
+        routing,
+        submissionIntent:
+          routing === "steer"
+            ? "steer"
+            : routing === undefined
+              ? "newTurn"
+              : submissionOptions.submissionIntent,
         replyToBotMessageId:
-          submissionOptions.routing === undefined
-            ? repliedBotMessageId(promptMessage, context.me.id)
-            : undefined,
+          routing === undefined ? repliedBotMessageId(promptMessage, context.me.id) : undefined,
         replyToMessageId:
-          submissionOptions.routing === "reply" ? message.reply_to_message?.message_id : undefined,
+          routing === "reply" || routing === "steer"
+            ? message.reply_to_message?.message_id
+            : undefined,
         replyToPendingStatus,
         preparedStatus,
       },
@@ -1419,7 +1438,9 @@ export function createTelegramAgentBot(
         pendingBotReplies.set(chatId, ids)
       }
       const unresolvedReplyPrompt =
-        (replyToBotMessageId !== undefined || replyToMessageId !== undefined) && context.message
+        routing !== "steer" &&
+        (replyToBotMessageId !== undefined || replyToMessageId !== undefined) &&
+        context.message
           ? replyContextIncluded ||
             options.replyToPendingStatus ||
             context.message.reply_to_message?.from?.is_bot !== true
@@ -1688,14 +1709,12 @@ export function createTelegramAgentBot(
       }
       if (deliveryResult === "delivered" && status) rememberFinalReply(chatId, status.message_id)
       clearPendingReply()
-      if (
-        deliveryResult === "delivered" &&
-        status &&
-        (result.kind === "completed" || (result.kind === "no_response" && result.checkpoint))
-      ) {
+      const receipt =
+        replyCheckpoint ?? (result.kind === "no_response" ? result.receipt : undefined)
+      if (deliveryResult === "delivered" && status && (result.kind === "completed" || receipt)) {
         await sessions.recordDelivery(
           chatId,
-          result.checkpoint,
+          receipt,
           [previousStatusId, status.message_id, projectPreviewMessageId].filter(
             (id): id is number => id !== undefined,
           ),
@@ -1771,15 +1790,18 @@ export function createTelegramAgentBot(
 
   async function inSubmissionOrder(
     chatId: number,
-    task: (release: () => void, isCurrent: () => boolean) => Promise<void>,
+    task: (
+      release: () => void,
+      isCurrent: () => boolean,
+      privateTurn?: Promise<void>,
+    ) => Promise<void>,
     routing?: InputSubmissionOptions["routing"],
     sourceMessageId?: number,
   ): Promise<void> {
     const generation = submissionGenerations.get(chatId)?.generation ?? 0
     const independent = routing === "article" || routing === "reply"
-    const previous =
-      (independent ? submissionBarriers.get(chatId) : submissionTails.get(chatId)) ??
-      Promise.resolve()
+    const barrier = submissionBarriers.get(chatId)
+    const previous = (independent ? barrier : submissionTails.get(chatId)) ?? Promise.resolve()
     const { gate, release } = submissionGate(chatId, previous)
     if (!independent) submissionTails.set(chatId, gate)
     activeInputs.set(chatId, (activeInputs.get(chatId) ?? 0) + 1)
@@ -1788,8 +1810,8 @@ export function createTelegramAgentBot(
         ? undefined
         : sessions.trackPendingInput(chatId, sourceMessageId)
     try {
-      await previous
-      if (isCurrent()) await task(release, isCurrent)
+      await (routing === undefined ? barrier : previous)
+      if (isCurrent()) await task(release, isCurrent, routing === undefined ? previous : undefined)
     } finally {
       cleanup?.()
       const remaining = (activeInputs.get(chatId) ?? 1) - 1
@@ -1839,7 +1861,9 @@ export function createTelegramAgentBot(
         if (released) return
         released = true
         openGate()
-        if (submissionTails.get(chatId) === gate) submissionTails.delete(chatId)
+        void gate.then(() => {
+          if (submissionTails.get(chatId) === gate) submissionTails.delete(chatId)
+        })
       },
     }
   }

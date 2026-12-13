@@ -590,6 +590,8 @@ export async function createPiSessionFactory(
               },
               followUpMode: "one-at-a-time",
               steeringMode: "one-at-a-time",
+              // Never let a correction to a failed private task leak into a later request.
+              ...(chatId > 0 ? { afterFailedRun: "withdraw" as const } : {}),
             },
             onReport: (report) =>
               logger.warn("Durable runtime report", {

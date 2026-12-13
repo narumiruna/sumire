@@ -22,6 +22,9 @@ export interface SubmissionCheckpoint extends PiReplyCheckpoint {
   requestId?: string
 }
 
+// A withdrawn input can require delivery of a failure notice without a transcript entry.
+type DeliveryReceipt = Omit<SubmissionCheckpoint, "entryId"> & { entryId?: never }
+
 export interface SessionSettlement {
   status: "done" | "unanswered"
   reason?: ReturnType<typeof durableReason>
@@ -35,7 +38,7 @@ export interface SubmissionOptions {
   sceneActor?: SceneActor & { hasReply: boolean }
   projectAdmission?: ProjectAdmission
   intent?: SubmissionIntent
-  routing?: "main" | "reply" | "article"
+  routing?: "main" | "reply" | "article" | "steer"
   replyToMessageId?: number
   replyToBotMessageId?: number
   unresolvedReplyPrompt?: string
@@ -45,10 +48,17 @@ export interface SubmissionOptions {
   isCurrent?: () => boolean
 }
 
+export type SteerOptions = Pick<
+  SubmissionOptions,
+  "images" | "sceneActor" | "projectAdmission" | "onAccepted"
+> & { onEvent?: AgentSessionEventListener }
+
 interface PendingInput {
   sourceMessageId: number
   refs: number
   settled: boolean
+  accepted: Promise<void>
+  accept(): void
   done: Promise<{ input?: SubmissionCheckpoint; answer?: SubmissionCheckpoint } | undefined>
   resolve(value: { input?: SubmissionCheckpoint; answer?: SubmissionCheckpoint } | undefined): void
 }
@@ -67,6 +77,7 @@ export type SubmissionResult =
       kind: "no_response"
       text: string
       checkpoint?: SubmissionCheckpoint
+      receipt?: DeliveryReceipt
       settlement?: SessionSettlement
     }
   | { kind: "steered"; text: string }
@@ -84,6 +95,12 @@ export interface SessionHandle {
   createConversation?(checkpoint?: string, purpose?: "article" | "reply"): Promise<SessionHandle>
   resolvePendingReply?(messageId: number): Promise<string | undefined>
   hasPendingStatus?(messageId: number): Promise<boolean>
+  steerPending?(
+    messageId: number,
+    prompt: string,
+    delivery: ResponseDelivery,
+    options: SteerOptions,
+  ): Promise<SessionAnswer | undefined>
   getCheckpoint(): string | null
   hasCheckpoint(id: string): Promise<boolean>
   recentPassiveContext(): string[]
@@ -93,6 +110,7 @@ export interface SessionHandle {
     options?: {
       images?: ImageContent[]
       onAccepted?: () => void
+      waitForTurn?: () => Promise<void>
       delivery?: ResponseDelivery
       sceneAdmission?: SceneAdmission
       projectAdmission?: ProjectAdmission
@@ -248,6 +266,10 @@ export class ChatSessionRegistry {
     this.#pendingInputs.set(chatId, aliases)
     let pending = aliases.get(sourceMessageId)
     if (!pending) {
+      let accept!: () => void
+      const accepted = new Promise<void>((finish) => {
+        accept = finish
+      })
       let resolve!: PendingInput["resolve"]
       const done = new Promise<Awaited<PendingInput["done"]>>((finish) => {
         resolve = finish
@@ -256,10 +278,13 @@ export class ChatSessionRegistry {
         sourceMessageId,
         refs: 0,
         settled: false,
+        accepted,
+        accept,
         done,
         resolve(value) {
           if (this.settled) return
           this.settled = true
+          accept()
           resolve(value)
         },
       }
@@ -305,7 +330,14 @@ export class ChatSessionRegistry {
     try {
       await previous
       this.#assertCurrentGeneration(chatId, generation)
-      return await this.#submit(chatId, prompt, options)
+      if (!pending) return await this.#submit(chatId, prompt, options)
+      return await this.#submit(chatId, prompt, {
+        ...options,
+        onAccepted: () => {
+          pending.accept()
+          options.onAccepted?.()
+        },
+      })
     } finally {
       pending?.resolve(undefined)
       releaseInput()
@@ -333,14 +365,37 @@ export class ChatSessionRegistry {
     assertCurrent()
     let session = owner
     let restoredCheckpoint: string | undefined
-    if (options.routing === "article" || options.routing === "reply") {
+    if (options.routing === "steer") {
+      const { replyToMessageId, delivery } = options
+      if (replyToMessageId === undefined || !delivery) throw new Error("Missing steer target")
+      // A visible status can precede input admission, e.g. while loading an article.
+      const source = this.#pendingInputs.get(chatId)?.get(replyToMessageId)
+      await source?.accepted
+      assertCurrent()
+      const answer = await owner.steerPending?.(
+        source?.sourceMessageId ?? replyToMessageId,
+        prompt,
+        delivery,
+        { ...options, onEvent: this.#submissionListener(chatId, owner.sessionId, options) },
+      )
+      assertCurrent()
+      if (answer) return this.#finishAnswer(chatId, owner, options, generation, answer)
+    }
+    const independent = options.routing !== undefined && options.routing !== "main"
+    if (independent) {
       if (!owner.createConversation) throw new Error("Independent conversations are unavailable")
       const target =
-        options.routing === "reply"
+        options.routing !== "article"
           ? await this.#resolveReplyTarget(chatId, owner, options.replyToMessageId, assertCurrent)
           : undefined
       assertCurrent()
-      session = await owner.createConversation(target?.entryId, options.routing)
+      if (options.routing === "steer" && !target) {
+        return { kind: "no_response", text: "找不到原任務的回答，請重新傳送完整問題。" }
+      }
+      session = await owner.createConversation(
+        target?.entryId,
+        options.routing === "article" ? "article" : "reply",
+      )
       restoredCheckpoint = target?.entryId
     } else if (!options.routing) {
       restoredCheckpoint = await this.#restoreReplyBranch(
@@ -354,8 +409,7 @@ export class ChatSessionRegistry {
     assertCurrent()
     const restoredBranch = restoredCheckpoint !== undefined
     const actor = options.sceneActor
-    const replyId =
-      options.routing === "reply" ? options.replyToMessageId : options.replyToBotMessageId
+    const replyId = options.replyToMessageId ?? options.replyToBotMessageId
     const sceneAdmission: SceneAdmission | undefined =
       actor && options.delivery && options.routing !== "article"
         ? {
@@ -385,14 +439,23 @@ export class ChatSessionRegistry {
     const images = options.images ?? []
     const submissionPrompt =
       !restoredBranch && options.unresolvedReplyPrompt ? options.unresolvedReplyPrompt : prompt
+    let waitForTurn: (() => Promise<void>) | undefined
     if (options.routing === "main") {
       if (session.isMainStreaming ?? session.isStreaming) await session.waitForIdle()
       assertCurrent()
     } else if (!options.routing && !restoredBranch && options.intent === "newTurn") {
       const activeCapture = this.#activePromptCaptures.get(chatId)
-      if (activeCapture?.generation === generation) await activeCapture.done
-      if (!session.isIdle) await session.waitForIdle()
-      assertCurrent()
+      if (activeCapture || (session.isMainStreaming ?? session.isStreaming)) {
+        const wait = async () => {
+          if (activeCapture?.generation === generation) await activeCapture.done
+          assertCurrent()
+          if (!session.isIdle) await session.waitForIdle()
+          assertCurrent()
+        }
+        // Save the private delivery before waiting, not only after the previous answer.
+        if (options.delivery) waitForTurn = wait
+        else await wait()
+      }
     } else if (
       !options.routing &&
       !restoredBranch &&
@@ -410,26 +473,9 @@ export class ChatSessionRegistry {
     }
 
     assertCurrent()
-    const notifyProgress = options.onProgress
-      ? progressListener(options.onProgress, this.logger)
-      : undefined
+    const notify = this.#submissionListener(chatId, session.sessionId, options)
     const unsubscribe = session.subscribe((event) => {
-      notifyProgress?.(event)
-      if (options.onActivity) {
-        const activity = submissionActivity(event)
-        if (activity) {
-          try {
-            options.onActivity(activity, "toolName" in event ? event.toolName : undefined)
-          } catch (error) {
-            this.logger.warn("Activity listener failed", {
-              "event.name": "pi.activity.listener_failed",
-              "telegram.chat_id": chatId,
-              "pi.session_id": session.sessionId,
-              error,
-            })
-          }
-        }
-      }
+      if (!waitForTurn) notify(event)
     })
     let finishCapture = () => {}
     const capture = {
@@ -438,7 +484,6 @@ export class ChatSessionRegistry {
         finishCapture = resolve
       }),
     }
-    const independent = options.routing === "article" || options.routing === "reply"
     if (!independent) this.#activePromptCaptures.set(chatId, capture)
     try {
       const answer = await session.prompt(submissionPrompt, {
@@ -457,94 +502,135 @@ export class ChatSessionRegistry {
               },
             }
           : {}),
-        onAccepted: options.onAccepted,
-      })
-      const text = answer.text
-      const entryId = answer.entryId ?? answer.inputEntryId
-      const checkpoint = (id: string): SubmissionCheckpoint => ({
-        sessionId: session.sessionId,
-        entryId: id,
-        generation,
-        ...(answer.requestId ? { requestId: answer.requestId } : {}),
-      })
-      const source = options.delivery?.sourceMessageId
-      if (source !== undefined) {
-        if (
-          answer.inputEntryId &&
-          this.#replyTreeEnabled &&
-          (this.#generations.get(chatId) ?? 0) === generation &&
-          this.#sessions.get(chatId) === owner &&
-          options.isCurrent?.() !== false
-        ) {
-          try {
-            await this.#replyIndex.record(chatId, [source], checkpoint(answer.inputEntryId))
-          } catch (error) {
-            this.logger.warn("Could not persist Telegram input mapping", {
-              "event.name": "pi.reply_mapping.failed",
-              "telegram.chat_id": chatId,
-              error,
-            })
-          }
-        }
-        if (
-          answer.entryId &&
-          options.delivery?.statusMessageId !== undefined &&
-          this.#replyTreeEnabled &&
-          (this.#generations.get(chatId) ?? 0) === generation
-        ) {
-          try {
-            await this.#replyIndex.record(
-              chatId,
-              [options.delivery.statusMessageId],
-              checkpoint(answer.entryId),
-            )
-          } catch (error) {
-            this.logger.warn("Could not persist Telegram status mapping", {
-              "event.name": "pi.reply_mapping.failed",
-              "telegram.chat_id": chatId,
-              error,
-            })
-          }
-        }
-        this.#pendingInputs
-          .get(chatId)
-          ?.get(source)
-          ?.resolve({
-            ...(answer.inputEntryId ? { input: checkpoint(answer.inputEntryId) } : {}),
-            ...(answer.entryId ? { answer: checkpoint(answer.entryId) } : {}),
-          })
-      }
-      return {
-        kind: text || answer.media?.length || answer.projectPreview ? "completed" : "no_response",
-        text:
-          text ||
-          (answer.media?.length
-            ? ""
-            : answer.projectPreview
-              ? "Three.js 預覽已完成。"
-              : NO_RESPONSE_TEXT),
-        ...(answer.projectPreview ? { projectPreview: answer.projectPreview } : {}),
-        ...(answer.settlement ? { settlement: answer.settlement } : {}),
-        ...(answer.media?.length
-          ? { media: answer.media, textMessageIds: answer.textMessageIds ?? [] }
-          : {}),
-        ...(entryId && (text || answer.requestId)
-          ? {
-              checkpoint: {
-                sessionId: session.sessionId,
-                entryId,
-                generation,
-                ...(answer.requestId ? { requestId: answer.requestId } : {}),
-              },
+        ...(waitForTurn ? { waitForTurn } : {}),
+        onAccepted: waitForTurn
+          ? () => {
+              waitForTurn = undefined
+              options.onAccepted?.()
             }
-          : {}),
-      }
+          : options.onAccepted,
+      })
+      return await this.#finishAnswer(chatId, owner, options, generation, answer)
     } finally {
       unsubscribe()
       if (this.#activePromptCaptures.get(chatId) === capture) {
         this.#activePromptCaptures.delete(chatId)
       }
       finishCapture()
+    }
+  }
+
+  #submissionListener(
+    chatId: number,
+    sessionId: string,
+    options: SubmissionOptions,
+  ): AgentSessionEventListener {
+    const notifyProgress = options.onProgress
+      ? progressListener(options.onProgress, this.logger)
+      : undefined
+    return (event) => {
+      notifyProgress?.(event)
+      if (!options.onActivity) return
+      const activity = submissionActivity(event)
+      if (!activity) return
+      try {
+        options.onActivity(activity, "toolName" in event ? event.toolName : undefined)
+      } catch (error) {
+        this.logger.warn("Activity listener failed", {
+          "event.name": "pi.activity.listener_failed",
+          "telegram.chat_id": chatId,
+          "pi.session_id": sessionId,
+          error,
+        })
+      }
+    }
+  }
+
+  async #finishAnswer(
+    chatId: number,
+    owner: SessionHandle,
+    options: SubmissionOptions,
+    generation: number,
+    answer: SessionAnswer,
+  ): Promise<SubmissionResult> {
+    const text = answer.text
+    const entryId = answer.entryId ?? answer.inputEntryId
+    const checkpoint = (id: string): SubmissionCheckpoint => ({
+      sessionId: owner.sessionId,
+      entryId: id,
+      generation,
+      ...(answer.requestId ? { requestId: answer.requestId } : {}),
+    })
+    const source = options.delivery?.sourceMessageId
+    if (source !== undefined) {
+      if (
+        answer.inputEntryId &&
+        this.#replyTreeEnabled &&
+        (this.#generations.get(chatId) ?? 0) === generation &&
+        this.#sessions.get(chatId) === owner &&
+        options.isCurrent?.() !== false
+      ) {
+        try {
+          await this.#replyIndex.record(chatId, [source], checkpoint(answer.inputEntryId))
+        } catch (error) {
+          this.logger.warn("Could not persist Telegram input mapping", {
+            "event.name": "pi.reply_mapping.failed",
+            "telegram.chat_id": chatId,
+            error,
+          })
+        }
+      }
+      if (
+        answer.entryId &&
+        options.delivery?.statusMessageId !== undefined &&
+        this.#replyTreeEnabled &&
+        (this.#generations.get(chatId) ?? 0) === generation
+      ) {
+        try {
+          await this.#replyIndex.record(
+            chatId,
+            [options.delivery.statusMessageId],
+            checkpoint(answer.entryId),
+          )
+        } catch (error) {
+          this.logger.warn("Could not persist Telegram status mapping", {
+            "event.name": "pi.reply_mapping.failed",
+            "telegram.chat_id": chatId,
+            error,
+          })
+        }
+      }
+      this.#pendingInputs
+        .get(chatId)
+        ?.get(source)
+        ?.resolve({
+          ...(answer.inputEntryId ? { input: checkpoint(answer.inputEntryId) } : {}),
+          ...(answer.entryId ? { answer: checkpoint(answer.entryId) } : {}),
+        })
+    }
+    if (!entryId && answer.requestId && answer.settlement?.status === "unanswered") {
+      return {
+        kind: "no_response",
+        text: "無法處理這則訊息，請重新傳送完整問題。",
+        settlement: answer.settlement,
+        receipt: { sessionId: owner.sessionId, generation, requestId: answer.requestId },
+      }
+    }
+    return {
+      kind: text || answer.media?.length || answer.projectPreview ? "completed" : "no_response",
+      text:
+        text ||
+        (answer.media?.length
+          ? ""
+          : answer.projectPreview
+            ? "Three.js 預覽已完成。"
+            : NO_RESPONSE_TEXT),
+      ...(answer.projectPreview ? { projectPreview: answer.projectPreview } : {}),
+      ...(answer.settlement ? { settlement: answer.settlement } : {}),
+      ...(answer.media?.length
+        ? { media: answer.media, textMessageIds: answer.textMessageIds ?? [] }
+        : {}),
+      ...(entryId && (text || answer.requestId) ? { checkpoint: checkpoint(entryId) } : {}),
     }
   }
 
@@ -579,7 +665,7 @@ export class ChatSessionRegistry {
 
   async recordDelivery(
     chatId: number,
-    checkpoint: SubmissionCheckpoint | undefined,
+    checkpoint: SubmissionCheckpoint | DeliveryReceipt | undefined,
     telegramMessageIds: readonly number[],
     acknowledge = true,
   ): Promise<void> {
@@ -592,7 +678,7 @@ export class ChatSessionRegistry {
     ) {
       return
     }
-    if (this.#replyTreeEnabled) {
+    if (this.#replyTreeEnabled && checkpoint.entryId !== undefined) {
       try {
         if (await session.hasCheckpoint(checkpoint.entryId))
           await this.#replyIndex.record(chatId, telegramMessageIds, checkpoint)
