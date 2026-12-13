@@ -96,6 +96,8 @@ export async function recoverTelegramResponses(
                     saved.sourceMessageId,
                     isCurrent,
                     projects.authorize,
+                    logger,
+                    "recovery",
                   )
                   if (previewMessageId === undefined)
                     answer.text = "Three.js 預覽已失效，請重新建置。"

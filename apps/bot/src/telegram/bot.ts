@@ -37,6 +37,7 @@ import {
 import { MarketDataOutputError } from "../market-data/format.js"
 import { MarketDataInputError, queryMarketDataMessages } from "../market-data/query.js"
 import { createMorselPublisher, MorselPublishError, type MorselPublisher } from "../morsel.js"
+import type { SceneStore } from "../scenes/store.js"
 import { ScheduleStore } from "../schedules/store.js"
 import { ScheduleWorker } from "../schedules/worker.js"
 import { assertThreeProjectAccess } from "../three-projects/access.js"
@@ -54,6 +55,7 @@ import {
   downloadTelegramImage,
   TelegramDownloadTooLargeError,
 } from "./files.js"
+import { registerCanvasWithdrawal } from "./live-canvas.js"
 import { replyMarketData } from "./market-delivery.js"
 import { deliverGeneratedResponse } from "./media-delivery.js"
 import {
@@ -104,6 +106,7 @@ interface TelegramBotDependencies {
   audioTranscriber?: AudioTranscriber
   articleUrlLoader?: PublicUrlLoader
   channelImages?: ChannelImageIndex
+  scenes?: SceneStore
   projectStore?: ThreeProjectStore
 }
 
@@ -372,6 +375,8 @@ export function createTelegramAgentBot(
     )
   })
 
+  if (dependencies.scenes)
+    registerCanvasWithdrawal(bot, dependencies.scenes, dependencies.control, logger)
   const projects = dependencies.projectStore
   const authorizeProject = (owner: ProjectOwner) =>
     assertThreeProjectAccess(dependencies.control, owner)
@@ -1276,10 +1281,18 @@ export function createTelegramAgentBot(
     const sourceMessageId = message?.message_id
     const sender = message?.from
     const sceneActor =
-      sender && !sender.is_bot && !message?.sender_chat
+      sender &&
+      !sender.is_bot &&
+      !message?.sender_chat &&
+      (!message?.is_topic_message || message.message_thread_id !== undefined)
         ? {
             userId: sender.id,
-            topicId: message?.message_thread_id ?? null,
+            // Non-forum replies also have thread IDs. Keep the attachment index scoped
+            // to that thread, but use the same forum identity as Telegram callbacks.
+            topicId: message?.is_topic_message ? (message.message_thread_id ?? null) : null,
+            ...(!message?.is_topic_message && message?.message_thread_id !== undefined
+              ? { attachmentThreadId: message.message_thread_id }
+              : {}),
             hasReply: message?.reply_to_message !== undefined,
           }
         : undefined
@@ -1597,6 +1610,7 @@ export function createTelegramAgentBot(
           sourceMessageId,
           isCurrent,
           authorizeProject,
+          logger,
         )
         if (projectPreviewMessageId === undefined) result.text = "Three.js 預覽已失效，請重新建置。"
       }

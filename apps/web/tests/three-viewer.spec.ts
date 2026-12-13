@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import type { ThreeSceneSpec } from "@narumitw/sumire-contracts/three-scenes"
 import { expect, type Locator, type Page, test } from "@playwright/test"
@@ -54,13 +55,17 @@ test.beforeAll(async () => {
   expect(files.has("/three.html")).toBe(true)
 })
 
-async function serveViewer(page: Page, currentScene: () => ThreeSceneSpec | undefined) {
+async function serveViewer(
+  page: Page,
+  currentScene: () => ThreeSceneSpec | undefined,
+  viewerOrigin = origin,
+) {
   const unexpectedRequests: string[] = []
   const dataHeaders: Record<string, string>[] = []
   await page.route("**/*", async (route) => {
     const request = route.request()
     const url = new URL(request.url())
-    if (url.origin === origin && request.method() === "GET") {
+    if (url.origin === viewerOrigin && request.method() === "GET") {
       if (url.pathname === `${scenePath}/data`) {
         dataHeaders.push(await request.allHeaders())
         const scene = currentScene()
@@ -392,6 +397,209 @@ test("captures the Fuji terrain with its ridges and snow line", async ({ page },
   await expect(canvas).toBeVisible()
   await canvas.screenshot({ path: testInfo.outputPath("mount-fuji.png"), scale: "css" })
   expect(unexpectedRequests).toEqual([])
+})
+
+test("two anonymous viewers follow live stages, recover and stop on withdrawal", async ({
+  page: desktop,
+  browser,
+}, testInfo) => {
+  test.setTimeout(60_000)
+  const mobileContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    deviceScaleFactor: 2,
+  })
+  const mobile = await mobileContext.newPage()
+  await desktop.setViewportSize({ width: 960, height: 640 })
+  const viewers = [desktop, mobile]
+  const viewerOrigin = "https://viewer.example"
+  const url = viewerOrigin + scenePath
+  const published = `https://${"ab".repeat(16)}.viewer.example/`
+  let revision = 1
+  let projectUrl: string | undefined
+  let offline = false
+  let withdrawn = false
+  const base: ThreeSceneSpec["objects"][number] = {
+    shape: "cylinder",
+    position: [0, -0.3, 0],
+    size: [6, 0.6, 6],
+    color: "#779557",
+  }
+  const trunk: ThreeSceneSpec["objects"][number] = {
+    shape: "box",
+    position: [2, 1.1, 1.3],
+    size: [0.5, 2.2, 0.5],
+    color: "#795239",
+    spin: { axis: "y", speed: 1 },
+  }
+  let stage: ThreeSceneSpec = {
+    ...cabin,
+    title: "Foundation",
+    description: "A building site",
+    objects: [base, trunk],
+  }
+  const requests = new Map<Page, string[]>()
+  const unexpected: string[] = []
+  const start = performance.now()
+  const timeline: { stage: string; elapsedMs: number }[] = []
+  async function visit(page: Page) {
+    const { unexpectedRequests } = await serveViewer(page, () => undefined, viewerOrigin)
+    const calls: string[] = []
+    requests.set(page, calls)
+    await page.route(`${url}/*`, async (route) => {
+      const request = route.request()
+      const endpoint = request.url().slice(url.length)
+      calls.push(endpoint)
+      if (request.method() !== "GET" || (await request.headerValue("cookie")))
+        unexpected.push(endpoint)
+      if (withdrawn) return route.fulfill({ status: 404 })
+      if (offline) return route.abort("internetdisconnected")
+      if (endpoint === "/live") return route.fulfill({ json: { revision, projectUrl } })
+      if (endpoint !== "/data") unexpected.push(endpoint)
+      return route.fulfill({
+        json: stage,
+        headers: { "X-Sumire-Live": "1", "X-Sumire-Revision": String(revision) },
+      })
+    })
+    await page.goto(url)
+    return unexpectedRequests
+  }
+
+  async function frames(name: string) {
+    const images = await Promise.all(
+      viewers.map(async (page) => {
+        await expect(page).toHaveTitle(`${stage.title} | Sumire`, { timeout: 10_000 })
+        const canvas = page.locator("canvas")
+        await expect(canvas).toBeVisible()
+        expect(await canvas.boundingBox()).toEqual({ x: 0, y: 0, ...page.viewportSize() })
+        expect(page.url()).toBe(url)
+        return sceneFrame(
+          canvas,
+          testInfo.outputPath(`${page === mobile ? "mobile" : "desktop"}-${name}.png`),
+        )
+      }),
+    )
+    timeline.push({ stage: name, elapsedMs: Math.round(performance.now() - start) })
+    return images
+  }
+
+  try {
+    const otherRequests = await Promise.all(viewers.map(visit))
+    await Promise.all(
+      viewers.map(async (page) => {
+        await page.locator("#scene-info-button").click()
+        await page.getByRole("button", { name: "Pause animation" }).click()
+        await page.keyboard.press("Escape")
+        await expect(page.getByRole("link")).toHaveCount(0)
+      }),
+    )
+    const initial = await frames("initial")
+    await desktop.locator("canvas").press("ArrowLeft")
+    await desktop.keyboard.press("Shift+ArrowUp")
+    await desktop.keyboard.press("+")
+    const touch = await mobileContext.newCDPSession(mobile)
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: 140, y: 300 }],
+    })
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: 205, y: 330 }],
+    })
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    const moved = await frames("foundation")
+    for (const [i, image] of moved.entries()) expect(initial[i]?.equals(image)).toBe(false)
+
+    stage = { ...stage, title: "Outline", objects: [base, ...cabin.objects.slice(0, 2)] }
+    revision = 2
+    const outline = await frames("outline")
+    for (const [i, image] of outline.entries()) expect(moved[i]?.equals(image)).toBe(false)
+
+    // Compare the rendered area above the retry notice, not the changing notice itself.
+    const visibleScene = (page: Page) => {
+      const viewport = page.viewportSize()
+      if (!viewport) throw new Error("Missing viewport")
+      return page.screenshot({
+        scale: "css",
+        clip: { x: 0, y: 0, width: viewport.width, height: viewport.height - 100 },
+      })
+    }
+    const lastGood = await Promise.all(viewers.map(visibleScene))
+    offline = true
+    for (const page of viewers) {
+      await expect(page.getByRole("status")).toContainText("Live updates paused")
+      await expect(page.locator("canvas")).toBeVisible()
+    }
+    const interrupted = await Promise.all(viewers.map(visibleScene))
+    for (const [i, image] of interrupted.entries()) expect(lastGood[i]?.equals(image)).toBe(true)
+    await desktop.screenshot({ path: testInfo.outputPath("desktop-paused.png"), scale: "css" })
+    offline = false
+    stage = {
+      ...stage,
+      title: "Details",
+      objects: [
+        base,
+        ...cabin.objects,
+        trunk,
+        { shape: "cone", position: [2, 2.3, 1.3], size: [1.7, 2.4, 1.7], color: "#255e44" },
+      ],
+    }
+    revision = 4
+    const details = await frames("details")
+    for (const [i, image] of details.entries()) expect(outline[i]?.equals(image)).toBe(false)
+    for (const page of viewers) {
+      await expect(page.getByRole("status")).toHaveCount(0)
+      await expect(page.locator("#toggle-motion")).toHaveText("Play animation")
+      await expect(page.getByRole("link")).toHaveCount(0)
+    }
+
+    stage = {
+      ...stage,
+      title: "New authored camera",
+      camera: { position: [0, 8, -6], target: [0, 1.2, 0] },
+    }
+    revision = 5
+    const unchanged = await frames("preserved-view")
+    for (const [i, image] of unchanged.entries()) expect(details[i]?.equals(image)).toBe(true)
+
+    projectUrl = published
+    for (const page of viewers) {
+      const link = page.getByRole("link", { name: "Open full project" })
+      await expect(link).toHaveAttribute("href", published)
+      await expect(link).toHaveAttribute("rel", "noopener noreferrer")
+      await expect(page.locator("iframe")).toHaveCount(0)
+      expect(requests.get(page)?.filter((x) => x === "/data")).toHaveLength(4)
+    }
+    await mobile.screenshot({ path: testInfo.outputPath("mobile-published.png"), scale: "css" })
+    await mobile.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })),
+    )
+    const suspendedCount = requests.get(mobile)?.length
+    projectUrl = undefined
+    await expect(desktop.getByRole("link")).toHaveCount(0)
+    expect(requests.get(mobile)?.length).toBe(suspendedCount)
+    withdrawn = true
+    await mobile.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+    )
+    await expect(mobile.locator("canvas")).toBeHidden()
+    await mobile.locator("canvas").dispatchEvent("webglcontextrestored")
+    const fresh = await mobileContext.newPage()
+    await visit(fresh)
+    for (const page of [...viewers, fresh]) {
+      await expect(page.getByRole("status")).toHaveText("This scene is not available.")
+      await expect(page.locator("canvas")).toBeHidden()
+      await expect(page.locator("#full-project")).toHaveCount(0)
+      await expect(page.locator("#scene-description")).toBeEmpty()
+      await expect(page).toHaveTitle("3D scene | Sumire")
+    }
+    expect(unexpected).toEqual([])
+    expect(otherRequests.flat()).toEqual([])
+    await writeFile(testInfo.outputPath("live-stages.json"), JSON.stringify(timeline, null, 2))
+  } finally {
+    await mobileContext.close()
+  }
 })
 
 test.describe("mobile viewer", () => {

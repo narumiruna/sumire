@@ -60,6 +60,15 @@ const numericKeys = [
   "url.http_status",
   "morsel.content_chars",
   "three.duration_ms",
+  "three.revision",
+  "three.budget_ms",
+  "three.remaining_ms",
+  "three.cleanup_ms",
+  "three.requests",
+  "three.pending",
+  "three.failed",
+  "three.data_sent",
+  "three.recoveries",
   "http.status_code",
   "http.response.status_code",
   "failures",
@@ -69,6 +78,15 @@ const identifierKeys = [
   "telegram.chat_type",
   "telegram.outcome",
   "three.stage",
+  "three.step",
+  "three.reason",
+  "three.mode",
+  "three.viewport",
+  "three.protocol",
+  "three.last_step",
+  "three.cleanup_outcome",
+  "three.asset_kind",
+  "three.asset_reason",
   "pi.session_id",
   "pi.entry_id",
   "pi.tool_call_id",
@@ -129,6 +147,9 @@ const booleanKeys = [
   "pi.imagegen_permitted",
   "pi.imagegen_installed",
   "url.truncated",
+  "three.webgl",
+  "three.visible",
+  "three.paused",
 ] as const
 const numericKeySet = new Set<string>(numericKeys)
 const identifierKeySet = new Set<string>(identifierKeys)
@@ -239,7 +260,11 @@ export function projectAttributes(
   }
   for (const key of identifierKeys) {
     const value = field(details, key)
-    if (identifier(value) || toolCallIdentifier(key, value)) attributes[key] = redact(value)
+    // Three.js classifications are fixed tokens, never file names or paths.
+    if (key.startsWith("three.")) {
+      if (typeof value === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(value))
+        attributes[key] = redact(value)
+    } else if (identifier(value) || toolCallIdentifier(key, value)) attributes[key] = redact(value)
   }
   for (const key of booleanKeys) {
     const value = field(details, key)

@@ -415,6 +415,9 @@ export class ChatSessionRegistry {
         ? {
             userId: actor.userId,
             topicId: actor.topicId,
+            ...(actor.attachmentThreadId !== undefined
+              ? { attachmentThreadId: actor.attachmentThreadId }
+              : {}),
             selection:
               this.#replyTreeEnabled && replyId !== undefined
                 ? {

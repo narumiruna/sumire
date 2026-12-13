@@ -43,6 +43,178 @@ function setup(verbose = true, token: string | undefined = "write-token") {
 }
 
 describe("Three.js worker diagnostics", () => {
+  afterEach(() => vi.useRealTimers())
+
+  it.each([
+    ["desktop_frame", "draw", "page_timeout"],
+    ["desktop_idle", "resources", "page_timeout"],
+    ["desktop_idle", "state", "step_timeout"],
+    ["mobile_capture", "capture", "step_timeout"],
+    ["browser_close", "browser_close", "host_timeout"],
+  ] as const)(
+    "identifies %s / %s in both local and exported failure records",
+    async (stage, step, reason) => {
+      const { logger, client, output } = setup()
+      const failure = new ThreeProjectWorkerError("timeout")
+      await expect(
+        traceProjectWorker(logger, "call_test", new AbortController().signal, async (report) => {
+          report(stage, { step })
+          report(stage, { step, code: "timeout", reason })
+          report("render_vm_close")
+          throw failure
+        }),
+      ).rejects.toBe(failure)
+      const fields = client.warning.mock.calls.map(([, record]) => record)
+      for (const event of ["three.worker.failure", "three.worker.summary"]) {
+        expect(fields.filter((record) => record?.["event.name"] === event)).toMatchObject([
+          {
+            "three.stage": stage,
+            "three.step": step,
+            "three.reason": reason,
+            "error.code": "timeout",
+          },
+        ])
+        const lines = output()
+          .split("\n")
+          .filter((line) => line.includes(`"event.name":"${event}"`))
+        expect(lines).toHaveLength(1)
+        expect(lines[0]).toContain(`"three.step":"${step}"`)
+      }
+    },
+  )
+
+  it("bounds silent waits, preserves the first failure and times teardown independently", async () => {
+    const { logger, client, output } = setup()
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    const waits = () =>
+      client.info.mock.calls
+        .map(([, fields]) => fields)
+        .filter((entry) => entry?.["event.name"] === "three.worker.wait")
+    const failure = new ThreeProjectWorkerError("asset")
+    await expect(
+      traceProjectWorker(logger, "call_test", controller.signal, async (report) => {
+        report("desktop_frame", {
+          step: "draw",
+          viewport: "desktop",
+          webgl: true,
+          requests: 4,
+          pending: 1,
+          failed: 0,
+          budgetMs: 120_000,
+          remainingMs: 160_000,
+        })
+        expect(client.info.mock.calls[0]?.[1]).toMatchObject({
+          "event.name": "three.worker.stage.start",
+          "three.step": "draw",
+        })
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(waits()).toMatchObject([
+          { "three.duration_ms": 15_000, "three.remaining_ms": 145_000, "three.pending": 1 },
+          { "three.duration_ms": 45_000, "three.remaining_ms": 115_000, "three.webgl": true },
+        ])
+        expect(waits()[0]).not.toHaveProperty("three.visible")
+        report("desktop_frame", {
+          step: "draw",
+          viewport: "desktop",
+          code: "asset",
+          reason: "asset",
+          assetKind: "model",
+          assetReason: "not_in_manifest",
+          failed: 1,
+        })
+        expect(client.warning.mock.calls[0]?.[1]).toMatchObject({
+          "event.name": "three.worker.failure",
+        })
+        report("desktop_context_close", { step: "context_close", viewport: "desktop" })
+        await vi.advanceTimersByTimeAsync(350)
+        report("desktop_context_close", {
+          step: "context_close",
+          code: "timeout",
+          reason: "step_timeout",
+        })
+        report("browser_close")
+        await vi.advanceTimersByTimeAsync(150)
+        report("render_vm_close")
+        await vi.advanceTimersByTimeAsync(30)
+        throw failure
+      }),
+    ).rejects.toBe(failure)
+    const warnings = client.warning.mock.calls.map(([, fields]) => fields)
+    expect(warnings.filter((e) => e?.["event.name"] === "three.worker.failure")).toHaveLength(1)
+    expect(warnings.filter((e) => e?.["event.name"] === "three.worker.summary")).toMatchObject([
+      {
+        "three.step": "draw",
+        "three.viewport": "desktop",
+        "three.last_step": "render_vm_close",
+        "three.cleanup_ms": 530,
+        "three.cleanup_outcome": "error",
+        "three.duration_ms": 60_530,
+        "three.asset_kind": "model",
+        "three.asset_reason": "not_in_manifest",
+        "error.code": "asset",
+      },
+    ])
+    expect(output()).toContain('"three.asset_reason":"not_in_manifest"')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(waits()).toHaveLength(2)
+  })
+
+  it("cancels wait timers immediately, even if cleanup hangs and Logfire fails", async () => {
+    const { logger, client, output } = setup()
+    client.info.mockImplementationOnce(() => {
+      throw new Error("private-logfire")
+    })
+    vi.useFakeTimers()
+    const controller = new AbortController()
+    await expect(
+      traceProjectWorker(logger, "call_abort", controller.signal, async (report) => {
+        report("render_vm")
+        await vi.advanceTimersByTimeAsync(14_999)
+        report("desktop_idle", { step: "resources", viewport: "desktop" })
+        controller.abort(new Error("private-cancellation"))
+        await vi.advanceTimersByTimeAsync(60_000)
+        controller.signal.throwIfAborted()
+      }),
+    ).rejects.toThrow("private-cancellation")
+    expect(output()).toContain('"three.reason":"cancelled"')
+    expect(output()).not.toMatch(/private|three\.worker\.wait/u)
+  })
+
+  it("logs worker progress independently of exporter errors and projects canvas and delivery metadata", async () => {
+    const { logger, client, output } = setup()
+    const fields = {
+      "three.step": "receipt",
+      "three.revision": 3,
+      "three.mode": "retry",
+      "three.reason": "rejected",
+      "three.viewport": "mobile",
+      "three.duration_ms": 40,
+    }
+    logger.info("Delivery", { ...fields, "three.file": "private-source" })
+    logger.info("Delivery", {
+      "three.step": "private/path",
+      "three.reason": "private-document.glb",
+      "three.mode": "https://private.test/token",
+    })
+    expect(client.info.mock.calls[0]?.[1]).toMatchObject(fields)
+    expect(output() + JSON.stringify(client.info.mock.calls)).not.toContain("private")
+    const broken = () => {
+      throw new Error("private-logger")
+    }
+    await expect(
+      traceProjectWorker(
+        { ...logger, info: broken, warn: broken, span: broken },
+        "call_ok",
+        new AbortController().signal,
+        async (report) => {
+          report("images")
+          return 42
+        },
+      ),
+    ).resolves.toBe(42)
+  })
+
   it("attributes the timeout to the active stage without exporting guest output", async () => {
     const { logger, client, output } = setup()
     const spans: SpanAttributes[] = []
@@ -77,14 +249,23 @@ describe("Three.js worker diagnostics", () => {
         "error.type": "ThreeProjectWorkerError",
       },
     ])
-    expect(client.warning).toHaveBeenCalledExactlyOnceWith(
-      "{sumire_message}",
-      expect.objectContaining({
-        "three.stage": "desktop_capture",
+    expect(client.warning.mock.calls.map(([, fields]) => fields)).toMatchObject([
+      {
+        "event.name": "three.worker.failure",
+        "three.step": "desktop_capture",
+        "error.code": "timeout",
+      },
+      {
+        "event.name": "three.worker.stage",
         "three.duration_ms": expect.any(Number),
         "error.code": "timeout",
-      }),
-    )
+      },
+      {
+        "event.name": "three.worker.summary",
+        "three.stage": "desktop_capture",
+        "error.code": "timeout",
+      },
+    ])
     expect(output()).toContain('"error.code":"timeout"')
     expect(output() + JSON.stringify(spans)).not.toContain("private")
   })
@@ -111,11 +292,16 @@ describe("Three.js worker diagnostics", () => {
         throw failure
       }),
     ).rejects.toBe(failure)
-    expect(client.info.mock.calls.map(([, fields]) => fields)).toMatchObject([
+    const summaries = [...client.info.mock.calls, ...client.warning.mock.calls]
+      .map(([, fields]) => fields)
+      .filter((entry) => entry?.["event.name"] === "three.worker.summary")
+    expect(summaries).toMatchObject([
       { "three.stage": "images", "operation.outcome": "completed" },
-      { "three.stage": "mobile_load", "operation.outcome": "cancelled" },
-    ])
-    expect(client.warning.mock.calls.map(([, fields]) => fields)).toMatchObject([
+      {
+        "three.stage": "mobile_load",
+        "operation.outcome": "cancelled",
+        "three.reason": "cancelled",
+      },
       { "three.stage": "admission", "error.code": "unavailable" },
     ])
     expect(output()).not.toContain("private")

@@ -87,6 +87,24 @@ h1 {
   margin-block: 1rem 0;
 }
 
+#updates-paused,
+#full-project {
+  position: absolute;
+  inset: auto var(--view-right) var(--view-bottom) var(--view-left);
+  max-inline-size: fit-content;
+  margin: 0 auto;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  color: var(--forest-dark);
+  background: var(--surface-main);
+  box-shadow: 0 1px 6px #182a2250;
+}
+
+#full-project {
+  font-weight: 600;
+  text-underline-offset: 0.2em;
+}
+
 #scene-info-button {
   position: absolute;
   inset: var(--view-top) var(--view-right) auto auto;

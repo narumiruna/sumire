@@ -2,8 +2,14 @@ import { decodeImage } from "@narumitw/sumire-imagegen"
 import { threeProjectLimits } from "@narumitw/sumire-three-projects/types"
 import { type Bot, type Context, GrammyError, InputFile } from "grammy"
 import type { Message, User } from "grammy/types"
-import type { Logger } from "../logging.js"
-import type { ThreeProjectStore } from "../three-projects/store.js"
+import {
+  isCancellation,
+  type Logger,
+  type SpanAttributes,
+  setSpanError,
+  withLogSpan,
+} from "../logging.js"
+import { ApprovalError, type ThreeProjectStore } from "../three-projects/store.js"
 import {
   type ProjectAdmission,
   type ProjectOwner,
@@ -19,7 +25,7 @@ const callbackPattern = /^three:(confirm|withdraw):([A-Za-z0-9_-]+)$/u
 const noLinkPreview = { link_preview_options: { is_disabled: true } } as const
 const disclosure = "確認發布後，作品與所有隨包提供的素材都會公開，任何人都可以存取。"
 
-function projectOwner(
+export function projectOwner(
   message: Message,
   sender: User | undefined = message.from,
 ): ProjectOwner | undefined {
@@ -91,6 +97,104 @@ async function attachButton(
   }
 }
 
+type PreviewMode = "preview" | "recovery"
+
+const failureReasons: Record<string, string> = {
+  confirm: "confirmation_failed",
+  withdraw: "withdrawal_failed",
+  publication_notice: "published_notification_failed",
+  withdrawal_notice: "withdrawn_notification_failed",
+  callback_answer: "acknowledgement_failed",
+}
+
+function projectDelivery(
+  logger: Logger | undefined,
+  context: Context,
+  mode: PreviewMode | Action | "callback",
+  authorize: (owner: ProjectOwner) => void,
+  isCurrent?: () => boolean,
+) {
+  const event = "three.project.delivery"
+  const attributes = {
+    "three.mode": mode,
+    ...(context.msg && { "telegram.message_id": context.msg.message_id }),
+  }
+  let component: SpanAttributes & { "three.step": string }
+  let started: number
+  let endSpan: ((result: SpanAttributes) => void) | undefined
+  let denied = false
+  let stale = false
+
+  function start(step: string, messageId?: number, viewport?: "desktop" | "mobile") {
+    started = performance.now()
+    denied = false
+    component = {
+      ...attributes,
+      "three.step": step,
+      ...(viewport && { "three.viewport": viewport }),
+      ...(messageId !== undefined && { "delivery.message_id": messageId }),
+    }
+    if (!logger?.span) return
+    // Give the exporter only the projected result, never the operation or its exception.
+    const done = new Promise<SpanAttributes>((resolve) => {
+      endSpan = resolve
+    })
+    try {
+      void withLogSpan(logger, event, component, async (span) => {
+        const result = await done
+        if (result["operation.outcome"] === "error") setSpanError(span)
+        for (const [key, value] of Object.entries(result)) span.setAttribute(key, value)
+      }).catch(() => {})
+    } catch {
+      // Local diagnostics still work without a span.
+    }
+  }
+
+  function finish(outcome: string, messageId?: number, reason?: string) {
+    const result = {
+      "three.duration_ms": Math.round(performance.now() - started),
+      "operation.outcome": outcome,
+      ...(messageId !== undefined && { "delivery.message_id": messageId }),
+      ...(reason && { "three.reason": reason }),
+    }
+    endSpan?.(result)
+    try {
+      logger?.[outcome === "error" ? "warn" : "info"]("Three.js project delivery", {
+        "event.name": event,
+        ...component,
+        ...result,
+      })
+    } catch {
+      // Diagnostics must not interrupt or repeat a Telegram operation.
+    }
+  }
+
+  start(mode === "recovery" ? "preview" : mode)
+  return {
+    start,
+    finish,
+    fail(error: unknown) {
+      const step = component["three.step"]
+      if (stale || isCancellation(error)) finish("cancelled", undefined, "cancelled")
+      else if (denied) finish("rejected", undefined, "permission_denied")
+      else if (error instanceof ApprovalError) finish("rejected", undefined, "approval_unavailable")
+      else finish("error", undefined, failureReasons[step] ?? `${step}_failed`)
+    },
+    check(owner: ProjectOwner) {
+      if (isCurrent && !isCurrent()) {
+        stale = true
+        throw new Error("Three.js project preview is no longer current")
+      }
+      try {
+        authorize(owner)
+      } catch (error) {
+        denied = true
+        throw error
+      }
+    },
+  }
+}
+
 export async function deliverThreeProjectPreview(
   context: Context,
   store: PreviewStore,
@@ -99,7 +203,10 @@ export async function deliverThreeProjectPreview(
   sourceMessageId: number,
   isCurrent: () => boolean,
   authorize: (owner: ProjectOwner) => void,
+  logger?: Logger,
+  mode: PreviewMode = "preview",
 ): Promise<number | undefined> {
+  const trace = projectDelivery(logger, context, mode, authorize, isCurrent)
   const chatId = owner.chatId
   const actor = context.message && projectOwner(context.message)
   if (
@@ -109,64 +216,81 @@ export async function deliverThreeProjectPreview(
     actor.topicId !== owner.topicId ||
     context.message?.message_id !== sourceMessageId
   ) {
+    trace.finish("rejected", undefined, "owner_mismatch")
     throw new Error("Three.js project preview requires the owner's original chat and topic")
   }
-  const check = () => {
-    if (!isCurrent()) throw new Error("Three.js project preview is no longer current")
-    authorize(owner)
-  }
-  check()
-  const preview = await store.preview(owner, buildId)
-  check()
-  if (!preview) return
-
-  const screenshots: number[] = []
-  let messageId = preview.messageId
-  if (messageId === undefined) {
-    if (preview.desktop.length + preview.mobile.length > threeProjectLimits.previewBytes)
-      throw new Error("Project preview images are too large")
-    const images = (["desktop", "mobile"] as const).map((view) => {
-      const bytes = preview[view]
-      const { width, height } = threeProjectLimits[view]
-      const image = decodeImage(bytes.toString("base64"), {
-        maxBytes: threeProjectLimits.previewBytes,
-        maxDimension: Math.max(width, height),
-        maxPixels: width * height,
-      })
-      if (image.mimeType !== "image/png") throw new Error("Project preview must be PNG")
-      return { view, bytes, method: telegramImageMethod({ ...image, byteLength: bytes.length }) }
-    })
-    const options = {
-      ...topicOptions(owner),
-      protect_content: true,
-      reply_parameters: { message_id: sourceMessageId, allow_sending_without_reply: true },
-    }
-    for (const { view, bytes, method } of images) {
-      check()
-      const sent = await context.api[method](chatId, new InputFile(bytes, `${view}.png`), {
-        ...options,
-        caption: view === "desktop" ? "桌面預覽" : "手機預覽",
-      })
-      screenshots.push(sent.message_id)
-    }
+  const check = () => trace.check(owner)
+  try {
     check()
-    const audience =
-      chatId < 0
-        ? "群組成員都能看到這份預覽。只有建立者可以發布、修改或撤下作品。"
-        : "這是私人預覽。"
-    const message = await context.api.sendMessage(chatId, audience + disclosure, {
-      ...options,
-      ...noLinkPreview,
-    })
-    messageId = message.message_id
-  }
+    const preview = await store.preview(owner, buildId)
+    check()
+    if (!preview) {
+      trace.finish("rejected", undefined, "preview_unavailable")
+      return
+    }
+    trace.finish(preview.messageId === undefined ? "completed" : "reused", preview.messageId)
 
-  check()
-  const token = await store.bindPreview(owner, buildId, messageId, screenshots)
-  check()
-  await attachButton(context, chatId, messageId, "confirm", token)
-  check()
-  return messageId
+    const screenshots: number[] = []
+    let messageId = preview.messageId
+    if (messageId === undefined) {
+      trace.start("validate_preview")
+      if (preview.desktop.length + preview.mobile.length > threeProjectLimits.previewBytes)
+        throw new Error("Project preview images are too large")
+      const images = (["desktop", "mobile"] as const).map((view) => {
+        const bytes = preview[view]
+        const { width, height } = threeProjectLimits[view]
+        const image = decodeImage(bytes.toString("base64"), {
+          maxBytes: threeProjectLimits.previewBytes,
+          maxDimension: Math.max(width, height),
+          maxPixels: width * height,
+        })
+        if (image.mimeType !== "image/png") throw new Error("Project preview must be PNG")
+        return { view, bytes, method: telegramImageMethod({ ...image, byteLength: bytes.length }) }
+      })
+      trace.finish("completed")
+      const options = {
+        ...topicOptions(owner),
+        protect_content: true,
+        reply_parameters: { message_id: sourceMessageId, allow_sending_without_reply: true },
+      }
+      for (const { view, bytes, method } of images) {
+        trace.start("screenshot", undefined, view)
+        check()
+        const sent = await context.api[method](chatId, new InputFile(bytes, `${view}.png`), {
+          ...options,
+          caption: view === "desktop" ? "桌面預覽" : "手機預覽",
+        })
+        screenshots.push(sent.message_id)
+        trace.finish("delivered", sent.message_id)
+      }
+      trace.start("disclosure")
+      check()
+      const audience =
+        chatId < 0
+          ? "群組成員都能看到這份預覽。只有建立者可以發布、修改或撤下作品。"
+          : "這是私人預覽。"
+      const message = await context.api.sendMessage(chatId, audience + disclosure, {
+        ...options,
+        ...noLinkPreview,
+      })
+      messageId = message.message_id
+      trace.finish("delivered", messageId)
+    }
+
+    trace.start("bind_preview", messageId)
+    check()
+    const token = await store.bindPreview(owner, buildId, messageId, screenshots)
+    trace.finish("completed")
+    trace.start("confirm_button", messageId)
+    check()
+    await attachButton(context, chatId, messageId, "confirm", token)
+    check()
+    trace.finish("waiting_approval")
+    return messageId
+  } catch (error) {
+    trace.fail(error)
+    throw error
+  }
 }
 
 export function registerThreeProjectCallbacks(
@@ -181,11 +305,15 @@ export function registerThreeProjectCallbacks(
   bot.callbackQuery(/^three:/u, async (context) => {
     const { data, message, from } = context.callbackQuery
     const [, action, token] = callbackPattern.exec(data) ?? []
+    const mode = action === "confirm" || action === "withdraw" ? action : "callback"
+    const trace = projectDelivery(logger, context, mode, authorize)
     const answer = async (text: string, show_alert = false) => {
+      trace.start("callback_answer")
       try {
         await context.answerCallbackQuery({ text, show_alert })
-      } catch {
-        logger.warn("Could not acknowledge Telegram Three.js project callback")
+        trace.finish("delivered")
+      } catch (error) {
+        trace.fail(error)
       }
     }
     const owner = message?.from?.id === context.me.id && projectOwner(message, from)
@@ -197,12 +325,14 @@ export function registerThreeProjectCallbacks(
       message.date === 0 ||
       !owner
     ) {
+      trace.finish("rejected", undefined, "invalid_callback")
       await answer("此按鈕無效或已過期。", true)
       return
     }
 
-    const check = () => authorize(owner)
+    const check = () => trace.check(owner)
     if (processing.has(owner.chatId)) {
+      trace.finish("rejected", undefined, "busy")
       await answer("正在處理，請稍後再試。")
       return
     }
@@ -214,6 +344,8 @@ export function registerThreeProjectCallbacks(
       if (action === "confirm") {
         const receipt = await store.confirm(owner, token, messageId, check)
         saved = true
+        trace.finish("published", receipt.boundMessageId)
+        trace.start("publication_notice")
         check()
         let publicationId = receipt.boundMessageId
         if (publicationId === undefined) {
@@ -227,6 +359,8 @@ export function registerThreeProjectCallbacks(
             },
           )
           publicationId = publication.message_id
+          trace.finish("delivered", publicationId)
+          trace.start("bind_publication", publicationId)
           check()
           await store.bindPublication(
             owner,
@@ -234,13 +368,18 @@ export function registerThreeProjectCallbacks(
             receipt.withdrawToken,
             publicationId,
           )
-        }
+          trace.finish("completed")
+        } else trace.finish("reused", publicationId)
+        trace.start("withdraw_button", publicationId)
         check()
         await attachButton(context, owner.chatId, publicationId, "withdraw", receipt.withdrawToken)
+        trace.finish("delivered")
         await answer("作品已發布。")
       } else {
         await store.withdraw(owner, token, messageId, check)
         saved = true
+        trace.finish("withdrawn", messageId)
+        trace.start("withdrawal_notice", messageId)
         check()
         await context.api.editMessageText(
           owner.chatId,
@@ -248,11 +387,12 @@ export function registerThreeProjectCallbacks(
           "作品已撤下。已開啟的頁面，以及訪客已儲存的副本或截圖，無法收回。",
           { ...noLinkPreview, reply_markup: { inline_keyboard: [] } },
         )
+        trace.finish("delivered")
         await answer("作品已撤下。")
       }
-    } catch {
+    } catch (error) {
+      trace.fail(error)
       if (saved) {
-        logger.warn("Could not update Telegram Three.js project publication notice")
         await answer(
           action === "confirm"
             ? "作品已發布，但未能更新通知。請再按一次發布按鈕。"

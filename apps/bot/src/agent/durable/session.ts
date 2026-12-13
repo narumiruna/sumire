@@ -410,6 +410,9 @@ export class DurableSession implements SessionHandle {
             sceneAdmission: {
               userId: sceneActor.userId,
               topicId: sceneActor.topicId,
+              ...(sceneActor.attachmentThreadId !== undefined
+                ? { attachmentThreadId: sceneActor.attachmentThreadId }
+                : {}),
               selection: { kind: "none" as const },
             },
           }
@@ -578,7 +581,14 @@ export class DurableSession implements SessionHandle {
     owner.#epoch++
     const children = [...owner.#children]
     // Invalidate all delivery intents before any abort can settle a recovery waiter.
-    await owner.#outbox.clear()
+    const canvases = await owner.#outbox.clear()
+    for (const requestId of canvases)
+      owner.logger.info("Live drawing stopped", {
+        "event.name": "three.canvas.revision",
+        "three.step": "stop",
+        "pi.request_id": requestId,
+        "operation.outcome": "cancelled",
+      })
     owner.releaseUnsentAdmissions()
     let cursor: import("@earendil-works/pi-durable").Cursor | undefined
     do {

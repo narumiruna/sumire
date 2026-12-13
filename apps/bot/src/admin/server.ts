@@ -23,9 +23,11 @@ import { IssueError, IssueStore } from "@narumitw/sumire-issues/store"
 import { policySchema } from "@narumitw/sumire-policy"
 import { z } from "zod"
 import type { IssueAnalysisRuntime } from "../issues/runtime.js"
+import type { Logger } from "../logging.js"
 import type { SceneStore } from "../scenes/store.js"
 import { scheduleCreation, scheduleDeletion, scheduleMutation } from "../schedules/schema.js"
 import { ScheduleStore } from "../schedules/store.js"
+import type { ThreeProjectStore } from "../three-projects/store.js"
 import { accessTokenPattern, ChatAccess } from "./access.js"
 import { auditFilters } from "./audit-query.js"
 import { type AdminConfig, PasskeyAdminLogin } from "./auth.js"
@@ -48,6 +50,7 @@ import type { ProviderAdmin } from "./providers.js"
 import type { RuntimeConfigAdmin } from "./runtime-config.js"
 import { AdminError, type AdminStore, digest, sessionMaxAgeMs } from "./store.js"
 import {
+  canvasSyncStats,
   isAdminThreeScenePath,
   isPublicThreeScenePath,
   listThreeScenes,
@@ -64,7 +67,9 @@ interface AdminServices {
   runtime?: RuntimeConfigAdmin
   github?: GitHubAuth
   analysis?: IssueAnalysisRuntime
+  logger?: Logger
   scenes?: SceneStore
+  projectStore?: Pick<ThreeProjectStore, "publicUrlForCanvas">
   apply(): Promise<void>
   tools(): string[]
   builtInToolGroups?: Inventory["builtInToolGroups"]
@@ -188,6 +193,7 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
     buckets.set(key, bucket)
     if (bucket.count > max) throw new AdminError(429, "Too many requests")
   }
+  const canvasStats = canvasSyncStats(services.logger)
   const handlers = new Set<Promise<void>>()
   const server = createServer(
     { maxHeaderSize: 16384, requestTimeout: 15_000, headersTimeout: 10_000 },
@@ -257,11 +263,23 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
     }
     if (!["GET", "POST", "PUT", "DELETE"].includes(method))
       throw new AdminError(405, "Method not allowed")
-    limited(`all:${req.socket.remoteAddress}`, 240)
+    if (isPublicScene && url.pathname.endsWith("/live")) {
+      canvasStats.observe(res, false)
+      // Repeated lightweight checks behind a shared proxy must not consume
+      // the budget for scene payloads, health checks or administration.
+      limited(`live:${req.socket.remoteAddress}`, 960)
+    } else limited(`all:${req.socket.remoteAddress}`, 240)
     if (isPublicScene) {
-      const { data, spec } = publicThreeScene(services.scenes, url)
-      if (data) reply(res, 200, spec)
-      else await serveAsset(res, config.assets, "three.html")
+      const scene = publicThreeScene(services.scenes, url, services.projectStore)
+      if (scene.kind === "live") reply(res, 200, scene.data)
+      else if (scene.kind === "data") {
+        if (scene.liveRevision !== undefined) {
+          canvasStats.observe(res, true)
+          res.setHeader("X-Sumire-Live", "1")
+          res.setHeader("X-Sumire-Revision", scene.liveRevision)
+        }
+        reply(res, 200, scene.spec)
+      } else await serveAsset(res, config.assets, "three.html")
       return
     }
     if (url.pathname === "/healthz" && method === "GET") {
@@ -1043,6 +1061,7 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
         const results = await Promise.allSettled([...tasks.map(async (close) => close()), drained])
         // An admitted handler can still use storage after its client disconnects.
         results.push(...(await Promise.allSettled(handlers)))
+        canvasStats.flush()
         const failures = results.flatMap((result) =>
           result.status === "rejected" ? [result.reason] : [],
         )

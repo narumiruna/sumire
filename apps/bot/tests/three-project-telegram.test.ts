@@ -2,13 +2,14 @@ import { Bot, Context, InputFile, type Transformer } from "grammy"
 import type { InlineKeyboardMarkup, Update } from "grammy/types"
 import { describe, expect, it, vi } from "vitest"
 import { PNG } from "../../../packages/imagegen/tests/fixtures.js"
-import type { Logger } from "../src/logging.js"
+import type { Logger, SpanAttributes } from "../src/logging.js"
+import { projectAttributes } from "../src/logging-attributes.js"
 import {
   deliverThreeProjectPreview,
   registerThreeProjectCallbacks,
   threeProjectAdmission,
 } from "../src/telegram/three-projects.js"
-import type { ThreeProjectStore } from "../src/three-projects/store.js"
+import { ApprovalError, type ThreeProjectStore } from "../src/three-projects/store.js"
 import type { ProjectOwner } from "../src/three-projects/types.js"
 import { createTelegramBotInfo } from "./helpers/telegram-bot-info.js"
 
@@ -28,7 +29,20 @@ const previewButton = { data: `three:confirm:${confirmToken}`, messageId: previe
 
 function fixture() {
   const bot = new Bot("123:synthetic", { botInfo })
-  const logger: Logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+  const logs: SpanAttributes[] = []
+  const spans: SpanAttributes[] = []
+  const record = (_message: string, details: unknown) => logs.push(details as SpanAttributes)
+  const logger: Logger = {
+    debug: vi.fn(),
+    info: vi.fn(record),
+    warn: vi.fn(record),
+    error: vi.fn(),
+    async span(name, attributes, run) {
+      const span = { ...attributes, "event.name": name }
+      spans.push(span)
+      return run({ setAttribute: (key, value) => Object.assign(span, { [key]: value }) })
+    },
+  }
   const current = vi.fn(() => true)
   const authorize = vi.fn<(owner: ProjectOwner) => void>()
   const methods: Array<{ method: string; payload: Record<string, unknown> }> = []
@@ -62,7 +76,7 @@ function fixture() {
         token !== confirmToken ||
         id !== previewId
       ) {
-        throw new Error("Invalid confirmation")
+        throw new ApprovalError("Invalid confirmation")
       }
       check()
       if (!published) {
@@ -84,7 +98,7 @@ function fixture() {
         token !== withdrawToken ||
         id !== publicationId
       ) {
-        throw new Error("Invalid withdrawal")
+        throw new ApprovalError("Invalid withdrawal")
       }
       check()
       published = false
@@ -113,8 +127,18 @@ function fixture() {
     bot.api,
     botInfo,
   )
-  const deliver = (context = source) =>
-    deliverThreeProjectPreview(context, store, owner, buildId, sourceId, current, authorize)
+  const deliver = (context = source, mode?: "recovery") =>
+    deliverThreeProjectPreview(
+      context,
+      store,
+      owner,
+      buildId,
+      sourceId,
+      current,
+      authorize,
+      logger,
+      mode,
+    )
   const click = (
     target = previewButton,
     override: {
@@ -169,6 +193,8 @@ function fixture() {
     failures,
     onApi,
     logger,
+    logs,
+    spans,
   }
 }
 
@@ -231,6 +257,33 @@ describe("Telegram Three.js project preview", () => {
     expect(mobile?.payload.caption).toBe("手機預覽")
     expect(f.store.bindPreview).toHaveBeenCalledExactlyOnceWith(owner, buildId, 102, [100, 101])
     expect(f.button()).toEqual({ data: previewButton.data, messageId: 102 })
+    expect(
+      f.logs.map((log) => [
+        log["three.step"],
+        log["operation.outcome"],
+        log["three.viewport"],
+        log["delivery.message_id"],
+      ]),
+    ).toEqual([
+      ["preview", "completed", undefined, undefined],
+      ["validate_preview", "completed", undefined, undefined],
+      ["screenshot", "delivered", "desktop", 100],
+      ["screenshot", "delivered", "mobile", 101],
+      ["disclosure", "delivered", undefined, 102],
+      ["bind_preview", "completed", undefined, 102],
+      ["confirm_button", "waiting_approval", undefined, 102],
+    ])
+    for (const log of f.logs) {
+      expect(log).toMatchObject({
+        "event.name": "three.project.delivery",
+        "three.mode": "preview",
+        "telegram.message_id": sourceId,
+        "three.duration_ms": expect.any(Number),
+      })
+      expect(log["three.duration_ms"]).toBeGreaterThanOrEqual(0)
+      expect(projectAttributes(log)).toEqual(log)
+    }
+    expect(f.spans).toEqual(f.logs)
   })
 
   it("reuses the exact bound disclosure following a failed or already-applied edit", async () => {
@@ -244,7 +297,18 @@ describe("Telegram Three.js project preview", () => {
       expect(method).toBe("editMessageReplyMarkup")
       return { ok: false, error_code: 400, description: "Bad Request: message is not modified" }
     })
-    await expect(f.deliver()).resolves.toBe(102)
+    expect(f.logs.at(-1)).toMatchObject({
+      "three.step": "confirm_button",
+      "operation.outcome": "error",
+      "delivery.message_id": 102,
+    })
+    f.logs.length = 0
+    await expect(f.deliver(undefined, "recovery")).resolves.toBe(102)
+    expect(f.logs).toMatchObject([
+      { "three.mode": "recovery", "operation.outcome": "reused", "delivery.message_id": 102 },
+      { "three.step": "bind_preview" },
+      { "three.step": "confirm_button", "operation.outcome": "waiting_approval" },
+    ])
     expect(f.events).toEqual(["bindPreview:102", "editMessageReplyMarkup"])
     expect(f.button()).toEqual({ data: previewButton.data, messageId: 102 })
   })
@@ -256,6 +320,10 @@ describe("Telegram Three.js project preview", () => {
     })
     f.store.bindPreview.mockReturnValueOnce("x".repeat(64))
     await expect(f.deliver()).rejects.toThrow("Binding failure")
+    expect(f.logs.at(-1)).toMatchObject({
+      "three.step": "bind_preview",
+      "operation.outcome": "error",
+    })
     await expect(f.deliver()).rejects.toThrow("Invalid Three.js project callback data")
     expect(f.methods.map(({ method }) => method)).toEqual([
       "sendPhoto",
@@ -273,6 +341,47 @@ describe("Telegram Three.js project preview", () => {
     await expect(f.deliver()).rejects.toThrow()
     expect(f.events).toEqual(["sendPhoto"])
     expect(f.store.bindPreview).not.toHaveBeenCalled()
+    expect(f.logs.at(-1)).toMatchObject({
+      "three.step": "screenshot",
+      "three.viewport": "desktop",
+      "operation.outcome": "error",
+    })
+  })
+
+  it("reports a failed mobile upload separately from the successful desktop receipt", async () => {
+    const f = fixture()
+    f.onApi
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw new Error(untrusted)
+      })
+    await expect(f.deliver()).rejects.toThrow()
+    expect(f.logs.slice(-2)).toMatchObject([
+      { "three.viewport": "desktop", "operation.outcome": "delivered", "delivery.message_id": 100 },
+      {
+        "three.viewport": "mobile",
+        "operation.outcome": "error",
+        "three.reason": "screenshot_failed",
+      },
+    ])
+    expect(f.logger.warn).toHaveBeenCalledOnce()
+    expect(f.spans.at(-1)).toMatchObject({ "operation.outcome": "error", "logfire.level_num": 17 })
+    expect(JSON.stringify([f.logs, f.spans])).not.toContain(untrusted)
+  })
+
+  it("keeps cancellation distinct from transport failure during recovery", async () => {
+    const f = fixture()
+    const aborted = new DOMException(untrusted, "AbortError")
+    f.store.preview.mockImplementationOnce(() => {
+      throw aborted
+    })
+    await expect(f.deliver(undefined, "recovery")).rejects.toBe(aborted)
+    expect(f.logs).toMatchObject([
+      { "three.mode": "recovery", "three.step": "preview", "operation.outcome": "cancelled" },
+    ])
+    expect(f.spans).toEqual(f.logs)
+    expect(f.logger.warn).not.toHaveBeenCalled()
+    expect(f.events).toEqual([])
   })
 
   it("does not read or deliver the private images for a different sender or chat", async () => {
@@ -292,6 +401,10 @@ describe("Telegram Three.js project preview", () => {
     }
     expect(f.store.preview).not.toHaveBeenCalled()
     expect(f.events).toEqual([])
+    expect(f.logs.at(-1)).toMatchObject({
+      "operation.outcome": "rejected",
+      "three.reason": "owner_mismatch",
+    })
   })
 
   it("skips a removed preview but throws on revocation or staleness", async () => {
@@ -306,6 +419,13 @@ describe("Telegram Three.js project preview", () => {
     await expect(f.deliver()).rejects.toThrow("no longer current")
     expect(f.events).toEqual(["sendPhoto"])
     expect(f.store.bindPreview).not.toHaveBeenCalled()
+    expect(f.logs.filter((log) => log["operation.outcome"] !== "completed")).toMatchObject([
+      { "operation.outcome": "rejected", "three.reason": "preview_unavailable" },
+      { "operation.outcome": "rejected", "three.reason": "permission_denied" },
+      { "operation.outcome": "delivered", "three.viewport": "desktop" },
+      { "operation.outcome": "cancelled", "three.viewport": "mobile" },
+    ])
+    expect(f.logger.warn).not.toHaveBeenCalled()
   })
 })
 
@@ -321,6 +441,7 @@ describe("Telegram Three.js project callbacks", () => {
     expect(f.store.confirm).not.toHaveBeenCalled()
     expect(f.authorize).not.toHaveBeenCalled()
     expect(f.methods).toHaveLength(6)
+    expect(f.logs.filter((log) => log["three.reason"] === "invalid_callback")).toHaveLength(6)
     expect(
       f.methods.every(
         ({ method, payload }) => method === "answerCallbackQuery" && payload.show_alert,
@@ -360,6 +481,39 @@ describe("Telegram Three.js project callbacks", () => {
     expect(f.store.confirm).toHaveBeenCalledTimes(3)
     expect(f.commit).not.toHaveBeenCalled()
     expect(f.methods.every(({ method }) => method === "answerCallbackQuery")).toBe(true)
+    expect(
+      f.logs
+        .filter((log) => log["operation.outcome"] === "rejected")
+        .map((log) => log["three.reason"]),
+    ).toEqual([
+      "approval_unavailable",
+      "approval_unavailable",
+      "permission_denied",
+      "permission_denied",
+    ])
+    expect(f.logger.warn).not.toHaveBeenCalled()
+  })
+
+  it("reports a failed store confirmation without claiming publication or leaking error metadata", async () => {
+    const f = fixture()
+    f.store.confirm.mockImplementationOnce(() => {
+      throw Object.assign(new Error(untrusted), { name: confirmToken, code: withdrawToken })
+    })
+    await f.click()
+    expect(f.logs).toMatchObject([
+      {
+        "three.step": "confirm",
+        "three.reason": "confirmation_failed",
+        "operation.outcome": "error",
+      },
+      { "three.step": "callback_answer", "operation.outcome": "delivered" },
+    ])
+    expect(f.spans[0]).toMatchObject({ "three.step": "confirm", "operation.outcome": "error" })
+    expect(f.logger.warn).toHaveBeenCalledOnce()
+    expect(f.commit).not.toHaveBeenCalled()
+    const diagnostics = JSON.stringify([f.logs, f.spans])
+    for (const value of [untrusted, confirmToken, withdrawToken])
+      expect(diagnostics).not.toContain(value)
   })
 
   it("replays a stored confirmation after receipt delivery fails, then binds the withdrawal button to the receipt", async () => {
@@ -368,9 +522,24 @@ describe("Telegram Three.js project callbacks", () => {
     await f.click()
     expect(f.commit).toHaveBeenCalledTimes(1)
     expect(f.store.bindPublication).not.toHaveBeenCalled()
-    expect(f.logger.warn).toHaveBeenCalledWith(
-      "Could not update Telegram Three.js project publication notice",
-    )
+    expect(f.logs).toMatchObject([
+      {
+        "three.step": "confirm",
+        "operation.outcome": "published",
+        "telegram.message_id": previewId,
+      },
+      {
+        "three.step": "publication_notice",
+        "operation.outcome": "error",
+        "three.reason": "published_notification_failed",
+      },
+      { "three.step": "callback_answer", "operation.outcome": "delivered" },
+    ])
+    expect(f.logger.warn).toHaveBeenCalledOnce()
+    expect(f.spans[1]).toMatchObject({
+      "three.step": "publication_notice",
+      "operation.outcome": "error",
+    })
     f.failures.clear()
     f.events.length = 0
     await f.click()
@@ -396,6 +565,53 @@ describe("Telegram Three.js project callbacks", () => {
     )
     expect(f.button()).toEqual({ data: `three:withdraw:${withdrawToken}`, messageId: 100 })
     expect(JSON.stringify(f.methods)).not.toContain(untrusted)
+    expect(f.logs.slice(3)).toMatchObject([
+      { "three.step": "confirm", "operation.outcome": "published" },
+      {
+        "three.step": "publication_notice",
+        "operation.outcome": "delivered",
+        "delivery.message_id": 100,
+      },
+      { "three.step": "bind_publication", "operation.outcome": "completed" },
+      { "three.step": "withdraw_button", "operation.outcome": "delivered" },
+      { "three.step": "callback_answer", "operation.outcome": "delivered" },
+    ])
+    for (const record of f.logs) {
+      expect(record).toMatchObject({
+        "telegram.message_id": previewId,
+        "three.mode": "confirm",
+        "three.duration_ms": expect.any(Number),
+      })
+      expect(record).not.toHaveProperty("telegram.chat_id")
+      expect(record).not.toHaveProperty("pi.tool_call_id")
+      expect(projectAttributes(record)).toEqual(record)
+    }
+    const diagnostics = JSON.stringify([f.logs, f.spans])
+    for (const value of [untrusted, url, projectId, buildId, confirmToken, withdrawToken])
+      expect(diagnostics).not.toContain(value)
+  })
+
+  it("keeps a failed acknowledgement separate from a rejected callback", async () => {
+    const f = fixture()
+    f.failures.add("answerCallbackQuery")
+    f.authorize.mockImplementationOnce(() => {
+      throw new Error(untrusted)
+    })
+    await f.click()
+    expect(f.logs).toMatchObject([
+      {
+        "three.step": "confirm",
+        "operation.outcome": "rejected",
+        "three.reason": "permission_denied",
+      },
+      {
+        "three.step": "callback_answer",
+        "operation.outcome": "error",
+        "three.reason": "acknowledgement_failed",
+      },
+    ])
+    expect(f.logger.warn).toHaveBeenCalledOnce()
+    expect(f.commit).not.toHaveBeenCalled()
   })
 
   it("does not attach a withdrawal button when receipt binding fails", async () => {
@@ -405,6 +621,11 @@ describe("Telegram Three.js project callbacks", () => {
     })
     await f.click()
     expect(f.events).toEqual(["sendMessage", "answerCallbackQuery"])
+    expect(f.logs.at(-2)).toMatchObject({
+      "three.step": "bind_publication",
+      "operation.outcome": "error",
+      "delivery.message_id": 100,
+    })
     expect(f.methods[0]?.payload).not.toHaveProperty("reply_markup")
     await f.click()
     expect(f.commit).toHaveBeenCalledTimes(1)
@@ -422,6 +643,34 @@ describe("Telegram Three.js project callbacks", () => {
     expect(f.store.bindPublication).toHaveBeenCalledTimes(1)
     expect(f.events).toEqual(["editMessageReplyMarkup", "answerCallbackQuery"])
     expect(f.button().messageId).toBe(100)
+    expect(f.logs.at(-3)).toMatchObject({
+      "three.step": "publication_notice",
+      "operation.outcome": "reused",
+      "delivery.message_id": 100,
+    })
+  })
+
+  it("distinguishes withdrawal from a failed notice and tolerates a broken logger", async () => {
+    const f = fixture()
+    f.logger.span = async () => {
+      throw new Error(untrusted)
+    }
+    vi.mocked(f.logger.info).mockImplementationOnce(() => {
+      throw new Error(untrusted)
+    })
+    await f.click()
+    f.failures.add("editMessageText")
+    await f.click(f.button())
+    expect(f.commit).toHaveBeenCalledOnce()
+    expect(f.logs.slice(-3)).toMatchObject([
+      { "three.step": "withdraw", "operation.outcome": "withdrawn" },
+      {
+        "three.step": "withdrawal_notice",
+        "operation.outcome": "error",
+        "three.reason": "withdrawn_notification_failed",
+      },
+      { "three.step": "callback_answer", "operation.outcome": "delivered" },
+    ])
   })
 
   it("checks current access and the exact receipt message before withdrawing", async () => {
@@ -435,6 +684,15 @@ describe("Telegram Three.js project callbacks", () => {
     await f.click(target)
     expect(f.methods.some(({ method }) => method === "editMessageText")).toBe(false)
     await f.click(target)
+    expect(f.logs.slice(-3)).toMatchObject([
+      {
+        "three.step": "withdraw",
+        "operation.outcome": "withdrawn",
+        "telegram.message_id": target.messageId,
+      },
+      { "three.step": "withdrawal_notice", "operation.outcome": "delivered" },
+      { "three.step": "callback_answer", "operation.outcome": "delivered" },
+    ])
     expect(f.store.withdraw).toHaveBeenCalledTimes(2)
     expect(f.store.withdraw).toHaveBeenLastCalledWith(
       owner,

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import { chmodSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
+import { threeSceneIdSchema } from "@narumitw/sumire-contracts/three-scenes"
 import {
   assertDirectory,
   digest,
@@ -22,6 +23,7 @@ import {
   threeProjectIdPattern,
   threeProjectLimits,
 } from "@narumitw/sumire-three-projects/types"
+import type { SceneOwner } from "../scenes/store.js"
 import { type ProjectOwner, type ProjectTarget, validProjectOwner } from "./types.js"
 
 const draftLifetime = 24 * 60 * 60 * 1000
@@ -34,7 +36,7 @@ const retainedBindings = 32
 const retainedReceipts = 32
 const id = () => randomBytes(16).toString("hex")
 
-class ApprovalError extends Error {}
+export class ApprovalError extends Error {}
 
 type ProjectRow = {
   id: string
@@ -48,6 +50,7 @@ type ProjectRow = {
 type DraftRow = {
   id: string
   project_id: string
+  canvas_id: string | null
   revision: number
   manifest: string
   desktop: string
@@ -157,6 +160,11 @@ export class ThreeProjectStore {
         this.#db.exec(schema)
         if (!this.#get("SELECT 1 FROM pragma_table_info('projects') WHERE name='topic_id'"))
           this.#db.exec("ALTER TABLE projects ADD COLUMN topic_id INTEGER NOT NULL DEFAULT 0")
+        if (!this.#get("SELECT 1 FROM pragma_table_info('drafts') WHERE name='canvas_id'"))
+          this.#db.exec("ALTER TABLE drafts ADD COLUMN canvas_id TEXT")
+        if (!this.#get("SELECT 1 FROM pragma_table_info('operations') WHERE name='canvas_id'"))
+          this.#db.exec("ALTER TABLE operations ADD COLUMN canvas_id TEXT")
+        this.#db.exec("CREATE INDEX IF NOT EXISTS release_canvas ON operations(canvas_id)")
       })
     } catch (error) {
       this.#db.close()
@@ -190,14 +198,49 @@ export class ThreeProjectStore {
     return { projectId: project.id, revision: revision(project.state) }
   }
 
+  canvasForProject(owner: ProjectOwner, projectId: string): string | undefined {
+    requireOwner(owner)
+    const row = this.#get<{ canvas_id: string | null }>(
+      `SELECT CASE WHEN p.latest IS NOT NULL THEN
+         (SELECT canvas_id FROM operations WHERE project_id=p.id AND kind='publish' AND done=1 AND next=p.latest)
+       ELSE
+         (SELECT canvas_id FROM drafts WHERE project_id=p.id AND canvas_id IS NOT NULL ORDER BY rowid DESC LIMIT 1)
+       END AS canvas_id FROM projects p WHERE id=? AND user_id=? AND chat_id=? AND topic_id=?`,
+      projectId,
+      owner.userId,
+      owner.chatId,
+      owner.topicId ?? 0,
+    )
+    return row?.canvas_id ?? undefined
+  }
+
+  /** Only a completed, current release may link out from a matching owner's public canvas. */
+  publicUrlForCanvas(owner: SceneOwner, canvasId: string): string | undefined {
+    const project = this.#get<{ id: string }>(
+      `SELECT p.id FROM operations o JOIN projects p ON p.id=o.project_id AND p.state=o.next
+       WHERE o.canvas_id=? AND o.kind='publish' AND o.done=1
+       AND p.user_id=? AND p.chat_id=? AND p.topic_id=?
+       AND NOT EXISTS (SELECT 1 FROM operations WHERE project_id=p.id AND done=0)
+       ORDER BY o.rowid DESC LIMIT 1`,
+      canvasId,
+      owner.userId,
+      owner.chatId,
+      owner.topicId ?? 0,
+    )
+    return project && this.#url(project.id)
+  }
+
   save(
     owner: ProjectOwner,
     target: ProjectTarget | undefined,
     requestId: string,
     artifact: ProjectArtifact,
     retryReference?: string,
+    canvasId?: string,
   ) {
     requireOwner(owner)
+    if (canvasId !== undefined && !threeSceneIdSchema.safeParse(canvasId).success)
+      throw new Error("Invalid Three.js canvas ID")
     if (retryReference !== undefined && (target || !retryReference.startsWith("retry:")))
       throw new Error("Invalid Three.js retry")
     if (!requestId || requestId.length > 512) throw new Error("Invalid Three.js build request ID")
@@ -222,6 +265,8 @@ export class ThreeProjectStore {
               : !existing.was_new
           )
             throw new Error("Three.js build request already belongs to another target")
+          if (existing.canvas_id !== (canvasId ?? null))
+            throw new Error("Three.js build request already belongs to another canvas")
           if (!retryReference) return savedDraft(existing)
           // SQLite can commit before the durable retry link. Replace only the
           // unsent draft with this attempt's freshly validated artifact.
@@ -280,7 +325,7 @@ export class ThreeProjectStore {
         const base = target?.revision ?? 0
         this.#run(
           `INSERT INTO drafts (id,project_id,request,revision,was_new,manifest,desktop,mobile,browser_version,
-           desktop_width,desktop_height,mobile_width,mobile_height,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+           desktop_width,desktop_height,mobile_width,mobile_height,created_at,canvas_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           build,
           projectId,
           request,
@@ -295,6 +340,7 @@ export class ThreeProjectStore {
           threeProjectLimits.mobile.width,
           threeProjectLimits.mobile.height,
           Date.now(),
+          canvasId ?? null,
         )
         return { id: build, projectId, revision: base }
       })
@@ -646,7 +692,7 @@ export class ThreeProjectStore {
     })
     parseState(next)
     this.#run(
-      "INSERT INTO operations (token,project_id,kind,message_id,expected,next,draft_id,withdraw_token) VALUES (?,?,?,?,?,?,?,?)",
+      "INSERT INTO operations (token,project_id,kind,message_id,expected,next,draft_id,withdraw_token,canvas_id) VALUES (?,?,?,?,?,?,?,?,?)",
       token,
       project.id,
       kind,
@@ -655,6 +701,7 @@ export class ThreeProjectStore {
       next,
       draft?.id ?? null,
       draft ? this.#newToken() : null,
+      draft?.canvas_id ?? null,
     )
     return this.#operation(token)
   }

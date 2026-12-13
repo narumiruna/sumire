@@ -10,10 +10,13 @@ import type { Transformer } from "grammy"
 import type { InlineKeyboardMarkup, Update, User } from "grammy/types"
 import { afterEach, expect, it, vi } from "vitest"
 import { McpAdmin } from "../src/admin/mcp.js"
+import { threeSceneToolNames } from "../src/agent/durable/three-scenes.js"
 import { ChatSessionRegistry } from "../src/agent/session-registry.js"
 import { loadSettings, sumireOriginSchema } from "../src/config/settings.js"
+import { SceneStore } from "../src/scenes/store.js"
 import { createTelegramAgentBot } from "../src/telegram/bot.js"
 import { createTelegramDelivery } from "../src/telegram/delivery.js"
+import { telegramCanvas } from "../src/telegram/live-canvas.js"
 import { recoverTelegramResponses } from "../src/telegram/recovery.js"
 import { assertThreeProjectAccess } from "../src/three-projects/access.js"
 import { ThreeProjectStore } from "../src/three-projects/store.js"
@@ -57,7 +60,11 @@ function image({ width, height }: { width: number; height: number }) {
   ])
 }
 
-async function setup(chat: typeof privateChat | typeof group | typeof forum, topicId?: number) {
+async function setup(
+  chat: typeof privateChat | typeof group | typeof forum,
+  topicId?: number,
+  live = false,
+) {
   const owner = { userId: user.id, chatId: chat.id, topicId }
   const topic = (id = topicId) => (id ? { is_topic_message: true, message_thread_id: id } : {})
   const { admin, threeProjectsBaseDomain } = loadSettings({ BOT_ADMIN_ID: "7", SUMIRE_ORIGIN })
@@ -72,7 +79,9 @@ async function setup(chat: typeof privateChat | typeof group | typeof forum, top
   )
   close.push(() => control.close())
   const policy = control.snapshot().policy
-  policy.tools = [threeProjectToolName]
+  const scenes = new SceneStore(path.join(pi.root, "scenes.sqlite"))
+  close.push(() => scenes.close())
+  policy.tools = [threeProjectToolName, ...(live ? threeSceneToolNames : [])]
   policy.models = ["openai/gpt-6.1-sol"]
   policy.model = "openai/gpt-6.1-sol"
   control.save(policy, 1, "7")
@@ -145,7 +154,17 @@ async function setup(chat: typeof privateChat | typeof group | typeof forum, top
     pi.logger,
     undefined,
     pi.modelRuntime,
-    { store: control, mcp, projects: { store, worker } },
+    {
+      store: control,
+      mcp,
+      projects: { store, worker },
+      ...(live
+        ? {
+            scenes,
+            sendCanvas: (...args) => telegramCanvas(telegram.bot.api)(...args),
+          }
+        : {}),
+    },
   )
   const createRegistry = () =>
     new ChatSessionRegistry(factory.create, pi.settings.botSessionLogDir, pi.logger, {
@@ -154,17 +173,18 @@ async function setup(chat: typeof privateChat | typeof group | typeof forum, top
     })
   const registry = createRegistry()
   close.push(() => registry.dispose())
-  const telegram = createTelegramAgentBot(
+  const telegram: ReturnType<typeof createTelegramAgentBot> = createTelegramAgentBot(
     { ...pi.settings, botToken: "offline-test-token" },
     registry,
     pi.logger,
-    { control, botInfo, projectStore: store },
+    { control, botInfo, projectStore: store, scenes },
   )
   const buttons: Array<{ data: string; id: number }> = []
   let id = 500
   let sequence = 0
   const messages: Array<{ method: string; text: string; id: number; topic: unknown }> = []
   const receipt = { fail: false, failEdit: false, text: "" }
+  const canvas = { sent: vi.fn(async () => {}) }
   const transport: Transformer = async (_previous, method, payload) => {
     const data = payload as Record<string, unknown>
     const messageId = typeof data.message_id === "number" ? data.message_id : id++
@@ -180,6 +200,15 @@ async function setup(chat: typeof privateChat | typeof group | typeof forum, top
     }
     const markup = data.reply_markup as InlineKeyboardMarkup | undefined
     const button = markup?.inline_keyboard[0]?.[0]
+    if (
+      method === "sendMessage" &&
+      button &&
+      "callback_data" in button &&
+      button.callback_data.startsWith("canvas:withdraw:")
+    ) {
+      buttons.push({ data: button.callback_data, id: messageId })
+      await canvas.sent()
+    }
     if (method === "editMessageReplyMarkup" && button && "callback_data" in button) {
       buttons.push({ data: button.callback_data, id: messageId })
     }
@@ -216,12 +245,18 @@ async function setup(chat: typeof privateChat | typeof group | typeof forum, top
           date: 1,
           text: "Project notice",
           ...topic(thread),
+          reply_markup: { inline_keyboard: [[{ text: "Action", callback_data: button.data }]] },
         },
       },
     }
     return telegram.bot.handleUpdate(update)
   }
-  const send = async (reply?: number, from: User = user, thread = topicId) => {
+  const send = async (
+    reply?: number,
+    from: User = user,
+    thread = topicId,
+    ordinaryThread?: number,
+  ) => {
     await telegram.bot.handleUpdate({
       update_id: ++sequence,
       message: {
@@ -230,6 +265,7 @@ async function setup(chat: typeof privateChat | typeof group | typeof forum, top
         from,
         date: 1,
         ...topic(thread),
+        ...(ordinaryThread ? { message_thread_id: ordinaryThread } : {}),
         text: reply ? "Change my project" : "@test_bot Prepare my interactive project",
         ...(reply
           ? {
@@ -276,6 +312,8 @@ async function setup(chat: typeof privateChat | typeof group | typeof forum, top
   return {
     pi,
     registry,
+    scenes,
+    canvas,
     reopen,
     bot: telegram.bot,
     control,
@@ -294,6 +332,209 @@ async function setup(chat: typeof privateChat | typeof group | typeof forum, top
     send,
   }
 }
+
+const outline = {
+  title: "Garden",
+  description: "A low platform.",
+  background: "#ccddee",
+  camera: { position: [4, 3, 6], target: [0, 0, 0] },
+  objects: [{ shape: "box", position: [0, 0, 0], size: [2, 0.2, 2], color: "#886644" }],
+}
+const details = {
+  ...outline,
+  description: "The platform with a blue sphere.",
+  objects: [
+    ...outline.objects,
+    { shape: "sphere", position: [0, 0.6, 0], size: [1, 1, 1], color: "#4477ff" },
+  ],
+}
+
+it.each([privateChat, group, forum])(
+  "delivers one public canvas before drawing and links only the confirmed program ($type)",
+  async (chat) => {
+    const thread = chat === forum ? 42 : undefined
+    const f = await setup(chat, thread, true)
+    const actor = { ...f.owner, topicId: thread ?? null }
+    let accept!: () => void
+    const wait = new Promise<void>((resolve) => {
+      accept = resolve
+    })
+    f.canvas.sent.mockImplementationOnce(() => wait)
+    const write = vi.spyOn(f.scenes, "update")
+    f.pi.enqueue("create_three_scene", {}, false)
+    f.pi.enqueue("update_three_scene", { expectedRevision: 1, scene: outline }, false)
+    f.pi.enqueue("update_three_scene", { expectedRevision: 2, scene: details }, false)
+    const work = f.submit()
+    try {
+      await vi.waitFor(() => expect(f.canvas.sent).toHaveBeenCalledOnce())
+      expect(write).not.toHaveBeenCalled()
+      expect(f.worker.build).not.toHaveBeenCalled()
+      expect(f.pi.requests).toHaveLength(1)
+      expect(JSON.stringify(f.pi.requests[0]?.messages)).toContain("FIRST call create_three_scene")
+    } finally {
+      accept()
+    }
+    const confirmation = await work
+    const canvas = f.buttons.find(({ data }) => data.startsWith("canvas:withdraw:"))
+    if (!canvas) throw new Error("No canvas notice")
+    const id = f.scenes.canvasByMessage(actor, canvas.id)
+    if (!id) throw new Error("No delivery receipt")
+    expect(f.messages.filter((m) => m.id === canvas.id)).toEqual([
+      expect.objectContaining({
+        method: "sendMessage",
+        text: expect.stringContaining(`${SUMIRE_ORIGIN}/three/${id}`),
+        topic: thread,
+      }),
+    ])
+    expect(f.canvas.sent).toHaveBeenCalledOnce()
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(write.mock.calls.map((c) => c[1])).toEqual([id, id])
+    expect(write.mock.invocationCallOrder[1]).toBeLessThan(
+      f.worker.build.mock.invocationCallOrder[0] ?? 0,
+    )
+    expect(f.scenes.readOwned(actor, id)).toMatchObject({ spec: details, revision: 3 })
+    expect(f.store.publicUrlForCanvas(actor, id)).toBeUndefined()
+    await f.click(confirmation, confirmation.id, other)
+    expect(f.store.publicUrlForCanvas(actor, id)).toBeUndefined()
+    await f.click(confirmation)
+    const project = f.store.target(f.owner, confirmation.id)
+    expect(f.store.publicUrlForCanvas(actor, id)).toBe(
+      `https://${project?.projectId}.sumire.example.test/`,
+    )
+    const withdraw = f.buttons.find(({ data }) => data.startsWith("three:withdraw:"))
+    if (!withdraw) throw new Error("Missing project withdrawal")
+    await f.click(withdraw)
+    expect(f.store.publicUrlForCanvas(actor, id)).toBeUndefined()
+    await f.click(canvas, canvas.id, other)
+    await f.click(canvas, canvas.id + 123)
+    if (thread) await f.click(canvas, canvas.id, user, thread + 1)
+    expect(f.scenes.readPublic(id)).toEqual(details)
+    await f.click(canvas)
+    expect(f.scenes.readPublic(id)).toBeUndefined()
+    f.pi.enqueue("update_three_scene", { expectedRevision: 3, scene: outline })
+    await f.send(canvas.id)
+    expect(f.scenes.readOwned(actor, id)).toMatchObject({ spec: details, status: "unpublished" })
+  },
+)
+
+it("keeps the last public revision on failure and reuses it on a creator retry", async () => {
+  const f = await setup(forum, 42, true)
+  f.pi.enqueue("create_three_scene", { scene: outline }, false)
+  const failed = await f.failBuild()
+  const canvas = f.buttons[0]
+  if (!canvas) throw new Error("No live delivery")
+  const actor = { ...f.owner, topicId: 42 }
+  const id = f.scenes.canvasByMessage(actor, canvas.id)
+  if (!id) throw new Error("No live receipt")
+  expect(f.scenes.readPublic(id)).toEqual(outline)
+  expect(f.store.publicUrlForCanvas(actor, id)).toBeUndefined()
+  f.pi.enqueue("create_three_scene", {}, false)
+  f.pi.enqueue("update_three_scene", { scene: details, expectedRevision: 2 }, false)
+  const button = await f.submit(failed)
+  expect(f.scenes.readPublic(id)).toEqual(details)
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+  expect(f.scenes.list({}).items).toHaveLength(1)
+  await f.click(button)
+  expect(f.store.publicUrlForCanvas(actor, id)).toBeTruthy()
+})
+
+it("opens before a direct build and never re-sends after ambiguous Telegram delivery", async () => {
+  const f = await setup(privateChat, undefined, true)
+  f.canvas.sent.mockRejectedValueOnce(new Error("synthetic ambiguous send"))
+  f.pi.enqueue(threeProjectToolName, { path: "demo" }, false)
+  f.pi.enqueue("create_three_scene", { scene: details }, false)
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  await f.send()
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+  expect(f.worker.build).not.toHaveBeenCalled()
+  const [row] = f.scenes.list({}).items
+  if (!row) throw new Error("Missing claimed canvas")
+  expect(f.scenes.canvasDelivery({ ...f.owner, topicId: null }, row.id)).toBe("sending")
+  expect(f.scenes.readPublic(row.id)?.title).not.toBe(outline.title)
+  const button = f.buttons[0]
+  if (!button) throw new Error("Missing ambiguous message")
+  await f.click(button, button.id, other)
+  expect(f.scenes.readPublic(row.id)).toBeDefined()
+  await f.click(button)
+  expect(f.scenes.readPublic(row.id)).toBeUndefined()
+})
+
+it.each(["send", "storage"])(
+  "does not fall back to a private drawing after a canvas %s failure",
+  async (failure) => {
+    const f = await setup(privateChat, undefined, true)
+    f.pi.enqueue("create_three_scene", { scene: outline })
+    await f.send()
+    const first = f.scenes.list({}).items[0]
+    if (!first) throw new Error("Missing first scene")
+    if (failure === "send") f.canvas.sent.mockRejectedValueOnce(new Error("missing response"))
+    else
+      vi.spyOn(f.scenes, "openCanvas").mockImplementationOnce(() => {
+        throw new Error("store failed")
+      })
+    f.pi.enqueue("create_three_scene", {}, false)
+    f.pi.enqueue("update_three_scene", { scene: details, expectedRevision: 2 })
+    await f.send()
+    expect(f.scenes.readPublic(first.id)).toEqual(outline)
+  },
+)
+
+it("keeps a new drawing separate from the project in the replied preview", async () => {
+  const f = await setup(forum, 42, true)
+  f.pi.enqueue("create_three_scene", { scene: outline }, false)
+  const first = await f.submit()
+  const actor = { ...f.owner, topicId: 42 }
+  const id = f.scenes.list({}).items[0]?.id
+  if (!id) throw new Error("Missing drawing")
+  f.pi.enqueue("create_three_scene", {}, false)
+  f.pi.enqueue("update_three_scene", { scene: details, expectedRevision: 1 })
+  await f.send(first.id)
+  expect(f.scenes.list({}).items).toHaveLength(2)
+  expect(f.scenes.readPublic(id)).toEqual(outline)
+  f.store.invalidateChat(forum.id)
+  const newPreview = await f.submit(first.id)
+  await f.click(newPreview)
+  expect(f.store.publicUrlForCanvas(actor, id)).toBeTruthy()
+  expect(f.canvas.sent).toHaveBeenCalledTimes(2)
+})
+
+it("does not confuse a non-forum reply thread with a Telegram forum topic", async () => {
+  const f = await setup(forum, undefined, true)
+  f.pi.enqueue("create_three_scene", {}, false)
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  await f.send(undefined, user, undefined, 955)
+  const [canvas, confirmation] = f.buttons
+  if (!canvas || !confirmation) throw new Error("Missing messages")
+  const actor = { ...f.owner, topicId: null }
+  const id = f.scenes.canvasByMessage(actor, canvas.id)
+  if (!id) throw new Error("Missing canvas")
+  await f.click(confirmation)
+  expect(f.store.publicUrlForCanvas(actor, id)).toBeTruthy()
+  await f.click(canvas)
+  expect(f.scenes.readPublic(id)).toBeUndefined()
+})
+
+it("allows a scene-only reply to the original canvas but not an unrelated actor or topic", async () => {
+  const f = await setup(forum, 42, true)
+  f.pi.enqueue("create_three_scene", {})
+  await f.send()
+  const id = f.buttons[0]?.id
+  if (!id) throw new Error("Missing live link")
+  const update = vi.spyOn(f.scenes, "update")
+  for (const [sender, topic] of [
+    [other, 42],
+    [user, 99],
+  ] as const) {
+    f.pi.enqueue("update_three_scene", { expectedRevision: 1, scene: outline })
+    await f.send(id, sender, topic)
+  }
+  expect(update).not.toHaveBeenCalled()
+  f.pi.enqueue("update_three_scene", { expectedRevision: 1, scene: outline })
+  await f.send(id)
+  expect(update).toHaveBeenCalledOnce()
+  expect(f.scenes.list({}).items[0]?.title).toBe(outline.title)
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+})
 
 it.each([privateChat, group])(
   "publishes only the confirmed build, updates the same site by reply, and withdraws all assets in a $type chat",
@@ -491,8 +732,9 @@ it("replaces only an undelivered orphan when the retry save outlives the durable
   })
 })
 
-it("does not save a late worker result or create a retry link after cancellation", async () => {
-  const f = await setup(forum, 42)
+it("stops drawing without withdrawing the canvas or saving a late worker result", async () => {
+  const f = await setup(forum, 42, true)
+  const logs = vi.spyOn(f.pi.logger, "info")
   const build = f.worker.build.getMockImplementation()
   if (!build) throw new Error("Missing fixture worker")
   const save = vi.spyOn(f.store, "save")
@@ -505,6 +747,7 @@ it("does not save a late worker result or create a retry link after cancellation
   const pending = f.registry
     .submit(forum.id, "Build", {
       routing: "main",
+      sceneActor: { userId: user.id, topicId: 42, hasReply: false },
       projectAdmission: { userId: user.id, topicId: 42 },
       delivery: { mode: "default", sourceMessageId: 1001, statusMessageId: 1002 },
     })
@@ -516,10 +759,25 @@ it("does not save a late worker result or create a retry link after cancellation
   expect(await replyBuild(f.registry, 1002, 1003)).toBeUndefined()
   expect(f.worker.build).toHaveBeenCalledOnce()
   expect(save).not.toHaveBeenCalled()
+  const [canvas] = f.scenes.list({}).items
+  if (!canvas) throw new Error("Missing canvas")
+  expect(f.scenes.readOwned({ ...f.owner, topicId: 42 }, canvas.id)).toMatchObject({
+    status: "published",
+    revision: 1,
+  })
+  expect(logs.mock.calls.map(([, fields]) => fields)).toContainEqual(
+    expect.objectContaining({
+      "event.name": "three.canvas.revision",
+      "three.step": "stop",
+      "operation.outcome": "cancelled",
+    }),
+  )
 })
 
 it("does not grant a first-build retry for a save failure", async () => {
   const f = await setup(group)
+  const info = vi.spyOn(f.pi.logger, "info")
+  const warn = vi.spyOn(f.pi.logger, "warn")
   vi.spyOn(f.store, "save").mockImplementationOnce(() => {
     throw new Error("Project limit reached")
   })
@@ -528,6 +786,20 @@ it("does not grant a first-build retry for a save failure", async () => {
   await f.send()
   f.pi.enqueue(threeProjectToolName, { path: "demo" })
   await f.send(f.latest("Could not save."))
+  expect(warn.mock.calls.map(([, fields]) => fields)).toContainEqual(
+    expect.objectContaining({
+      "event.name": "three.project.delivery",
+      "three.step": "save",
+      "operation.outcome": "error",
+    }),
+  )
+  expect(info.mock.calls.map(([, fields]) => fields)).toContainEqual(
+    expect.objectContaining({
+      "event.name": "three.project.attempt",
+      "three.reason": "unlinked",
+      "operation.outcome": "rejected",
+    }),
+  )
   expect(f.worker.build).toHaveBeenCalledTimes(1)
   expect(f.buttons).toHaveLength(0)
 })
@@ -630,6 +902,106 @@ it("recovers an unanswered worker failure by exact chat status without replay an
   f.pi.enqueue(threeProjectToolName, { path: "demo" })
   expect(await replyBuild(registry, 1002, 1005)).toBeUndefined()
   expect(f.worker.build).toHaveBeenCalledTimes(2)
+})
+
+it("recovers a live receipt without resending or rerunning the build", async () => {
+  const f = await setup(forum, 42, true)
+  const input = {
+    routing: "main" as const,
+    sceneActor: { userId: user.id, topicId: 42, hasReply: false },
+    projectAdmission: { userId: user.id, topicId: 42 },
+    delivery: { mode: "default" as const, sourceMessageId: 321, statusMessageId: 322 },
+  }
+  f.pi.enqueue("create_three_scene", {}, false)
+  f.pi.enqueue("create_three_scene", {}, false)
+  f.pi.enqueue("update_three_scene", { scene: outline, expectedRevision: 1 }, false)
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  await f.registry.submit(forum.id, "Draw", input)
+  const registry = await f.reopen()
+  const delivered = vi.fn(async () => true)
+  await registry.recover([forum.id], delivered)
+  await vi.waitFor(() => expect(delivered).toHaveBeenCalledOnce())
+  expect(f.worker.build).toHaveBeenCalledOnce()
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+  const scenes = f.scenes.list({}).items
+  expect(scenes).toHaveLength(1)
+  expect(f.scenes.readOwned({ ...f.owner, topicId: 42 }, scenes[0]?.id ?? "")).toMatchObject({
+    revision: 2,
+    spec: outline,
+  })
+})
+
+it("does not open or expose a drawing when a required scene grant is unavailable", async () => {
+  const f = await setup(group, undefined, true)
+  const { policy, revision } = f.control.snapshot()
+  policy.tools = policy.tools.filter((name) => name !== "update_three_scene")
+  f.control.save(policy, revision, "7")
+  f.control.applied(revision + 1, true)
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  await f.send()
+  expect(f.worker.build).toHaveBeenCalledOnce()
+  expect(f.canvas.sent).not.toHaveBeenCalled()
+  expect(f.scenes.list({}).items).toHaveLength(0)
+})
+
+it("rejects a revoked scene permission after Telegram accepted the link", async () => {
+  const f = await setup(group, undefined, true)
+  f.canvas.sent.mockImplementationOnce(async () => {
+    const { policy, revision } = f.control.snapshot()
+    policy.tools = []
+    f.control.save(policy, revision, "7")
+    f.control.applied(revision + 1, true)
+  })
+  const warnings = vi.spyOn(f.pi.logger, "info")
+  f.pi.enqueue("create_three_scene", { scene: outline }, false)
+  await f.send()
+  const [canvas] = f.scenes.list({}).items
+  if (!canvas) throw new Error("Missing canvas")
+  expect(f.scenes.readOwned({ ...f.owner, topicId: null }, canvas.id)).toMatchObject({
+    revision: 1,
+  })
+  expect(warnings.mock.calls.map(([, entry]) => entry)).toContainEqual(
+    expect.objectContaining({
+      "event.name": "three.canvas.delivery",
+      "three.reason": "permission_denied",
+    }),
+  )
+})
+
+it("correlates drawing events without logging scene data, public links or raw transport errors", async () => {
+  const f = await setup(group, undefined, true)
+  const info = vi.spyOn(f.pi.logger, "info")
+  const warn = vi.spyOn(f.pi.logger, "warn")
+  f.pi.enqueue("create_three_scene", {}, false)
+  f.pi.enqueue("update_three_scene", { expectedRevision: 1, scene: details }, false)
+  f.worker.build.mockRejectedValueOnce(
+    new ThreeProjectWorkerError("asset", "model", "not_in_manifest"),
+  )
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  await f.send()
+  expect(JSON.stringify(f.pi.requests.at(-1)?.messages)).toContain("model (not_in_manifest)")
+  const events = [...info.mock.calls, ...warn.mock.calls]
+    .map(([, fields]) => fields as Record<string, unknown>)
+    .filter((fields) => String(fields?.["event.name"]).startsWith("three."))
+  expect(events).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ "three.step": "receipt", "operation.outcome": "delivered" }),
+      expect.objectContaining({ "event.name": "three.canvas.revision", "three.revision": 2 }),
+      expect.objectContaining({ "event.name": "three.project.attempt", "three.reason": "asset" }),
+    ]),
+  )
+  const linked = events.filter((event) => !String(event["event.name"]).startsWith("three.worker."))
+  expect(new Set(linked.map((event) => event["pi.request_id"])).size).toBe(1)
+  expect(linked[0]?.["pi.request_id"]).toEqual(expect.any(String))
+  for (const value of [
+    details.description,
+    SUMIRE_ORIGIN,
+    "demo",
+    "telegram.chat_id",
+    "canvas:withdraw:",
+    f.scenes.list({}).items[0]?.id,
+  ])
+    expect(JSON.stringify(events)).not.toContain(value)
 })
 
 it("rechecks the group's applied tool permission before publishing", async () => {

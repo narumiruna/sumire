@@ -13,6 +13,7 @@ Start with `../pi-session-factory.ts` for runtime construction and `session.ts` 
 | `codemode.ts` | Host authorization, tool selection, and execution deadlines around native codemode. |
 | `progress.ts` | Durable progress document updates and model-facing progress context. |
 | `three-scenes.ts` | Scene tools scoped to one live Telegram input and its authorized scene binding. |
+| `live-canvas.ts` | Claim and deliver a public starter scene before accepting drawing updates or a new project build. |
 | `three-projects.ts` | Build one preview for an identified Telegram sender. Only the Telegram callback can publish it. |
 | `migration.ts` | Legacy codemode store migration, fork restoration, and interrupted-call compatibility. |
 
@@ -99,6 +100,10 @@ The Telegram adapter records the authenticated sender and topic on the pending d
 When an unanswered delivery leaves the outbox, keep its single scene reference under the sender, topic, and Telegram status ID in the chat session. This reference is not a history checkpoint. A new authorized reply can use the scene without replaying the interrupted task or restoring revoked work. The scene store checks ownership on every access. Reset removes these references.
 
 Scene data and visibility live in the separate `three-scenes.sqlite` state file. A create receipt keyed by the admitted request recovers an already committed publication without giving it another ID. Mutations are unsafe to replay. Delivery acknowledgement does not change the public scene.
+
+With all scene grants, Pi first calls `create_three_scene` with `{}`. The host opens a starter scene for the source message, reserves its delivery in SQLite, sends a separate Telegram message and saves its positive message ID. It then checks the live request and grants again. The same request can use `update_three_scene` for each complete, revision-checked snapshot. A pending send is not a receipt. Do not retry an uncertain send, write user content, or fall back to a previous scene. If Telegram did deliver the message, its creator can still withdraw it. A completed receipt is reusable even after a restart. Cancelling the task does not withdraw the scene.
+
+A direct new build also checks the canvas receipt when the capability is enabled. Project-only access does not grant any scene permission. A failed first build retains its canvas through the creator's retry chain. The confirmed release, not a newer draft, selects the public program link.
 
 ### Three.js project replies
 

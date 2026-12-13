@@ -103,13 +103,47 @@ For user-facing errors, see [URL failure messages](apps/bot/README.md#url-failur
 
 ### Three.js preview failures
 
-Find the `build_three_project` call. Match its `pi.tool_call_id` to the `three.worker.stage` logs and spans. Check `operation.outcome`, `three.stage`, the log's `three.duration_ms`, and `error.code`. A `timeout` identifies the last reported stage, not necessarily the cause.
+Use the same bounded UTC window for Docker and Logfire. First [check local logs](#docker-on-the-sumire-host). For example, to see only the Three.js events in a ten-minute window, substitute the incident dates:
 
-- `source`, `build_vm`, `build`, and `artifact` cover input, VM startup, Vite, and output validation.
-- `render_vm`, `render_start`, and `browser` cover the separate preview VM, guest script startup, and Chromium launch.
-- For `desktop` and `mobile`, check `_load` for navigation, `_frame` for the first visible WebGL draw, `_idle` for pending requests and frame checks, and `_capture` for the screenshot and context cleanup. Then check `browser_close` and `images` for shutdown and PNG validation.
+```sh
+docker compose logs --no-color --since 2026-12-13T09:40:00Z --until 2026-12-13T09:50:00Z --tail 2000 sumire |
+  grep -F '"event.name":"three.'
+```
 
-A failed tool call with no stage can occur before the worker runs. Check permissions and the reply target. Do not infer project ownership from message text. A delivered answer does not prove that a draft exists. After a rollout, verify both screenshots and the stage records on the deployment architecture. Only the creator can approve publication.
+1. **No canvas:** Check the four [scene permissions](apps/bot/README.md#share-a-3d-scene) and the current sender. Follow `three.canvas.delivery` from admission through `ready` to `receipt` by `pi.request_id`. Elapsed time starts at canvas admission. A starter scene is not a Telegram receipt. If delivery is uncertain, do not resend or resume drawing automatically. The original withdrawal button still works if Telegram accepted the message.
+2. **No changes:** Check `three.canvas.revision` for the stored revision, rejection, cancellation or withdrawal. The last successful drawing remains available after a failure or cancellation. `three.canvas.sync` aggregates successful status checks, scene payloads sent, failures and returns to successful HTTP service across viewers at most once a minute, plus shutdown. A successful response does not prove that any browser rendered it. Check with two independent anonymous browsers.
+3. **No program preview:** Find `three.project.attempt` and match its `pi.tool_call_id`. An unlinked reply, missing permission or busy worker can stop an attempt before a VM starts. Check `three.worker.failure` first, then `three.worker.summary` for total duration, last step and cleanup. A missing or invalid `three.protocol` means the guest detail is incomplete. Do not infer readiness from an absent sample.
+4. **No public program link:** Follow `three.project.delivery` from `save` through the desktop and mobile screenshots, disclosure, binding and confirmation button. `waiting_approval` requires the creator's action. Correlate that button's `delivery.message_id` with the callback's `telegram.message_id` in the original chat and time window; message numbers alone are not globally unique. A callback need not have a tool ID. A rejected or failed confirmation is not approval. If confirmation succeeded but the notification failed (`published_notification_failed`), the release is already public. Ask the creator to use the same confirmation button again to finish delivery. Do not rebuild. A Telegram text reply alone proves none of these steps.
+
+In the Logfire `bot` project, replace the example ID with one observed call. This query selects log events, not the associated timing spans:
+
+```sql
+SELECT start_timestamp, attributes->>'event.name' AS event,
+       attributes->>'three.stage' AS stage, attributes->>'three.step' AS step,
+       attributes->>'three.duration_ms' AS elapsed_ms,
+       attributes->>'operation.outcome' AS outcome,
+       attributes->>'three.reason' AS reason, attributes->>'error.code' AS code
+FROM records
+WHERE service_name = 'sumire'
+  AND start_timestamp >= '2026-12-13T09:40:00Z'
+  AND start_timestamp < '2026-12-13T09:50:00Z'
+  AND attributes->>'pi.tool_call_id' = 'EXAMPLE_CALL_ID'
+  AND attributes->>'event.name' LIKE 'three.%'
+ORDER BY start_timestamp
+LIMIT 200
+```
+
+Count only `three.worker.summary` logs for worker attempts. For step counts use only `three.worker.stage` end logs, **not** both those logs and the matching spans. The start event identifies work in progress. Wait events at 15 and 45 seconds report the latest available sample, not new page observations. `three.budget_ms` is the step budget; `three.remaining_ms` is the phase budget remaining.
+
+- Check input, build VM, Vite, artifacts and build VM close before diagnosing the separate render VM or browser launch.
+- For each viewport, check context creation, navigation, WebGL and the first visible draw. Compare pending requests at `resources` with the settled frame, page state, pause, capture and verification. An asset failure identifies a category and reason, not a path. Check bundled files and relative paths locally.
+- A guest page or step timeout differs from a host deadline, cancellation or VM interruption. Context close, browser close and VM cleanup have separate timings. A long interval between old markers can include cleanup. Do not interpret a 51-second `desktop_idle` interval as 51 seconds of network activity.
+
+**Synthetic ARM64/QEMU example, not a production diagnosis:** With diagnostics alone, 5,400 animated meshes reached desktop resources with zero pending requests and timed out there after 20.1 seconds. A delayed model and texture still had two requests pending at capture. Capture timed out after 35.4 seconds; browser shutdown added 27.8 seconds. Run the [offline fixtures](packages/three-projects/resources/README.md#offline-smoke-test) to compare the same inputs, both PNGs, first failures and cleanup on the target architecture.
+
+**Rollout and recovery:** Obtain permission for a minimized failing sample or have its owner compare the same revision locally. Use an isolated environment without credentials, production databases, workspaces or publication volumes. Keep private material and raw results out of Git and PRs. The original failure remains unverified until this comparison passes. After separate deployment approval, verify logs in Docker and Logfire, anonymous viewing during generation from outside the chat, and wildcard DNS and TLS. Have the creator confirm publication and test canvas and program withdrawal separately.
+
+Stop new writes on incorrect bindings, lost isolation, leaked data, incomplete screenshots or cleanup failures. Close affected public routes before reverting to code that cannot enforce current visibility. Restore a compatible bot, WebUI, guest images and schema together. The new scene database uses schema version 2; older binaries can refuse to open it. Preserve receipts, drafts, releases and Durable state. Do not replay tools or republish on recovery. Validate offline success, cancellation and existing public visibility before reopening ingress.
 
 ## Telegram polling failures
 
