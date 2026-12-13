@@ -22,6 +22,7 @@ import {
   type NestedToolExecutionResult,
   type Observation,
   type Registry,
+  type Submission,
   type TaskId,
 } from "@earendil-works/pi-durable"
 
@@ -31,7 +32,12 @@ import { AdminError } from "../../admin/store.js"
 import type { Logger } from "../../logging.js"
 import { Semaphore } from "../../semaphore.js"
 import type { ProjectAdmission } from "../../three-projects/types.js"
-import type { SessionAnswer, SessionHandle, SessionSettlement } from "../session-registry.js"
+import type {
+  SessionAnswer,
+  SessionHandle,
+  SessionSettlement,
+  SteerOptions,
+} from "../session-registry.js"
 import { assistantText, checkpointId, parseCheckpoint } from "./entries.js"
 import {
   durableCommitEvents,
@@ -46,6 +52,7 @@ import { type DurableAnswer, DurableOutbox } from "./outbox.js"
 import {
   BotSessionDoc,
   ConversationPurposeDoc,
+  canAdmitSavedInput,
   OutboxDoc,
   type PendingResponse,
   type ResponseDelivery,
@@ -201,7 +208,7 @@ export class DurableSession implements SessionHandle {
         (tx) => tx.submissionByRequest(item.conversationId, item.requestId),
         context,
       )
-      if (!native && item.answerEntryId === undefined)
+      if (!native && canAdmitSavedInput(item))
         session.#unsentAdmissions.set(item.requestId, session.#admission.acquire())
     }
     return session
@@ -293,6 +300,7 @@ export class DurableSession implements SessionHandle {
     options: {
       images?: ImageContent[]
       onAccepted?: () => void
+      waitForTurn?: () => Promise<void>
       delivery?: ResponseDelivery
       sceneAdmission?: SceneAdmission
       projectAdmission?: ProjectAdmission
@@ -310,6 +318,7 @@ export class DurableSession implements SessionHandle {
           conversationId: this.#conversation.id,
           content: jsonValue(content),
           delivery: jsonValue(options.delivery),
+          ...(options.waitForTurn ? { waitForTurn: true as const } : {}),
           ...(options.sceneAdmission ? { sceneAdmission: jsonValue(options.sceneAdmission) } : {}),
           ...(options.projectAdmission
             ? { projectAdmission: jsonValue(options.projectAdmission) }
@@ -327,7 +336,14 @@ export class DurableSession implements SessionHandle {
         this.#conversation.id,
         () => epoch !== owner.#epoch || this.closing,
       )
-      if (hasOlderInput && epoch === owner.#epoch && !this.closing)
+      if (pending && options.waitForTurn && epoch === owner.#epoch && !this.closing) {
+        await this.#outbox.record(pending)
+        if (epoch !== owner.#epoch) {
+          await this.acknowledge(requestId)
+          return { text: "", settlement: { status: "unanswered", reason: "aborted" } }
+        }
+        await options.waitForTurn()
+      } else if (hasOlderInput && epoch === owner.#epoch && !this.closing)
         await this.#conversation.waitForIdle(context)
       if (epoch !== owner.#epoch || this.closing)
         return { text: "", settlement: { status: "unanswered", reason: "aborted" } }
@@ -335,7 +351,7 @@ export class DurableSession implements SessionHandle {
       if (epoch !== owner.#epoch || this.closing)
         return { text: "", settlement: { status: "unanswered", reason: "aborted" } }
       // Write recovery intent first. submit's request ID closes the crash window between the two commits.
-      if (pending) await this.#outbox.record(pending)
+      if (pending && !pending.waitForTurn) await this.#outbox.record(pending)
       if (epoch !== this.rootOwner.#epoch || this.closing) {
         await this.acknowledge(requestId)
         return { text: "", settlement: { status: "unanswered", reason: "aborted" } }
@@ -349,40 +365,7 @@ export class DurableSession implements SessionHandle {
         return { text: "", settlement: { status: "unanswered", reason: "aborted" } }
       }
       options.onAccepted?.()
-      const settled = await submission.wait(context)
-      const settlement: SessionSettlement = {
-        status: settled.status,
-        ...(settled.status === "unanswered" ? { reason: durableReason(settled.reason) } : {}),
-      }
-      if (pending) await this.#outbox.waitForRelated(requestId)
-      if (this.closing) return { text: "", settlement }
-      await this.refresh()
-      await this.#updates
-      const done = settled.status === "done" && settled.type === "input"
-      const answer = done
-        ? await this.harness.commit((tx) => tx.entry(AssistantEntry, settled.answer), context)
-        : undefined
-      if (answer && answer.conversationId !== this.#conversation.id)
-        throw new Error("Durable answer belongs to another conversation")
-      const inputEntryId =
-        settled.entry === undefined ? undefined : `${this.#conversation.id}:${settled.entry}`
-      const text = assistantText(answer)
-      if (pending) {
-        const result = await this.#outbox.answer(requestId, text, answer)
-        if (answer && (done || result.media?.length))
-          await this.#outbox.captureAnswer(requestId, answer.id)
-        return {
-          ...(done || result.media?.length ? result : { text: "", requestId }),
-          settlement,
-          inputEntryId,
-        }
-      }
-      return {
-        text,
-        settlement,
-        inputEntryId,
-        ...(done && answer ? { entryId: checkpointId(answer) } : {}),
-      }
+      return await this.finishSubmission(submission, this.#conversation.id, requestId, pending)
     } finally {
       if (release) {
         if (this.closing) release()
@@ -393,6 +376,94 @@ export class DurableSession implements SessionHandle {
         for (const finish of this.#promptWaiters) finish()
         this.#promptWaiters.clear()
       }
+    }
+  }
+
+  async steerPending(
+    messageId: number,
+    prompt: string,
+    delivery: ResponseDelivery,
+    { images = [], onAccepted, sceneActor, projectAdmission }: SteerOptions,
+  ): Promise<SessionAnswer | undefined> {
+    const epoch = this.#epoch
+    const target = (await this.harness.snapshot(OutboxDoc, context))?.pending.find(
+      (item) =>
+        item.delivery.statusMessageId === messageId || item.delivery.sourceMessageId === messageId,
+    )
+    if (!target || this.closing || this.#epoch !== epoch) return undefined
+    const content = images.length ? [{ type: "text" as const, text: prompt }, ...images] : prompt
+    const pending: PendingResponse = {
+      requestId: randomUUID(),
+      conversationId: target.conversationId,
+      content: jsonValue(content),
+      delivery: jsonValue(delivery),
+      // Only a separately placed correction may use sender-scoped tools. An article
+      // or an unattended task does not acquire a sender through a correction.
+      ...(target.sceneAdmission && sceneActor
+        ? {
+            sceneAdmission: {
+              userId: sceneActor.userId,
+              topicId: sceneActor.topicId,
+              selection: { kind: "none" as const },
+            },
+          }
+        : {}),
+      ...(target.projectAdmission && projectAdmission
+        ? { projectAdmission: jsonValue(projectAdmission) }
+        : {}),
+    }
+    this.resumePendingAdmissions()
+    const submission = await this.#outbox.admitSteer(
+      target,
+      pending,
+      () => this.closing || this.#epoch !== epoch,
+    )
+    if (!submission) return undefined
+    onAccepted?.()
+    return this.finishSubmission(submission, target.conversationId, pending.requestId, pending)
+  }
+
+  private async finishSubmission(
+    submission: Submission,
+    conversationId: ConversationId,
+    requestId: string,
+    pending?: PendingResponse,
+  ): Promise<SessionAnswer> {
+    const settled = await submission.wait(context)
+    const settlement: SessionSettlement = {
+      status: settled.status,
+      ...(settled.status === "unanswered" ? { reason: durableReason(settled.reason) } : {}),
+    }
+    if (pending) await this.#outbox.waitForRelated(requestId)
+    if (this.closing) return { text: "", settlement }
+    if (conversationId === this.#conversation.id) {
+      await this.refresh()
+      await this.#updates
+    }
+    const done = settled.status === "done" && settled.type === "input"
+    const answer = done
+      ? await this.harness.commit((tx) => tx.entry(AssistantEntry, settled.answer), context)
+      : undefined
+    if (answer && answer.conversationId !== conversationId)
+      throw new Error("Durable answer belongs to another conversation")
+    const inputEntryId =
+      settled.entry === undefined ? undefined : `${conversationId}:${settled.entry}`
+    const text = assistantText(answer)
+    if (pending) {
+      const result = await this.#outbox.answer(requestId, text, answer)
+      if (answer && (done || result.media?.length))
+        await this.#outbox.captureAnswer(requestId, answer.id)
+      return {
+        ...(done || result.media?.length ? result : { text: "", requestId }),
+        settlement,
+        inputEntryId,
+      }
+    }
+    return {
+      text,
+      settlement,
+      inputEntryId,
+      ...(done && answer ? { entryId: checkpointId(answer) } : {}),
     }
   }
 
@@ -718,7 +789,7 @@ export class DurableSession implements SessionHandle {
       )
     let record = await readSubmission()
     if (isStale()) return undefined
-    if (!record && pending.answerEntryId === undefined) {
+    if (!record && canAdmitSavedInput(pending)) {
       this.resumePendingAdmissions()
       await owner.#outbox.admitPendingConversation(pending.conversationId, isStale)
       if (isStale()) return undefined

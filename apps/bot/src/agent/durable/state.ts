@@ -6,6 +6,7 @@ import {
   defineDoc,
   defineDocFamily,
   type EntryId,
+  type SubmissionId,
   type Tx,
 } from "@earendil-works/pi-durable"
 import type { ProjectAdmission, ProjectPreviewReceipt } from "../../three-projects/types.js"
@@ -145,6 +146,14 @@ export type PendingResponse = {
   media?: GeneratedMedia[]
   textMessageIds?: number[]
   relatedRequestIds?: string[]
+  steerAfter?: SubmissionId
+  waitForTurn?: true
+}
+
+// Steers are committed with their native input. A missing submission is never
+// an instruction to replay a steer against a different run.
+export function canAdmitSavedInput(item: PendingResponse): boolean {
+  return item.answerEntryId === undefined && item.steerAfter === undefined
 }
 
 export const sceneTopicKey = (topicId: number | null) => String(topicId ?? 0)

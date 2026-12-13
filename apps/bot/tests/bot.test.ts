@@ -538,6 +538,7 @@ describe("Telegram bot update routing", () => {
     expect(text).not.toContain("/ask")
     expect(text).not.toContain("<內容>")
     expect(text).not.toContain("steering/follow-up")
+    expect(text).toContain("請回覆該任務的進度訊息")
     expect(Array.from(text).length).toBeLessThanOrEqual(1_000)
     expect(sessions.submit).not.toHaveBeenCalled()
   })
@@ -1965,6 +1966,7 @@ describe("Telegram bot update routing", () => {
     await telegram.bot.handleUpdate(privateMessage(1, "你好"))
 
     expect(sessions.submit).toHaveBeenCalledWith(7, adminPrompt("你好"), {
+      intent: "newTurn",
       images: [],
       delivery: { mode: "default", sourceMessageId: 1, statusMessageId: 100 },
       sceneActor: { userId: 7, topicId: null, hasReply: false },
@@ -5256,6 +5258,7 @@ describe("Telegram bot update routing", () => {
       await telegram.bot.handleUpdate(reply)
       const [, prompt, options] = vi.mocked(sessions.submit).mock.calls[1] ?? []
       expect(prompt).toBe(adminPrompt("補充：請繼續"))
+      expect(options).toMatchObject({ routing: "steer", replyToMessageId: 100, intent: "steer" })
       expect(options).not.toHaveProperty("replyToBotMessageId")
       expect(options).not.toHaveProperty("unresolvedReplyPrompt")
     } finally {
@@ -5319,6 +5322,7 @@ describe("Telegram bot update routing", () => {
       const [, prompt, options] = vi.mocked(sessions.submit).mock.calls[1] ?? []
       expect(prompt).toBe(adminPrompt("補充：請繼續"))
       expect(options?.images).toHaveLength(1)
+      expect(options).toMatchObject({ routing: "steer", replyToMessageId: 100 })
       expect(options).not.toHaveProperty("replyToBotMessageId")
       expect(options).not.toHaveProperty("unresolvedReplyPrompt")
     } finally {

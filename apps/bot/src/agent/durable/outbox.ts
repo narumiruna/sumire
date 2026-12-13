@@ -13,6 +13,7 @@ import type { ProjectPreviewReceipt } from "../../three-projects/types.js"
 import { assistantText, checkpointId } from "./entries.js"
 import type { GeneratedMedia, GeneratedMediaFiles } from "./media.js"
 import {
+  canAdmitSavedInput,
   captureAnswerBindings,
   captureInterruptedBindings,
   OutboxDoc,
@@ -85,6 +86,82 @@ export class DurableOutbox {
       ;(await tx.doc(OutboxDoc)).pending.push(pending)
     }, context)
   }
+
+  private async waitForPlacement(target: PendingResponse, isStale: () => boolean) {
+    // Install the observer before reading the submission so placement cannot race the wait.
+    let placed!: () => void
+    const ready = new Promise<void>((resolve) => {
+      placed = resolve
+    })
+    const observation = this.harness.observeCommits({
+      advance: ({ changes }) => {
+        if (
+          changes.some(
+            (change) =>
+              change.type === "submission" &&
+              change.value.conversationId === target.conversationId &&
+              change.value.requestId === target.requestId &&
+              change.value.status !== "queued",
+          )
+        )
+          placed()
+      },
+      end: placed,
+    })
+    try {
+      const record = await this.harness.commit(
+        (tx) => tx.submissionByRequest(target.conversationId, target.requestId),
+        context,
+      )
+      if (record?.status === "queued") {
+        this.harness.resume()
+        await ready
+      } else if (!record && canAdmitSavedInput(target) && !isStale()) {
+        await this.admitPending(target, isStale)
+      }
+    } finally {
+      observation.detach()
+    }
+  }
+
+  async admitSteer(target: PendingResponse, pending: PendingResponse, isStale: () => boolean) {
+    await this.waitForPlacement(target, isStale)
+    if (isStale()) return undefined
+    const conversation = await this.harness.conversation(target.conversationId, context)
+    if (!conversation) return undefined
+    // The running conversation already holds an admission permit. Check its exact input and
+    // commit the steer and its delivery together, before a different run can take its place.
+    const id = await this.harness.commit(async (tx) => {
+      const outbox = await tx.doc(OutboxDoc)
+      if (!outbox.pending.some((item) => item.requestId === target.requestId)) return
+      const original = await tx.submissionByRequest(conversation.id, target.requestId)
+      const live = await tx.doc(LiveDoc, conversation.id)
+      if (original?.status !== "placed" || !live.run?.inputs.includes(original.id)) return
+      // Consecutive corrections may share a later answer even after the original run ends.
+      let predecessor = original.id
+      for (const item of outbox.pending) {
+        if (item.conversationId !== conversation.id || item.steerAfter === undefined) continue
+        const prior = await tx.submissionByRequest(conversation.id, item.requestId)
+        if (prior && (prior.status === "queued" || prior.status === "placed"))
+          predecessor = prior.id
+      }
+      if (isStale()) return
+      const id = await conversation.admit(tx, {
+        type: "input",
+        requestId: pending.requestId,
+        content: pending.content as UserInput,
+        whenBusy: "steer",
+        whenIdle: "reject",
+      })
+      outbox.pending.push({ ...pending, steerAfter: predecessor })
+      return id
+    }, context)
+    if (id === undefined) return undefined
+    const submission = await this.harness.submission(id, context)
+    if (!submission) throw new Error("Durable steer submission is missing")
+    return submission
+  }
+
   async relateInput(conversationId: ConversationId, requestId: string): Promise<void> {
     await this.harness.commit(async (tx) => {
       const live = await tx.doc(LiveDoc, conversationId)
@@ -138,6 +215,17 @@ export class DurableOutbox {
     const pending = (await this.harness.snapshot(OutboxDoc, context))?.pending.find(
       (item) => item.requestId === requestId,
     )
+    const predecessor = pending?.steerAfter
+    if (entry && predecessor !== undefined) {
+      const previous = await this.harness.commit((tx) => tx.submission(predecessor), context)
+      if (
+        previous?.type === "input" &&
+        previous.status === "done" &&
+        previous.conversationId === entry.conversationId &&
+        previous.answer === entry.id
+      )
+        text = "補充內容已併入同一則回覆。"
+    }
     return {
       text,
       requestId,
@@ -203,7 +291,7 @@ export class DurableOutbox {
       ) ?? []
     await Promise.all(
       pending.map(async (item) => {
-        if (isClosing() || item.answerEntryId !== undefined) return
+        if (isClosing() || !canAdmitSavedInput(item)) return
         const native = await this.harness.commit(
           (tx) => tx.submissionByRequest(item.conversationId, item.requestId),
           context,
@@ -264,7 +352,7 @@ export class DurableOutbox {
           try {
             const conversation = await this.harness.conversation(pending.conversationId, context)
             if (!conversation) throw new Error("Durable outbox conversation is missing")
-            if (this.beforeSubmit && pending.answerEntryId === undefined) {
+            if (this.beforeSubmit && canAdmitSavedInput(pending)) {
               const saved = await this.harness.commit(
                 (tx) => tx.submissionByRequest(pending.conversationId, pending.requestId),
                 context,
@@ -293,7 +381,7 @@ export class DurableOutbox {
               const saved = await tx.submissionByRequest(pending.conversationId, pending.requestId)
               if (saved) return saved.id
               // A saved answer without its native submission cannot authorize model replay.
-              if (current.answerEntryId !== undefined) return null
+              if (!canAdmitSavedInput(current)) return null
               return conversation.admit(tx, {
                 type: "input",
                 requestId: pending.requestId,
@@ -355,6 +443,7 @@ export class DurableOutbox {
       if (isClosing()) return
       const conversation = await this.harness.conversation(pending.conversationId, context)
       if (!conversation) throw new Error("Durable outbox conversation is missing")
+      if (pending.waitForTurn) await conversation.waitForIdle(context)
       const id = await this.harness.commit(async (tx) => {
         const current = (await tx.doc(OutboxDoc)).pending.find(
           (item) => item.requestId === pending.requestId,
@@ -362,6 +451,7 @@ export class DurableOutbox {
         if (!current || isClosing()) return undefined
         const saved = await tx.submissionByRequest(pending.conversationId, pending.requestId)
         if (saved) return saved.id
+        if (!canAdmitSavedInput(current)) return undefined
         return conversation.admit(tx, {
           type: "input",
           requestId: pending.requestId,
@@ -409,7 +499,7 @@ export class DurableOutbox {
       if (input?.conversationId === pending.conversationId)
         answer.inputEntryId = checkpointId(input)
     }
-    if (!text && !answer.media?.length)
+    if (!answer.text && !answer.media?.length)
       answer.text = entry ? NO_RESPONSE_TEXT : "AI 服務暫時無法使用，請稍後再試。"
     const current = (await this.harness.snapshot(OutboxDoc, context))?.pending.find(
       (item) => item.requestId === pending.requestId,
