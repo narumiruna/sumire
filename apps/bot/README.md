@@ -369,31 +369,17 @@ The fixed event name is the message and grouping key. An approved network error 
 
 To verify after an authorized rollout, use an isolated instance and an approved test project. Start the released image with only its test `SENTRY_DSN` and without `BOT_ADMIN_ID`; the bot must exit with code 1, and the test project must display an `application.failed` event without exception text. With the test DSN already supplied securely in the shell environment, an isolated run is `docker run --rm --env SENTRY_DSN sumire:local`. Do not inject faults in the production container. Confirm that production is healthy and that Logfire still receives its normal telemetry. To stop the new export, remove `SENTRY_DSN` and recreate the bot while keeping `LOGFIRE_TOKEN` and its data volumes unchanged.
 
-### Event and outcome contract
-
-| Fields | Purpose |
-| --- | --- |
-| `event.name` | Stable application event identifier, independent of the human-readable summary. |
-| `telegram.chat_id`, `telegram.message_id`, `telegram.update_id` | Request correlation. A delivery span's `telegram.message_id` identifies the source input; `delivery.message_id` identifies a confirmed outgoing message. |
-| `pi.session_id`, `pi.request_id`, `pi.submission_id`, `pi.conversation_id`, `pi.task_id`, `pi.entry_id` | Correlation for model/tool work and recovery, when native state provides these identities. Settlement `pi.entry_id` is the numeric native answer ID; transport checkpoints encode `conversationId:entryId`. |
-| `telegram.outcome`, `pi.outcome`, `delivery.outcome`, `recovery.outcome` | Explicit domain outcomes, not an inference from span completion. |
-| `error.type`, `error.code`, `error.cause.*`, `http.response.status_code`, `http.request.method` | Bounded error metadata without raw exception text or payloads. |
-
-Request outcomes distinguish delivered answers, rejected input, unavailable results, failures, cancellation, and steering/follow-up admission. A handled download or model failure is not recorded as a successful request. Operational failures set a real OpenTelemetry ERROR status and error level; ordinary cancellation does not. Successful or cancelled spans can retain the default UNSET status: use their explicit outcome instead of treating UNSET as success.
+### Log redaction
 
 The SDK's default scrubber stays enabled. Only exact, reviewed application keys are exempt after deterministic projection. This keeps normal session IDs and safe policy words from causing whole-record scrubbing. Do not add broad safe prefixes or globally disable scrubbing. Startup `pi.instructions.loaded` records only the instruction SHA-256, character count, and bounded tool metadata; it does not export the assembled prompt. Model/tool lifecycle events are owned by the durable session observation path so resumed work does not depend on a foreground prompt subscription.
 
-### Trace coverage
+Custom spans omit raw URLs, fetched text, prompts, and Morsel share links. HTTP and undici auto-instrumentation stay disabled because Telegram embeds credentials in API paths. Polling failures use the redacting logger instead of grammY's raw console output.
 
-`telegram.request` and `pi.submit` cover admitted AI requests. `telegram.download` records attempts, streamed bytes, size limit, phase, and outcome. Streamed-byte counts include discarded partial attempts; a rejected metadata-only input has zero network attempts. Generated-media delivery uses the same `telegram.deliver` contract and image/text component spans. Failure-stage metadata distinguishes file reads, Telegram uploads, durable receipt recording, text delivery, and acknowledgement. A confirmed upload response is not the same as a persisted receipt; the failure stage distinguishes them. Root `delivery.bytes` counts image bytes read in that delivery attempt; component `delivery.bytes` is the image size, not proof of an accepted upload. `delivery.confirmed_components` counts known Telegram message responses, including previously confirmed components. An ambiguous upload is never repeated just to improve telemetry.
-
-`telegram.recovery` records scheduling, not completion: recovery remains non-blocking. Per-response `telegram.recover_response` spans record delivered, incomplete, cancelled, or failed transport. `telegram.acknowledge` spans at the registry owner record durable outbox acknowledgement separately as acknowledged, pending, or cancelled. A delivered response does not prove its receipt was committed; recovery can attempt final acknowledgement after its response span closes. Acknowledgement failures retain the existing pending-work behavior and do not trigger an immediate upload retry. Durable identities connect recovered work to the original request; a restarted process does not promise to reuse the original trace ID.
-
-`url.load` and `morsel.publish` retain metadata-only spans. URL loading records HMAC fingerprints, the successful final hostname, loader/source, bounded attempts/diagnostics, length, truncation, and outcome. Match `telegram.input_url_fingerprint` against `url.fingerprint` to check the exact requested URL. Equivalent URL formatting can produce different fingerprints; the process-local HMAC key changes on restart. Raw URLs, fetched text, prompts, and Morsel share links are not custom span attributes. HTTP and undici auto-instrumentation remain disabled because Telegram embeds credentials in its API paths.
+See [Trace a request](../../TROUBLESHOOTING.md#trace-a-request) and [Telegram polling failures](../../TROUBLESHOOTING.md#telegram-polling-failures) for diagnosis.
 
 ### Export health and process lifecycle
 
-Telemetry is optional. SDK faults must not stop or repeat model work or transport side effects. Enqueue success is not proof that Logfire received a record. OpenTelemetry warnings and errors use a separate, bounded stderr-only diagnostic path with fixed identifiers and safe error metadata. It never exports diagnostics recursively or prints raw exporter arguments. Monitor `telemetry.*` diagnostics independently of Logfire, including suppression notices during a repeated outage.
+Telemetry is optional. SDK faults must not stop or repeat model work or transport side effects. OpenTelemetry warnings and errors use a separate, bounded stderr-only diagnostic path with fixed identifiers and safe error metadata. It never exports diagnostics recursively or prints raw exporter arguments.
 
 The application owns startup failure reporting, resource cleanup, and final logger shutdown. Failures are recorded before the configured logger closes, cleanup attempts all named resources, and cleanup errors do not replace the original startup failure. Sumire disables Logfire's process hooks with `advanced.processHooks: false`. Its own exception and rejection handlers report safe error metadata and attempt a bounded flush. On SIGTERM, Sumire drains application work before shutting down telemetry. The application reports unhandled rejections and continues running. Uncaught exceptions retain Node's fatal behavior: Node-owned fatal stderr output is outside the application logger's redaction boundary and must have restricted access. New automatic instrumentation or process handlers require the same privacy review and real-SDK regression tests.
 
@@ -410,10 +396,6 @@ On 2026-11-11, clean installation and all five root gates passed with Node.js 26
 This change does not deploy or prove actual Logfire receipt, retention, sampling, or alert behavior. After authorized rollout, the deployment operator must check the typed fields, one successful and one controlled invalid-input outcome, and one harmless photo-description request in an approved test chat. Confirm actual Logfire receipt and a healthy service without generating images or injecting production network faults.
 
 The Logfire administrator must restrict access to historical telemetry and assess whether older records contain real credentials or reply content. Apply the account's retention/deletion policy and revoke/replace any exposed credentials if exposure is confirmed. Do not copy historical secrets or conversation payloads into source, test snapshots, issues, or PRs. Keep the previous image and state volumes for rollback; if an older image restores unsafe export paths, disable Logfire export under operator control until a privacy-safe release is restored. Never reset chats or delete durable state to repair logging.
-
-Telegram polling retries transient failures such as `ECONNRESET` every five seconds, also honoring Telegram's `retry_after` when rate-limited. Failures use the redacting logger rather than grammY's raw console output: one warning per minute during an outage, followed by a recovery message. Unauthorized-token (`401`) and competing-poller (`409`) errors stop the process immediately; other polling failures stop it after the runner's 15-hour retry window. Fatal errors are also redacted and exit with a nonzero status so Compose can restart the service.
-
-If polling warnings continue, check the container's outbound HTTPS connection to `api.telegram.org`, including any VPN, proxy, or firewall. Retries cannot fix a blocked network. If a token has appeared in old logs, revoke it via @BotFather, replace `BOT_TOKEN` in `.env`, and rebuild/recreate the service with `docker compose up -d --build sumire`.
 
 ## Telegram attachment download retries
 
@@ -690,9 +672,9 @@ Build and run from the repository root so the Dockerfile can copy `apps/bot/` an
 ```bash
 docker build -t sumire:local .
 docker compose up -d --build
-docker compose logs -f sumire
-docker compose down
 ```
+
+See [Troubleshooting Sumire](../../TROUBLESHOOTING.md) to check Docker logs and Logfire traces. To stop the service, run `docker compose down`.
 
 The image includes Git, GitHub CLI (`gh`), OpenSSH client tools (`ssh`, `ssh-keygen`), and CA certificates for HTTPS cloning. The build checks these tools offline as the non-root bot user. Configure GitHub.com authentication through **Secrets & variables → Secrets → Connect GitHub**, using a deployment-owned OAuth App with Device Flow enabled. Its public Client ID is stored through the WebUI, not an environment variable. The verified account is saved only after explicit confirmation; expiring tokens refresh before shell execution. Manual `GH_TOKEN` PAT controls remain available, and credential changes take effect after application without restart. See [GitHub CLI setup and trust limits](../../docs/runtime-config.md#github-cli-authentication). The coding VM does not use SSH credentials. When `bash` is allowed, every active chat can use the configured GitHub account over HTTPS. Review all chat approvals before enabling it.
 

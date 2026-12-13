@@ -36,9 +36,9 @@ Run the primary TypeScript bot with Docker Compose from the repository root:
 ```bash
 cp .env.example .env
 docker compose up -d --build
-docker compose logs -f sumire
-docker compose down
 ```
+
+See [Troubleshooting Sumire](TROUBLESHOOTING.md) to check Docker logs and Logfire traces. To stop the service, run `docker compose down`.
 
 ### Error tracking
 
