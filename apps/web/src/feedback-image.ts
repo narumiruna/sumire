@@ -11,8 +11,7 @@ export interface Rectangle {
   height: number
 }
 export type Mark =
-  | { kind: "pen"; points: Point[] }
-  | { kind: "box" | "redact"; from: Point; to: Point }
+  { kind: "pen"; points: Point[] } | { kind: "box" | "redact"; from: Point; to: Point }
 export function rectangle(from: Point, to: Point): Rectangle {
   return {
     x: Math.min(from.x, to.x),

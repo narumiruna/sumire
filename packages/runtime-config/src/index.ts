@@ -12,12 +12,7 @@ export type RuntimeConfigEntry = RuntimeConfigMetadata &
     | { name: string; kind: "variable"; value: string }
   )
 export type RuntimeConfigErrorCode =
-  | "invalid"
-  | "limit"
-  | "kind"
-  | "unavailable"
-  | "locked"
-  | "missing"
+  "invalid" | "limit" | "kind" | "unavailable" | "locked" | "missing"
 const messages: Record<RuntimeConfigErrorCode, string> = {
   invalid: "Invalid runtime configuration name, value, or metadata",
   limit: "Runtime configuration supports at most 256 entries",

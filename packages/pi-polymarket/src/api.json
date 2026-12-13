@@ -213,7 +213,7 @@
                         "toTemporalInstant": {
                           "description": "() => Instant"
                         },
-                        "__@toPrimitive@2232": {
+                        "__@toPrimitive@2159": {
                           "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                         }
                       },
@@ -263,7 +263,7 @@
                         "toJSON",
                         "getVarDate",
                         "toTemporalInstant",
-                        "__@toPrimitive@2232"
+                        "__@toPrimitive@2159"
                       ],
                       "additionalProperties": true
                     }
@@ -412,7 +412,7 @@
                         "toTemporalInstant": {
                           "description": "() => Instant"
                         },
-                        "__@toPrimitive@2232": {
+                        "__@toPrimitive@2159": {
                           "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                         }
                       },
@@ -462,7 +462,7 @@
                         "toJSON",
                         "getVarDate",
                         "toTemporalInstant",
-                        "__@toPrimitive@2232"
+                        "__@toPrimitive@2159"
                       ],
                       "additionalProperties": true
                     }
@@ -623,7 +623,7 @@
                         "toTemporalInstant": {
                           "description": "() => Instant"
                         },
-                        "__@toPrimitive@2232": {
+                        "__@toPrimitive@2159": {
                           "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                         }
                       },
@@ -673,7 +673,7 @@
                         "toJSON",
                         "getVarDate",
                         "toTemporalInstant",
-                        "__@toPrimitive@2232"
+                        "__@toPrimitive@2159"
                       ],
                       "additionalProperties": true
                     }
@@ -1033,7 +1033,7 @@
                         "toTemporalInstant": {
                           "description": "() => Instant"
                         },
-                        "__@toPrimitive@2232": {
+                        "__@toPrimitive@2159": {
                           "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                         }
                       },
@@ -1083,7 +1083,7 @@
                         "toJSON",
                         "getVarDate",
                         "toTemporalInstant",
-                        "__@toPrimitive@2232"
+                        "__@toPrimitive@2159"
                       ],
                       "additionalProperties": true
                     }
@@ -1232,7 +1232,7 @@
                         "toTemporalInstant": {
                           "description": "() => Instant"
                         },
-                        "__@toPrimitive@2232": {
+                        "__@toPrimitive@2159": {
                           "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                         }
                       },
@@ -1282,7 +1282,7 @@
                         "toJSON",
                         "getVarDate",
                         "toTemporalInstant",
-                        "__@toPrimitive@2232"
+                        "__@toPrimitive@2159"
                       ],
                       "additionalProperties": true
                     }
@@ -1431,7 +1431,7 @@
                         "toTemporalInstant": {
                           "description": "() => Instant"
                         },
-                        "__@toPrimitive@2232": {
+                        "__@toPrimitive@2159": {
                           "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                         }
                       },
@@ -1481,7 +1481,7 @@
                         "toJSON",
                         "getVarDate",
                         "toTemporalInstant",
-                        "__@toPrimitive@2232"
+                        "__@toPrimitive@2159"
                       ],
                       "additionalProperties": true
                     }
@@ -1630,7 +1630,7 @@
                         "toTemporalInstant": {
                           "description": "() => Instant"
                         },
-                        "__@toPrimitive@2232": {
+                        "__@toPrimitive@2159": {
                           "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                         }
                       },
@@ -1680,7 +1680,7 @@
                         "toJSON",
                         "getVarDate",
                         "toTemporalInstant",
-                        "__@toPrimitive@2232"
+                        "__@toPrimitive@2159"
                       ],
                       "additionalProperties": true
                     }
@@ -2464,7 +2464,7 @@
                         "toTemporalInstant": {
                           "description": "() => Instant"
                         },
-                        "__@toPrimitive@2232": {
+                        "__@toPrimitive@2159": {
                           "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                         }
                       },
@@ -2514,7 +2514,7 @@
                         "toJSON",
                         "getVarDate",
                         "toTemporalInstant",
-                        "__@toPrimitive@2232"
+                        "__@toPrimitive@2159"
                       ],
                       "additionalProperties": true
                     }
@@ -2663,7 +2663,7 @@
                         "toTemporalInstant": {
                           "description": "() => Instant"
                         },
-                        "__@toPrimitive@2232": {
+                        "__@toPrimitive@2159": {
                           "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                         }
                       },
@@ -2713,7 +2713,7 @@
                         "toJSON",
                         "getVarDate",
                         "toTemporalInstant",
-                        "__@toPrimitive@2232"
+                        "__@toPrimitive@2159"
                       ],
                       "additionalProperties": true
                     }
@@ -3026,7 +3026,7 @@
                         "toTemporalInstant": {
                           "description": "() => Instant"
                         },
-                        "__@toPrimitive@2232": {
+                        "__@toPrimitive@2159": {
                           "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                         }
                       },
@@ -3076,7 +3076,7 @@
                         "toJSON",
                         "getVarDate",
                         "toTemporalInstant",
-                        "__@toPrimitive@2232"
+                        "__@toPrimitive@2159"
                       ],
                       "additionalProperties": true
                     }
@@ -3225,7 +3225,7 @@
                         "toTemporalInstant": {
                           "description": "() => Instant"
                         },
-                        "__@toPrimitive@2232": {
+                        "__@toPrimitive@2159": {
                           "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                         }
                       },
@@ -3275,7 +3275,7 @@
                         "toJSON",
                         "getVarDate",
                         "toTemporalInstant",
-                        "__@toPrimitive@2232"
+                        "__@toPrimitive@2159"
                       ],
                       "additionalProperties": true
                     }
@@ -8218,7 +8218,7 @@
                         "toTemporalInstant": {
                           "description": "() => Instant"
                         },
-                        "__@toPrimitive@2232": {
+                        "__@toPrimitive@2159": {
                           "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                         }
                       },
@@ -8268,7 +8268,7 @@
                         "toJSON",
                         "getVarDate",
                         "toTemporalInstant",
-                        "__@toPrimitive@2232"
+                        "__@toPrimitive@2159"
                       ],
                       "additionalProperties": true
                     }
@@ -8417,7 +8417,7 @@
                         "toTemporalInstant": {
                           "description": "() => Instant"
                         },
-                        "__@toPrimitive@2232": {
+                        "__@toPrimitive@2159": {
                           "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                         }
                       },
@@ -8467,7 +8467,7 @@
                         "toJSON",
                         "getVarDate",
                         "toTemporalInstant",
-                        "__@toPrimitive@2232"
+                        "__@toPrimitive@2159"
                       ],
                       "additionalProperties": true
                     }
@@ -8653,7 +8653,7 @@
                         "toTemporalInstant": {
                           "description": "() => Instant"
                         },
-                        "__@toPrimitive@2232": {
+                        "__@toPrimitive@2159": {
                           "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                         }
                       },
@@ -8703,7 +8703,7 @@
                         "toJSON",
                         "getVarDate",
                         "toTemporalInstant",
-                        "__@toPrimitive@2232"
+                        "__@toPrimitive@2159"
                       ],
                       "additionalProperties": true
                     }
@@ -10876,7 +10876,7 @@
                     "toTemporalInstant": {
                       "description": "() => Instant"
                     },
-                    "__@toPrimitive@2232": {
+                    "__@toPrimitive@2159": {
                       "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                     }
                   },
@@ -10926,7 +10926,7 @@
                     "toJSON",
                     "getVarDate",
                     "toTemporalInstant",
-                    "__@toPrimitive@2232"
+                    "__@toPrimitive@2159"
                   ],
                   "additionalProperties": true
                 }
@@ -11075,7 +11075,7 @@
                     "toTemporalInstant": {
                       "description": "() => Instant"
                     },
-                    "__@toPrimitive@2232": {
+                    "__@toPrimitive@2159": {
                       "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                     }
                   },
@@ -11125,7 +11125,7 @@
                     "toJSON",
                     "getVarDate",
                     "toTemporalInstant",
-                    "__@toPrimitive@2232"
+                    "__@toPrimitive@2159"
                   ],
                   "additionalProperties": true
                 }
@@ -13136,7 +13136,7 @@
                         "toTemporalInstant": {
                           "description": "() => Instant"
                         },
-                        "__@toPrimitive@2232": {
+                        "__@toPrimitive@2159": {
                           "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                         }
                       },
@@ -13186,7 +13186,7 @@
                         "toJSON",
                         "getVarDate",
                         "toTemporalInstant",
-                        "__@toPrimitive@2232"
+                        "__@toPrimitive@2159"
                       ],
                       "additionalProperties": true
                     }
@@ -13335,7 +13335,7 @@
                         "toTemporalInstant": {
                           "description": "() => Instant"
                         },
-                        "__@toPrimitive@2232": {
+                        "__@toPrimitive@2159": {
                           "description": "{ (hint: \"default\"): string; (hint: \"string\"): string; (hint: \"number\"): number; (hint: string): string | number; }"
                         }
                       },
@@ -13385,7 +13385,7 @@
                         "toJSON",
                         "getVarDate",
                         "toTemporalInstant",
-                        "__@toPrimitive@2232"
+                        "__@toPrimitive@2159"
                       ],
                       "additionalProperties": true
                     }
@@ -17713,6 +17713,51 @@
               },
               "required": ["amount", "legs"],
               "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "abovePositionId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "belowPositionId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "amount": {
+                  "type": "object",
+                  "properties": {
+                    "$bigint": {
+                      "type": "string",
+                      "pattern": "^-?[0-9]+$"
+                    }
+                  },
+                  "required": ["$bigint"],
+                  "additionalProperties": false
+                },
+                "metadata": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": ["abovePositionId", "belowPositionId", "amount"],
+              "additionalProperties": true
             }
           ]
         }
@@ -17823,6 +17868,59 @@
                 }
               },
               "required": ["amount", "legs"],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "abovePositionId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "belowPositionId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "amount": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "$bigint": {
+                          "type": "string",
+                          "pattern": "^-?[0-9]+$"
+                        }
+                      },
+                      "required": ["$bigint"],
+                      "additionalProperties": false
+                    },
+                    {
+                      "const": "max",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "metadata": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": ["abovePositionId", "belowPositionId"],
               "additionalProperties": true
             }
           ]
@@ -17943,43 +18041,384 @@
     "method": "planCollateralReturn",
     "secure": true,
     "readOnly": true,
-    "signature": "(): Promise<CollateralReturnPlanResponse>",
-    "description": "Plans a collateral return for the authenticated account.\n\nThe returned plan is an inspectable artifact: review the collateral it\nreleases, the inputs it consumes, and the residual-position impact, and\napply any application-specific limits before executing it with\n{@link SecureWalletActions.executeCollateralReturnPlanexecuteCollateralReturnPlan}.\nA truncated plan is one executable chunk of a larger return; execute and\nconfirm it before requesting the next plan.",
-    "args": []
+    "signature": "(request: PlanDirectionalCollateralReturnRequest, options?: RequestOptions): Promise<DirectionalCollateralReturnPlanResponse>\n(request?: PlanComboCollateralReturnRequest, options?: RequestOptions): Promise<CollateralReturnPlanResponse>",
+    "description": "Plans a collateral return for the authenticated account.\n\nPlans from Combo positions by default; `{ scope: 'combo' }` is the\nexplicit form. Pass `{ scope: 'directional' }` to plan from the positions\nheld in directional events.\n\nThe returned plan is an inspectable artifact: review the collateral it\nreleases, the inputs it consumes, and the residual-position impact, and\napply any application-specific limits before executing it with\n{@link SecureWalletActions.executePlanexecutePlan}.\nA truncated plan is one executable chunk of a larger return; execute and\nconfirm it before requesting the next plan. A directional plan without\ncalls has nothing to execute.",
+    "args": [
+      {
+        "name": "request",
+        "optional": true,
+        "type": "PlanCollateralReturnRequest",
+        "schema": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "scope": {
+                  "const": "directional",
+                  "type": "string"
+                }
+              },
+              "required": ["scope"],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "scope": {
+                  "anyOf": [
+                    {
+                      "const": "combo",
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "required": [],
+              "additionalProperties": true
+            }
+          ]
+        }
+      },
+      {
+        "name": "options",
+        "optional": true,
+        "type": "RequestOptions | undefined",
+        "schema": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "signal": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "aborted": {
+                          "type": "boolean"
+                        },
+                        "onabort": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "description": "(this: AbortSignal, ev: Event) => any"
+                            }
+                          ]
+                        },
+                        "reason": {
+                          "description": "any"
+                        },
+                        "throwIfAborted": {
+                          "description": "() => void"
+                        },
+                        "addEventListener": {
+                          "description": "{ <K extends keyof AbortSignalEventMap>(type: K, listener: (this: AbortSignal, ev: AbortSignalEventMap[K]) => any, options?: boolean | AddEventListenerOptions | undefined): void; (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | ... 1 more ... | undefined): void; }"
+                        },
+                        "removeEventListener": {
+                          "description": "{ <K extends keyof AbortSignalEventMap>(type: K, listener: (this: AbortSignal, ev: AbortSignalEventMap[K]) => any, options?: boolean | EventListenerOptions | undefined): void; (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | ... 1 more ... | undefined): void; }"
+                        },
+                        "dispatchEvent": {
+                          "description": "(event: Event) => boolean"
+                        }
+                      },
+                      "required": [
+                        "aborted",
+                        "onabort",
+                        "reason",
+                        "throwIfAborted",
+                        "addEventListener",
+                        "removeEventListener",
+                        "dispatchEvent"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                },
+                "timeout": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "const": false,
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "retries": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    }
+                  ]
+                }
+              },
+              "required": [],
+              "additionalProperties": true
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "group": "wallet",
+    "method": "planDirectionalSplit",
+    "secure": true,
+    "readOnly": true,
+    "signature": "(request: PlanDirectionalSplitRequest, options?: RequestOptions): Promise<DirectionalCollateralReturnPlanResponse>",
+    "description": "Plans directional splits that spend up to `maxSpend` pUSD, with bucket YES\npositions, to rebuild threshold positions. Requires an owner signer.\n\nPass the `conditionId` of any market in a directional event to limit the\nplan to that event; the SDK derives the event locally. Omit it to plan\nacross every directional event.\n\nExecute the plan with\n{@link SecureWalletActions.executePlanexecutePlan}. After a truncated\nplan confirms, plan again with the remaining budget.",
+    "args": [
+      {
+        "name": "request",
+        "optional": false,
+        "type": "PlanDirectionalSplitRequest",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "maxSpend": {
+              "type": "number"
+            },
+            "conditionId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["maxSpend"],
+          "additionalProperties": true
+        }
+      },
+      {
+        "name": "options",
+        "optional": true,
+        "type": "RequestOptions | undefined",
+        "schema": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "signal": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "aborted": {
+                          "type": "boolean"
+                        },
+                        "onabort": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "description": "(this: AbortSignal, ev: Event) => any"
+                            }
+                          ]
+                        },
+                        "reason": {
+                          "description": "any"
+                        },
+                        "throwIfAborted": {
+                          "description": "() => void"
+                        },
+                        "addEventListener": {
+                          "description": "{ <K extends keyof AbortSignalEventMap>(type: K, listener: (this: AbortSignal, ev: AbortSignalEventMap[K]) => any, options?: boolean | AddEventListenerOptions | undefined): void; (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | ... 1 more ... | undefined): void; }"
+                        },
+                        "removeEventListener": {
+                          "description": "{ <K extends keyof AbortSignalEventMap>(type: K, listener: (this: AbortSignal, ev: AbortSignalEventMap[K]) => any, options?: boolean | EventListenerOptions | undefined): void; (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | ... 1 more ... | undefined): void; }"
+                        },
+                        "dispatchEvent": {
+                          "description": "(event: Event) => boolean"
+                        }
+                      },
+                      "required": [
+                        "aborted",
+                        "onabort",
+                        "reason",
+                        "throwIfAborted",
+                        "addEventListener",
+                        "removeEventListener",
+                        "dispatchEvent"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                },
+                "timeout": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "const": false,
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "retries": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    }
+                  ]
+                }
+              },
+              "required": [],
+              "additionalProperties": true
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "group": "wallet",
+    "method": "executePlan",
+    "secure": true,
+    "readOnly": false,
+    "signature": "(request: ExecutePlanRequest): Promise<TransactionHandle>",
+    "description": "Executes a plan for the authenticated account. Accepts collateral return,\ndirectional collateral return and directional split plans.\n\nExecution signs and submits the exact calls carried by the plan, as one\nwallet transaction; nothing is recomputed on the client, and no approval\ntransactions are run implicitly.\nConfirmation stays explicit through the returned handle's `wait()`.\n\nIf wallet state changed since the plan was created, the service rejects\nthe submission; request a fresh plan and execute that instead. If the\nwallet has not approved the Router to spend its pUSD and positions, the\nservice also rejects the submission; run\n{@link SecureWalletActions.setupTradingApprovalssetupTradingApprovals}\nand execute the same plan again.",
+    "args": [
+      {
+        "name": "request",
+        "optional": false,
+        "type": "ExecutePlanRequest",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "plan": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "planHash": {
+                      "type": "string"
+                    },
+                    "chainId": {
+                      "type": "number"
+                    },
+                    "wallet": {
+                      "type": "string"
+                    },
+                    "routerCall": {
+                      "description": "CollateralReturnRouterCall"
+                    }
+                  },
+                  "required": ["planHash", "chainId", "wallet", "routerCall"],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "planHash": {
+                      "type": "string"
+                    },
+                    "chainId": {
+                      "type": "number"
+                    },
+                    "wallet": {
+                      "type": "string"
+                    },
+                    "scope": {
+                      "anyOf": [
+                        {
+                          "const": "directional",
+                          "type": "string"
+                        },
+                        {
+                          "const": "directional_split",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "routerCalls": {
+                      "description": "CollateralReturnRouterCall[]"
+                    }
+                  },
+                  "required": ["planHash", "chainId", "wallet", "scope", "routerCalls"],
+                  "additionalProperties": true
+                }
+              ]
+            }
+          },
+          "required": ["plan"],
+          "additionalProperties": true
+        }
+      }
+    ]
   },
   {
     "group": "wallet",
     "method": "executeCollateralReturnPlan",
     "secure": true,
     "readOnly": false,
-    "signature": "(request: ExecuteCollateralReturnPlanRequest): Promise<TransactionHandle>",
-    "description": "Executes a collateral return plan for the authenticated account.\n\nExecution signs and submits the exact call carried by the plan; nothing is\nrecomputed on the client, and no approval transactions are run implicitly.\nConfirmation stays explicit through the returned handle's `wait()`.\n\nIf wallet state changed since the plan was created, the service rejects\nthe submission; request a fresh plan and execute that instead.",
+    "signature": "(request: ExecutePlanRequest): Promise<TransactionHandle>",
+    "description": "Executes a collateral return plan for the authenticated account.",
     "args": [
       {
         "name": "request",
         "optional": false,
-        "type": "{ plan: { [x: string]: unknown; planHash: `0x${string}`; chainId: number; wallet: _polymarket_bindings.EvmAddress; routerCall: _polymarket_bindings_combos.CollateralReturnRouterCall; }; }",
+        "type": "ExecutePlanRequest",
         "schema": {
           "type": "object",
           "properties": {
             "plan": {
-              "type": "object",
-              "properties": {
-                "planHash": {
-                  "type": "string"
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "planHash": {
+                      "type": "string"
+                    },
+                    "chainId": {
+                      "type": "number"
+                    },
+                    "wallet": {
+                      "type": "string"
+                    },
+                    "routerCall": {
+                      "description": "CollateralReturnRouterCall"
+                    }
+                  },
+                  "required": ["planHash", "chainId", "wallet", "routerCall"],
+                  "additionalProperties": true
                 },
-                "chainId": {
-                  "type": "number"
-                },
-                "wallet": {
-                  "type": "string"
-                },
-                "routerCall": {
-                  "description": "CollateralReturnRouterCall"
+                {
+                  "type": "object",
+                  "properties": {
+                    "planHash": {
+                      "type": "string"
+                    },
+                    "chainId": {
+                      "type": "number"
+                    },
+                    "wallet": {
+                      "type": "string"
+                    },
+                    "scope": {
+                      "anyOf": [
+                        {
+                          "const": "directional",
+                          "type": "string"
+                        },
+                        {
+                          "const": "directional_split",
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    "routerCalls": {
+                      "description": "CollateralReturnRouterCall[]"
+                    }
+                  },
+                  "required": ["planHash", "chainId", "wallet", "scope", "routerCalls"],
+                  "additionalProperties": true
                 }
-              },
-              "required": ["planHash", "chainId", "wallet", "routerCall"],
-              "additionalProperties": true
+              ]
             }
           },
           "required": ["plan"],
@@ -19896,7 +20335,7 @@
     "secure": true,
     "readOnly": true,
     "signature": "<const TSubscriptions extends readonly SecureSubscriptionSpec[]>(subscriptions: TSubscriptions): Promise<SubscriptionHandle<EventForSubscriptionSpecs<TSubscriptions>>>",
-    "description": "Starts one or more realtime subscriptions on this client.\n\nThe `prices.crypto`, `prices.crypto.twap`, `prices.equity`, and\n`prices.equity.twap` topics\nrequire explicit filters and include history snapshots and live updates.\nLegacy source-named topics retain their existing filter and event behavior.\nThese four topics include `source`, identifying the source of the update\nor entire history batch, including empty batches. Unknown source names remain\nstrings. Crypto sources are constant; equity sources may change across\nreconnects. Cached history starts fresh whenever the source changes.\nThese four topics accept an optional `provider` pin. Omit it to follow the\ndefault. A pin may fall back or be ignored when selection is disabled;\n`source` always identifies the actual producer. Different provider choices,\nincluding omission, use separate connections, even if they serve the same source.\nAn optional `onSubscribed` callback reports the provider the server confirms,\non acceptance and after every reconnect.\n`PriceProvider.Binance` requests Binance USDT spot closes under USD symbols\non `prices.crypto`; on other price topics it falls back to the default.\nEvent `seq` values are scoped to one channel on one WebSocket connection\nand reset after reconnecting. Subscriptions with more than 64 filters use\nmultiple connections, so their sequence values may interleave.",
+    "description": "Starts one or more realtime subscriptions on this client.\n\nThe `prices.crypto`, `prices.crypto.twap`, `prices.equity`, and\n`prices.equity.twap` topics\nrequire explicit filters and include history snapshots and live updates.\nThese four topics include `source`, identifying the source of the update\nor entire history batch, including empty batches. Unknown source names remain\nstrings. Crypto sources are constant; equity sources may change across\nreconnects. Cached history starts fresh whenever the source changes.\nThese four topics accept an optional `provider` pin. Omit it to follow the\ndefault. A pin may fall back or be ignored when selection is disabled;\n`source` always identifies the actual producer. Different provider choices,\nincluding omission, use separate connections, even if they serve the same source.\nAn optional `onSubscribed` callback reports the provider the server confirms,\non acceptance and after every reconnect.\n`PriceProvider.Binance` requests Binance USDT spot closes under USD symbols\non `prices.crypto`; on other price topics it falls back to the default.\nEvent `seq` values are scoped to one channel on one WebSocket connection\nand reset after reconnecting. Subscriptions with more than 64 filters use\nmultiple connections, so their sequence values may interleave.",
     "args": [
       {
         "name": "subscriptions",

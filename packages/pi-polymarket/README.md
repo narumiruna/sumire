@@ -27,8 +27,8 @@ This private workspace is not published to npm. Sumire bundles the public tools 
 | `polymarket_account_query` | Positions, portfolio value, activity, PnL, account trades, and notifications. |
 | `polymarket_account_execute` | Delete notifications. |
 | `polymarket_rewards_query` | Market rewards, earnings, and order scoring. |
-| `polymarket_wallet_query` | Trading approval state, collateral return plans, and conversion or horizontal split/merge preparation. |
-| `polymarket_wallet_execute` | Approvals, asset transfers, position split/merge/redemption, conversion, horizontal split/merge, and collateral return execution. |
+| `polymarket_wallet_query` | Trading approval state, collateral return and directional split plans, and conversion or horizontal split/merge preparation. |
+| `polymarket_wallet_execute` | Approvals, asset transfers, position split/merge/redemption, conversion, horizontal split/merge, and execution of collateral return and directional split plans. |
 | `polymarket_orders_query` | Signer- and wallet-scoped open orders, order details, and settlement status. With `listOpenOrders`, pass the market condition ID as `market` if filtering by `assetId` or `tokenId`. |
 | `polymarket_orders_execute` | Create/sign orders, submit orders, cancel signer or Deposit Wallet orders, and send an order heartbeat. |
 | `polymarket_subscriptions_query` | Open public or authenticated SDK subscriptions. |
@@ -60,6 +60,8 @@ Send this to `polymarket_api`. It returns the tool name, description, positional
 ```
 
 `args` contains positional SDK arguments, not an extra wrapper around a single request. The SDK validates request values. Schema hints stop at nested type references; they are not a replacement for upstream types. No arguments are parsed as code.
+
+For `planCollateralReturn`, omit the request to plan from Combo positions or pass `{ "scope": "directional" }` for directional positions. `planDirectionalSplit` requires `maxSpend`. Both actions only prepare plans. Review a plan before authorizing `executePlan`, which signs and submits the calls in the plan.
 
 Client selection defaults to `public`. Set `client` to `secure` to use the host account. Actions shared by both clients use the same signature unless `polymarket_api` lists a separate secure signature. Secure account methods can omit the account address.
 

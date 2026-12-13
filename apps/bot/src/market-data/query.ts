@@ -34,11 +34,7 @@ const taiwanBankCurrencies = new Set([
 const maxQuoteCurrencies = ["usdt", "twd", "btc"]
 
 export type MarketProvider =
-  | "Bank of Taiwan"
-  | "Frankfurter"
-  | "MAX Exchange"
-  | "TWSE"
-  | "Yahoo Finance"
+  "Bank of Taiwan" | "Frankfurter" | "MAX Exchange" | "TWSE" | "Yahoo Finance"
 
 export interface MarketDataDependencies {
   fetchImplementation?: MarketFetch

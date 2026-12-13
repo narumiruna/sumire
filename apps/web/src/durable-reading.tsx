@@ -6,8 +6,7 @@ import { formatDurableTime, recordIcon, recordTitle, recordTone } from "./durabl
 import { t } from "./i18n.js"
 
 export type ReadingBlock =
-  | { type: "message"; entry: DurableEntryItem }
-  | { type: "events"; entries: DurableEntryItem[] }
+  { type: "message"; entry: DurableEntryItem } | { type: "events"; entries: DurableEntryItem[] }
 
 /** Presentation grouping only: never infer a sender's authority from saved text. */
 export function readingBlocks(entries: readonly DurableEntryItem[]): ReadingBlock[] {
