@@ -55,6 +55,7 @@ function inspectPage() {
   const deferred = new Map()
   let frameStart = performance.now()
   let resumeAt = 0
+  let flush = "pending"
   let resources = 0
   const loaded = () => performance.getEntriesByType("resource").length
   // Give the browser two frame costs to process input, compositor and driver
@@ -75,7 +76,7 @@ function inspectPage() {
       deferred.delete(id)
       if (paused) return
       // A newly completed asset also releases a deferred render loop.
-      if (repeat && performance.now() < resumeAt && loaded() === resources) {
+      if (repeat && flush !== "running" && performance.now() < resumeAt && loaded() === resources) {
         deferred.set(id, requestFrame(run))
         return
       }
@@ -96,9 +97,17 @@ function inspectPage() {
       rendered,
       blocked,
       paused,
-      // Allow loader callbacks and a subsequent animation-driven draw to
-      // commit. Native frame barriers do not request a redraw from the page.
-      settle: () => new Promise((resolve) => requestFrame(() => requestFrame(resolve))),
+      // On the first pass, let queued callbacks replace a loading frame.
+      // They run before our barrier. Restore throttling before the next
+      // frame so a recurring loop cannot keep the preview busy.
+      settle: () =>
+        new Promise((resolve) => {
+          if (flush === "pending") flush = "running"
+          requestFrame(() => {
+            flush = "done"
+            requestFrame(resolve)
+          })
+        }),
       pause: () => {
         paused = true
       },

@@ -324,10 +324,11 @@ async function validateSource() {
   log("Source validation passed")
 }
 
-// No animation callback and no loader: a single synchronous draw must
-// still produce both images. Use the same pixel contract as the GLB scene.
-async function staticFrame() {
-  const traceStatic = trace("static")
+// Use the same pixel contract as the GLB scene, without any resource
+// requests that could release a deferred application callback.
+async function checkFrame(animated) {
+  const label = animated ? "throttled" : "static"
+  const frames = trace(label)
   const result = await worker.preview(
     [
       {
@@ -353,17 +354,32 @@ async function staticFrame() {
       gl.attachShader(program,shader(gl.FRAGMENT_SHADER,'#version 300 es\\nprecision highp float;out vec4 c;void main(){c=vec4(251.,141.,73.,255.)/255.;}'));
       gl.linkProgram(program);
       gl.useProgram(program);
-      gl.clearColor(35/255,64/255,90/255,1);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.drawArrays(gl.TRIANGLES,0,3);
+      function draw(loading) {
+        if (loading) gl.clearColor(1,0,1,1);
+        else gl.clearColor(35/255,64/255,90/255,1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.drawArrays(gl.TRIANGLES,0,3);
+      }
+      if (${animated}) {
+        // Advance only the page clock. The loading frame costs 150 ms and
+        // the next callback stays throttled until the worker lets it run.
+        let clock = 0;
+        performance.now = () => clock;
+        function loop() {
+          requestAnimationFrame(loop);
+          draw(clock === 0);
+          clock += 150;
+        }
+        requestAnimationFrame(loop);
+      } else draw(false);
     `),
       },
     ],
     signal,
-    traceStatic.report,
+    frames.report,
   )
   for (const name of ["desktop", "mobile"]) checkPixels(result[name], name)
-  log("Static single-frame validation passed")
+  log(`${label} frame validation passed`)
 }
 
 async function negative(result) {
@@ -453,7 +469,8 @@ try {
     }
   }
   if (!positiveOnly && result) {
-    await staticFrame()
+    await checkFrame(false)
+    await checkFrame(true)
     await negative(result)
   }
 } finally {
