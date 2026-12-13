@@ -60,7 +60,7 @@ export async function recoverTelegramResponses(
                 return delivered
               }
               try {
-                const topicId = answer.projectPreview?.topicId
+                const topicId = answer.projectPreview?.topicId ?? answer.projectRetryTopicId
                 const recoveryContext = new Context(
                   {
                     update_id: 0,
@@ -148,6 +148,9 @@ export async function recoverTelegramResponses(
                 if (messageId === undefined) return finish(false)
                 span.setAttribute("delivery.message_id", messageId)
                 stage = "ack"
+                // An unanswered notice has no transcript checkpoint. Keep the actual
+                // Telegram ID for the registry's final acknowledgement.
+                if (!checkpoint) answer.textMessageIds = [messageId]
                 await sessions.recordDelivery(
                   chatId,
                   checkpoint,

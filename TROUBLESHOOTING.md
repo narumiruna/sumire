@@ -101,6 +101,16 @@ Check `telegram.acknowledge` separately for an acknowledged, pending, or cancell
 
 For user-facing errors, see [URL failure messages](apps/bot/README.md#url-failure-messages). For a missing interactive project link, check whether the creator received and confirmed the [Three.js project preview](docs/webui.md#threejs-project-publishing). A ZIP or HTML attachment does not confirm publication.
 
+### Three.js preview failures
+
+Find the `build_three_project` call. Match its `pi.tool_call_id` to the `three.worker.stage` logs and spans. Check `operation.outcome`, `three.stage`, the log's `three.duration_ms`, and `error.code`. A `timeout` identifies the last reported stage, not necessarily the cause.
+
+- `source`, `build_vm`, `build`, and `artifact` cover input, VM startup, Vite, and output validation.
+- `render_vm`, `render_start`, and `browser` cover the separate preview VM, guest script startup, and Chromium launch.
+- For `desktop` and `mobile`, check `_load` for navigation, `_frame` for the first visible WebGL draw, `_idle` for pending requests and frame checks, and `_capture` for the screenshot and context cleanup. Then check `browser_close` and `images` for shutdown and PNG validation.
+
+A failed tool call with no stage can occur before the worker runs. Check permissions and the reply target. Do not infer project ownership from message text. A delivered answer does not prove that a draft exists. After a rollout, verify both screenshots and the stage records on the deployment architecture. Only the creator can approve publication.
+
 ## Telegram polling failures
 
 | Symptom | Interpretation and next check |

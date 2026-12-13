@@ -113,13 +113,15 @@ export const SceneBindingDoc = defineDocFamily({
   initial: (sceneId: string | null) => ({ sceneId }),
 })
 
+type ProjectBinding = { projectId?: string; retryReference?: string }
+
 export const ProjectBindingDoc = defineDocFamily({
   checkpointWhen: () => false,
   kind: "sumire.three-project-answer",
   version: 1,
   family: true,
   scope: "session",
-  initial: (projectId: string) => ({ projectId }),
+  initial: (binding: ProjectBinding) => binding,
 })
 
 export const SceneConversationDoc = defineDocFamily({
@@ -141,6 +143,8 @@ export type PendingResponse = {
   answerEntryId?: EntryId
   sceneAdmission?: SceneAdmission
   projectAdmission?: ProjectAdmission
+  projectRetryReference?: string
+  projectBuildFailed?: true
   projectPreview?: ProjectPreviewReceipt
   sceneIds?: string[]
   media?: GeneratedMedia[]
@@ -183,17 +187,46 @@ export function projectBindingKey(actor: ProjectAdmission, reference: string | n
   return `${actor.userId}:${actor.topicId ?? 0}:${key}`
 }
 
+export function projectRetryKey(pending: PendingResponse) {
+  return pending.projectRetryReference ?? `retry:${pending.requestId}`
+}
+
+export async function activeProjectRetry(tx: Tx, actor: ProjectAdmission, reference: string) {
+  const binding = await tx.doc(ProjectBindingDoc, projectBindingKey(actor, reference), {})
+  if (!binding.projectId && binding.retryReference === reference) return binding
+}
+
 async function captureProjectBinding(tx: Tx, pending: PendingResponse, reference: string | number) {
   const admission = pending.projectAdmission
-  const projectId = pending.projectPreview?.projectId ?? admission?.projectId
-  if (admission && projectId)
-    await tx.doc(ProjectBindingDoc, projectBindingKey(admission, reference), projectId)
+  if (!admission) return
+  const key = projectBindingKey(admission, reference)
+  const projectId = pending.projectPreview?.projectId ?? admission.projectId
+  if (projectId) await tx.doc(ProjectBindingDoc, key, { projectId })
+  else if (pending.projectBuildFailed) {
+    // Status, replacement and later failures share one retry even across restarts.
+    const retryReference = projectRetryKey(pending)
+    if (!pending.projectRetryReference)
+      await tx.doc(ProjectBindingDoc, projectBindingKey(admission, retryReference), {
+        retryReference,
+      })
+    await tx.doc(ProjectBindingDoc, key, { retryReference })
+  }
 }
 
 // Keep references, never a synthetic answer checkpoint or a request to replay.
-export async function captureInterruptedBindings(tx: Tx, pending: PendingResponse) {
+export async function captureInterruptedBindings(
+  tx: Tx,
+  pending: PendingResponse,
+  delivered: readonly number[] = [],
+) {
+  if (pending.answerEntryId !== undefined) return
   const status = pending.delivery.statusMessageId
-  if (status === undefined || pending.answerEntryId !== undefined) return
+  if (pending.projectBuildFailed) {
+    for (const id of delivered)
+      if (id !== status && Number.isSafeInteger(id) && id > 0)
+        await captureProjectBinding(tx, pending, id)
+  }
+  if (status === undefined) return
   await captureProjectBinding(tx, pending, status)
   const admission = pending.sceneAdmission
   if (!admission) return

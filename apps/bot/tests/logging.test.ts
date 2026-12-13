@@ -1,3 +1,4 @@
+import { ThreeProjectWorkerError } from "@narumitw/sumire-three-projects/worker"
 import { SpanStatusCode } from "@opentelemetry/api"
 import { HttpError } from "grammy"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -14,6 +15,7 @@ import {
   withLogSpan,
 } from "../src/logging.js"
 import { createLocalDiagnostics } from "../src/logging-runtime.js"
+import { traceProjectWorker } from "../src/three-projects/telemetry.js"
 
 const loggers: ReturnType<typeof createLogger>[] = []
 afterEach(async () => {
@@ -39,6 +41,86 @@ function setup(verbose = true, token: string | undefined = "write-token") {
   loggers.push(logger)
   return { client, logger, stderr, output: () => stderr.mock.calls.flat().join(" ") }
 }
+
+describe("Three.js worker diagnostics", () => {
+  it("attributes the timeout to the active stage without exporting guest output", async () => {
+    const { logger, client, output } = setup()
+    const spans: SpanAttributes[] = []
+    client.span = async (name, { attributes, callback }) => {
+      const fields = { ...attributes, name } as SpanAttributes
+      spans.push(fields)
+      return callback({
+        setAttribute(key, value) {
+          fields[key] = value
+        },
+      })
+    }
+    const failure = new ThreeProjectWorkerError("timeout")
+    failure.cause = Object.assign(new Error("private-browser-log"), { code: "private_detail" })
+    await expect(
+      traceProjectWorker(logger, "call_test", new AbortController().signal, async (report) => {
+        report("render_vm")
+        report("desktop_frame")
+        report("desktop_capture")
+        throw failure
+      }),
+    ).rejects.toBe(failure)
+    expect(spans).toMatchObject([
+      { "three.stage": "render_vm", "operation.outcome": "completed" },
+      { "three.stage": "desktop_frame", "operation.outcome": "completed" },
+      {
+        name: "three.worker.stage",
+        "three.stage": "desktop_capture",
+        "pi.tool_call_id": "call_test",
+        "operation.outcome": "error",
+        "error.code": "timeout",
+        "error.type": "ThreeProjectWorkerError",
+      },
+    ])
+    expect(client.warning).toHaveBeenCalledExactlyOnceWith(
+      "{sumire_message}",
+      expect.objectContaining({
+        "three.stage": "desktop_capture",
+        "three.duration_ms": expect.any(Number),
+        "error.code": "timeout",
+      }),
+    )
+    expect(output()).toContain('"error.code":"timeout"')
+    expect(output() + JSON.stringify(spans)).not.toContain("private")
+  })
+
+  it("distinguishes cancellation, admission failure and completed work", async () => {
+    const { logger, client, output } = setup()
+    const controller = new AbortController()
+    await expect(
+      traceProjectWorker(logger, "call_ok", controller.signal, async (report) => {
+        report("images")
+        return 42
+      }),
+    ).resolves.toBe(42)
+    const failure = new Error("private-worker-log")
+    await expect(
+      traceProjectWorker(logger, "call_busy", controller.signal, async () => {
+        throw failure
+      }),
+    ).rejects.toBe(failure)
+    await expect(
+      traceProjectWorker(logger, "call_cancel", controller.signal, async (report) => {
+        report("mobile_load")
+        controller.abort(failure)
+        throw failure
+      }),
+    ).rejects.toBe(failure)
+    expect(client.info.mock.calls.map(([, fields]) => fields)).toMatchObject([
+      { "three.stage": "images", "operation.outcome": "completed" },
+      { "three.stage": "mobile_load", "operation.outcome": "cancelled" },
+    ])
+    expect(client.warning.mock.calls.map(([, fields]) => fields)).toMatchObject([
+      { "three.stage": "admission", "error.code": "unavailable" },
+    ])
+    expect(output()).not.toContain("private")
+  })
+})
 
 describe("safe metadata", () => {
   it("removes complete URLs, credentials, bearer values and Telegram tokens", () => {

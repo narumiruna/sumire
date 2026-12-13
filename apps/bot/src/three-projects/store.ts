@@ -195,11 +195,14 @@ export class ThreeProjectStore {
     target: ProjectTarget | undefined,
     requestId: string,
     artifact: ProjectArtifact,
+    retryReference?: string,
   ) {
     requireOwner(owner)
+    if (retryReference !== undefined && (target || !retryReference.startsWith("retry:")))
+      throw new Error("Invalid Three.js retry")
     if (!requestId || requestId.length > 512) throw new Error("Invalid Three.js build request ID")
     this.#pruneDrafts()
-    const request = digest(requestId)
+    const request = digest(retryReference ?? requestId)
     try {
       return this.#transaction(() => {
         const existing = this.#get<DraftRow & { was_new: number }>(
@@ -219,16 +222,26 @@ export class ThreeProjectStore {
               : !existing.was_new
           )
             throw new Error("Three.js build request already belongs to another target")
-          return savedDraft(existing)
+          if (!retryReference) return savedDraft(existing)
+          // SQLite can commit before the durable retry link. Replace only the
+          // unsent draft with this attempt's freshly validated artifact.
+          if (
+            existing.message_id !== null ||
+            existing.token !== null ||
+            !existing.approved ||
+            this.#owned(owner, existing.project_id).state !== null
+          )
+            throw unavailable()
+          this.#run("DELETE FROM drafts WHERE id=?", existing.id)
         }
         const project = target ? this.#owned(owner, target.projectId) : undefined
-        const projectId = project?.id ?? id()
+        const projectId = project?.id ?? existing?.project_id ?? id()
         if (target && project) {
           this.#checkState(project.id, project.state)
           if (revision(project.state) !== target.revision)
             throw new ApprovalError("Three.js project revision changed; start a new build")
         }
-        if (!target) {
+        if (!target && !existing) {
           if (
             this.#count("SELECT count(*) AS count FROM projects WHERE user_id=?", owner.userId) >=
               projectsPerCreator ||

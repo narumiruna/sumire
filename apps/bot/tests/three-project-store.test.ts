@@ -103,6 +103,20 @@ describe("Three.js project storage", () => {
     expect(store.confirm(owner, token, 11, authorize)).toEqual(publication)
   })
 
+  it("does not replace a bound or cancelled preview through a stale retry", () => {
+    const retry = "retry:first"
+    const first = store.save(owner, undefined, "attempt", fixture("first"), retry)
+    const token = store.bindPreview(owner, first.id, 77)
+    restart()
+    expect(() => store.save(owner, undefined, "late", fixture("changed"), retry)).toThrow()
+    expect(store.preview(owner, first.id)?.desktop).toEqual(fixture("first").desktop)
+    expect(store.confirm(owner, token, 77, authorize).projectId).toBe(first.projectId)
+    const cancelled = store.save(owner, undefined, "attempt", fixture("cancelled"), "retry:second")
+    store.invalidateChat(owner.chatId)
+    expect(() => store.save(owner, undefined, "late", fixture("changed"), "retry:second")).toThrow()
+    expect(store.preview(owner, cancelled.id)).toBeUndefined()
+  })
+
   it("opens a pre-topic database without losing private projects or pending approvals", () => {
     const draft = store.save(owner, undefined, "legacy", fixture("private"))
     const token = store.bindPreview(owner, draft.id, 77)

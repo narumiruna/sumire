@@ -5,6 +5,7 @@ import path from "node:path"
 import { crc32, deflateSync } from "node:zlib"
 import { createThreeProjectDisplay } from "@narumitw/sumire-three-projects/display"
 import { threeProjectLimits } from "@narumitw/sumire-three-projects/types"
+import { ThreeProjectWorkerError } from "@narumitw/sumire-three-projects/worker"
 import type { Transformer } from "grammy"
 import type { InlineKeyboardMarkup, Update, User } from "grammy/types"
 import { afterEach, expect, it, vi } from "vitest"
@@ -125,7 +126,7 @@ async function setup(chat: typeof privateChat | typeof group | typeof forum, top
   }
   const source = { text: "original" }
   const worker = {
-    build: vi.fn(async () => ({
+    build: vi.fn(async (_workspace?: string, _path?: string, _signal?: AbortSignal) => ({
       ...images,
       files: [
         {
@@ -163,12 +164,13 @@ async function setup(chat: typeof privateChat | typeof group | typeof forum, top
   let id = 500
   let sequence = 0
   const messages: Array<{ method: string; text: string; id: number; topic: unknown }> = []
-  const receipt = { fail: false, text: "" }
+  const receipt = { fail: false, failEdit: false, text: "" }
   const transport: Transformer = async (_previous, method, payload) => {
     const data = payload as Record<string, unknown>
     const messageId = typeof data.message_id === "number" ? data.message_id : id++
     const text = telegramPayloadText(payload) ?? ""
     messages.push({ method, text, id: messageId, topic: data.message_thread_id })
+    if (method === "editMessageText" && receipt.failEdit) throw new Error("Status removed")
     if (method === "sendMessage" && text.startsWith("作品已發布：")) {
       if (receipt.fail) {
         receipt.fail = false
@@ -244,6 +246,18 @@ async function setup(chat: typeof privateChat | typeof group | typeof forum, top
       },
     })
   }
+  const latest = (label: string) => {
+    const message = messages.findLast(({ text }) => text.includes(label))
+    if (!message) throw new Error("Missing answer")
+    return message.id
+  }
+  const failBuild = async (reply?: number) => {
+    worker.build.mockRejectedValueOnce(new ThreeProjectWorkerError("timeout"))
+    pi.enqueue(threeProjectToolName, { path: "demo" }, false)
+    pi.enqueueAnswer("Build stopped.")
+    await send(reply)
+    return latest("Build stopped.")
+  }
   const submit = async (reply?: number) => {
     const start = buttons.length
     pi.enqueue(threeProjectToolName, { path: "demo" }, false)
@@ -273,6 +287,8 @@ async function setup(chat: typeof privateChat | typeof group | typeof forum, top
     buttons,
     messages,
     worker,
+    latest,
+    failBuild,
     click,
     submit,
     send,
@@ -325,7 +341,7 @@ it.each([privateChat, group])(
 )
 
 it("keeps forum previews and publication in the topic and follows the creator's later replies", async () => {
-  const { pi, store, owner, send, submit, click, messages, buttons, worker } = await setup(
+  const { pi, store, owner, send, submit, click, messages, buttons, worker, latest } = await setup(
     forum,
     42,
   )
@@ -339,11 +355,6 @@ it("keeps forum previews and publication in the topic and follows the creator's 
   const target = store.target(owner, first.id)
   expect(target).toBeDefined()
   expect(store.target(owner, photos[0]?.id)).toEqual(target)
-  const latest = (label: string) => {
-    const message = messages.findLast(({ text }) => text.includes(label))
-    if (!message) throw new Error("Missing answer")
-    return message.id
-  }
   const answer = latest("Preview prepared")
   await click(first, first.id, other)
   await click(first, first.id, user, 43)
@@ -377,6 +388,248 @@ it("keeps forum previews and publication in the topic and follows the creator's 
   await send(publication.id)
   const last = await submit(latest("Another change?"))
   expect(store.target(owner, last.id)).toEqual({ ...target, revision: 2 })
+})
+
+it("retries only the creator's exact failed first build, not text, a follow-up, or rollback", async () => {
+  const f = await setup(forum, 42)
+  const failed = await f.failBuild()
+  f.pi.enqueueAnswer("Build stopped.")
+  await f.send()
+  const unrelated = f.latest("Build stopped.")
+  f.pi.enqueueAnswer("Let's discuss it.")
+  await f.send(failed)
+  const followUp = f.latest("Let's discuss it.")
+  for (const [id, sender, topic] of [
+    [failed, other, 42],
+    [failed, user, 43],
+    [unrelated, user, 42],
+    [followUp, user, 42],
+    [9999, user, 42],
+  ] as const) {
+    f.pi.enqueue(threeProjectToolName, { path: "demo" })
+    await f.send(id, sender, topic)
+  }
+  f.pi.enqueue(threeProjectToolName, { previous: true })
+  await f.send(failed)
+  expect(f.worker.preview).not.toHaveBeenCalled()
+  expect(f.worker.build).toHaveBeenCalledTimes(1)
+  expect(f.buttons).toHaveLength(0)
+  const success = await f.submit(failed)
+  const target = f.store.target(f.owner, success.id)
+  expect(target?.revision).toBe(0)
+  await f.click(success, success.id, other)
+  expect(f.store.target(f.owner, success.id)?.revision).toBe(0)
+  expect(f.store.target(f.owner, (await f.submit(failed)).id)).toEqual(target)
+})
+
+it.each([false, true])(
+  "links a replacement failure notice to the same retry (recovery=%s)",
+  async (recover) => {
+    const f = await setup(forum, 42)
+    f.receipt.failEdit = true
+    f.worker.build.mockRejectedValueOnce(new ThreeProjectWorkerError("timeout"))
+    f.pi.enqueue(threeProjectToolName, { path: "demo" }, false)
+    f.pi.enqueueFailure()
+    let registry = f.registry
+    if (recover) {
+      await registry.submit(forum.id, "Build", {
+        routing: "main",
+        projectAdmission: { userId: user.id, topicId: 42 },
+        delivery: { mode: "default", sourceMessageId: 1001, statusMessageId: 1002 },
+      })
+      registry = await f.reopen()
+      const delivery = createTelegramDelivery(
+        {
+          isConfigured: false,
+          publish: async () => {
+            throw new Error("Unexpected publication")
+          },
+        },
+        f.pi.logger,
+      )
+      await recoverTelegramResponses(f.bot, registry, delivery, [forum.id], f.pi.logger)
+      await vi.waitFor(() =>
+        expect(f.messages.some(({ method }) => method === "sendRichMessage")).toBe(true),
+      )
+    } else {
+      await f.send()
+    }
+    const status = f.messages.find(({ method }) => method === "editMessageText")
+    const sent = f.messages.findLast(({ method }) => method === "sendRichMessage")
+    if (!sent || !status || sent.id === status.id) throw new Error("Expected a replacement")
+    expect(sent.topic).toBe(42)
+    f.pi.enqueue(threeProjectToolName, { path: "demo" })
+    const projectId = await replyBuild(registry, sent.id, 1003)
+    expect(projectId).toBeDefined()
+    f.pi.enqueue(threeProjectToolName, { path: "demo" })
+    expect(await replyBuild(registry, status.id, 1004)).toBe(projectId)
+  },
+)
+
+it("replaces only an undelivered orphan when the retry save outlives the durable commit", async () => {
+  const f = await setup(forum, 42)
+  const failed = await f.failBuild()
+  const save = f.store.save.bind(f.store)
+  let orphan: ReturnType<typeof save> | undefined
+  vi.spyOn(f.store, "save").mockImplementationOnce((...args) => {
+    orphan = save(...args)
+    throw new Error("Interrupted before the durable commit")
+  })
+  f.pi.enqueue(threeProjectToolName, { path: "demo" }, false)
+  f.pi.enqueueAnswer("Interrupted.")
+  await f.send(failed)
+  if (!orphan) throw new Error("Expected a saved draft")
+  expect(f.buttons).toHaveLength(0)
+  f.source.text = "fresh"
+  const success = await f.submit(failed)
+  expect(f.store.target(f.owner, success.id)?.projectId).toBe(orphan.projectId)
+  expect(f.store.preview(f.owner, orphan.id)).toBeUndefined()
+  await f.click(success)
+  expect(await f.get(`${orphan.projectId}.sumire.example.test`, "/v/1/view.js")).toMatchObject({
+    status: 200,
+    body: "console.log('fresh')",
+  })
+})
+
+it("does not save a late worker result or create a retry link after cancellation", async () => {
+  const f = await setup(forum, 42)
+  const build = f.worker.build.getMockImplementation()
+  if (!build) throw new Error("Missing fixture worker")
+  const save = vi.spyOn(f.store, "save")
+  f.worker.build.mockImplementationOnce(async (_, _path, signal) => {
+    if (!signal) throw new Error("Missing cancellation signal")
+    await once(signal, "abort")
+    return build()
+  })
+  f.pi.enqueue(threeProjectToolName, { path: "demo" }, false)
+  const pending = f.registry
+    .submit(forum.id, "Build", {
+      routing: "main",
+      projectAdmission: { userId: user.id, topicId: 42 },
+      delivery: { mode: "default", sourceMessageId: 1001, statusMessageId: 1002 },
+    })
+    .catch(() => undefined)
+  await vi.waitFor(() => expect(f.worker.build).toHaveBeenCalledOnce())
+  expect(await f.registry.cancel(forum.id)).toBe(true)
+  await pending
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  expect(await replyBuild(f.registry, 1002, 1003)).toBeUndefined()
+  expect(f.worker.build).toHaveBeenCalledOnce()
+  expect(save).not.toHaveBeenCalled()
+})
+
+it("does not grant a first-build retry for a save failure", async () => {
+  const f = await setup(group)
+  vi.spyOn(f.store, "save").mockImplementationOnce(() => {
+    throw new Error("Project limit reached")
+  })
+  f.pi.enqueue(threeProjectToolName, { path: "demo" }, false)
+  f.pi.enqueueAnswer("Could not save.")
+  await f.send()
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  await f.send(f.latest("Could not save."))
+  expect(f.worker.build).toHaveBeenCalledTimes(1)
+  expect(f.buttons).toHaveLength(0)
+})
+
+it("keeps a successful second attempt in one request and failed edits on the real project", async () => {
+  const f = await setup(privateChat)
+  f.worker.build.mockRejectedValueOnce(new ThreeProjectWorkerError("preview"))
+  f.pi.enqueue(threeProjectToolName, { path: "demo" }, false)
+  const first = await f.submit()
+  expect(f.worker.build).toHaveBeenCalledTimes(2)
+  const answer = f.latest("Preview prepared")
+  await f.click(first)
+  const failedEdit = await f.failBuild(answer)
+  const updated = await f.submit(failedEdit)
+  const target = f.store.target(f.owner, first.id)
+  expect(target?.revision).toBe(1)
+  expect(f.store.target(f.owner, updated.id)).toEqual(target)
+  await f.click(updated)
+  f.pi.enqueue(threeProjectToolName, { previous: true })
+  await f.send(failedEdit)
+  expect(f.worker.preview).toHaveBeenCalledTimes(1)
+  expect(f.store.target(f.owner, f.buttons.at(-1)?.id)).toEqual({ ...target, revision: 2 })
+})
+
+async function replyBuild(
+  registry: ChatSessionRegistry,
+  messageId: number,
+  sourceMessageId: number,
+  chatId: number = forum.id,
+) {
+  const result = await registry.submit(chatId, "Try again", {
+    routing: "reply",
+    replyToMessageId: messageId,
+    projectAdmission: { userId: user.id, topicId: 42, replyToBotMessageId: messageId },
+    delivery: { mode: "default", sourceMessageId },
+  })
+  if (result.kind !== "completed") throw new Error("No response")
+  return result.projectPreview?.projectId
+}
+
+it("shares one retry across failed replies and concurrent forks after restart", async () => {
+  const f = await setup(forum, 42)
+  const first = await f.failBuild()
+  const second = await f.failBuild(first)
+  const registry = await f.reopen()
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const build = f.worker.build.getMockImplementation()
+  if (!build) throw new Error("Missing fixture worker")
+  f.worker.build.mockImplementationOnce(async () => {
+    await gate
+    return build()
+  })
+  f.pi.enqueue(threeProjectToolName, { path: "demo" }, false)
+  const slow = replyBuild(registry, first, 1001)
+  let projectId: string | undefined
+  try {
+    await vi.waitFor(() => expect(f.worker.build).toHaveBeenCalledTimes(3))
+    f.pi.enqueue(threeProjectToolName, { path: "demo" })
+    projectId = await replyBuild(registry, second, 1002)
+    expect(projectId).toBeDefined()
+  } finally {
+    f.pi.enqueueAnswer()
+    release()
+  }
+  expect(await slow).toBeUndefined()
+  for (const id of [first, second]) {
+    f.pi.enqueue(threeProjectToolName, { path: "demo" })
+    expect(await replyBuild(registry, id, 1003 + id)).toBe(projectId)
+  }
+})
+
+it("recovers an unanswered worker failure by exact chat status without replay and forgets it on reset", async () => {
+  const f = await setup(forum, 42)
+  const { policy, revision } = f.control.snapshot()
+  policy.groups.push(group.id)
+  f.control.save(policy, revision, "7")
+  f.control.applied(revision + 1, true)
+  f.worker.build.mockRejectedValueOnce(new ThreeProjectWorkerError("build"))
+  f.pi.enqueue(threeProjectToolName, { path: "demo" }, false)
+  f.pi.enqueueFailure()
+  const result = await f.registry.submit(forum.id, "Build", {
+    routing: "main",
+    projectAdmission: { userId: user.id, topicId: 42 },
+    delivery: { mode: "default", sourceMessageId: 1001, statusMessageId: 1002 },
+  })
+  expect(result.kind).toBe("no_response")
+  const registry = await f.reopen()
+  const delivered = vi.fn(async () => true)
+  await registry.recover([forum.id], delivered)
+  await vi.waitFor(() => expect(delivered).toHaveBeenCalledOnce())
+  expect(f.pi.requests).toHaveLength(2)
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  expect(await replyBuild(registry, 1002, 1003, group.id)).toBeUndefined()
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  expect(await replyBuild(registry, 1002, 1004)).toBeDefined()
+  await registry.reset(forum.id)
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  expect(await replyBuild(registry, 1002, 1005)).toBeUndefined()
+  expect(f.worker.build).toHaveBeenCalledTimes(2)
 })
 
 it("rechecks the group's applied tool permission before publishing", async () => {

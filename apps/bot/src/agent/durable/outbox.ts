@@ -32,6 +32,7 @@ export type DurableAnswer = {
   requestId?: string
   media?: GeneratedMedia[]
   projectPreview?: ProjectPreviewReceipt
+  projectRetryTopicId?: number
   textMessageIds?: number[]
 }
 export const NO_RESPONSE_TEXT = "模型沒有回覆內容，請稍後再試。"
@@ -48,17 +49,21 @@ export class DurableOutbox {
   ) {}
 
   async record(pending: PendingResponse): Promise<void> {
-    // A snapshot checks an immutable binding without creating an empty document for every reply.
+    // A snapshot checks the binding without creating an empty document for every reply.
     const project = pending.projectAdmission
     if (project && !project.projectId && project.replyToBotMessageId !== undefined) {
+      const bindingFor = (reference: string | number) =>
+        this.harness.snapshot(ProjectBindingDoc, projectBindingKey(project, reference), context)
       for (const reference of [project.checkpoint, project.replyToBotMessageId]) {
         if (reference === undefined) continue
-        const key = projectBindingKey(project, reference)
-        const binding = await this.harness.snapshot(ProjectBindingDoc, key, context)
-        if (binding) {
-          project.projectId = binding.projectId
-          break
-        }
+        let binding = await bindingFor(reference)
+        if (!binding) continue
+        const retry = binding.retryReference
+        if (retry !== undefined) binding = await bindingFor(retry)
+        if (binding?.projectId) project.projectId = binding.projectId
+        else if (retry !== undefined && binding?.retryReference === retry)
+          pending.projectRetryReference = retry
+        break
       }
     }
     const admission = pending.sceneAdmission
@@ -183,11 +188,11 @@ export class DurableOutbox {
     }, context)
     await Promise.all(media.map((item) => this.files?.remove(item)))
   }
-  async acknowledge(requestId: string): Promise<void> {
+  async acknowledge(requestId: string, delivered: readonly number[] = []): Promise<void> {
     const media = await this.harness.commit(async (tx) => {
       const outbox = await tx.doc(OutboxDoc)
       const pending = outbox.pending.find((item) => item.requestId === requestId)
-      if (pending) await captureInterruptedBindings(tx, pending)
+      if (pending) await captureInterruptedBindings(tx, pending, delivered)
       const media = pending?.media ?? []
       if (media.some((item) => item.messageId === undefined))
         throw new Error("Image delivery is incomplete")
@@ -227,6 +232,9 @@ export class DurableOutbox {
       requestId,
       ...(entry ? { entryId: checkpointId(entry) } : {}),
       ...(entry && pending?.projectPreview ? { projectPreview: pending.projectPreview } : {}),
+      ...(pending?.projectBuildFailed && pending.projectAdmission?.topicId !== undefined
+        ? { projectRetryTopicId: pending.projectAdmission.topicId }
+        : {}),
       ...(pending?.media?.length
         ? { media: pending.media, textMessageIds: pending.textMessageIds ?? [] }
         : {}),
