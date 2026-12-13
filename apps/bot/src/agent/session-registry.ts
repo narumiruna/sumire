@@ -330,10 +330,11 @@ export class ChatSessionRegistry {
     try {
       await previous
       this.#assertCurrentGeneration(chatId, generation)
+      if (!pending) return await this.#submit(chatId, prompt, options)
       return await this.#submit(chatId, prompt, {
         ...options,
         onAccepted: () => {
-          pending?.accept()
+          pending.accept()
           options.onAccepted?.()
         },
       })
@@ -519,11 +520,13 @@ export class ChatSessionRegistry {
               },
             }
           : {}),
-        waitForTurn,
-        onAccepted: () => {
-          waitForTurn = undefined
-          options.onAccepted?.()
-        },
+        ...(waitForTurn ? { waitForTurn } : {}),
+        onAccepted: waitForTurn
+          ? () => {
+              waitForTurn = undefined
+              options.onAccepted?.()
+            }
+          : options.onAccepted,
       })
       return await this.#finishAnswer(chatId, owner, options, generation, answer)
     } finally {
