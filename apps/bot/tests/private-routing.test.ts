@@ -38,7 +38,7 @@ async function setup() {
     },
   )
   const chat = { id: 7, type: "private" as const, first_name: "Alice" }
-  const sent = new Map<number, string>()
+  const sent = new Map<number, string[]>()
   const statuses = new Map<number, number>()
   const work: Promise<void>[] = []
   const releases: Array<() => void> = []
@@ -49,7 +49,7 @@ async function setup() {
     const text = telegramPayloadText(data) ?? ""
     const source = (data.reply_parameters as { message_id?: number } | undefined)?.message_id
     if (source !== undefined) statuses.set(source, id)
-    if (text) sent.set(id, text)
+    if (text) sent.set(id, [...(sent.get(id) ?? []), text])
     return {
       ok: true,
       result: {
@@ -90,7 +90,7 @@ async function setup() {
                 date: 1_700_000_000,
                 chat,
                 from: botInfo,
-                text: sent.get(target),
+                text: sent.get(target)?.at(-1),
                 reply_to_message: undefined,
               },
             }
@@ -132,7 +132,8 @@ async function setup() {
     waitForInput,
     pending,
     statuses,
-    response: (source: number) => sent.get(statuses.get(source) ?? -1),
+    response: (source: number) => sent.get(statuses.get(source) ?? -1)?.at(-1),
+    history: (source: number) => sent.get(statuses.get(source) ?? -1)?.join("\n"),
     request: (index: number) => JSON.stringify(pi.requests[index]?.messages),
     requests: (count: number) =>
       vi.waitFor(() => expect(pi.requests).toHaveLength(count), { timeout: 5_000 }),
@@ -159,6 +160,8 @@ it("queues an ordinary private message but still lets a reply steer the active r
   expect(f.response(1)).toBe("Corrected answer")
   expect(f.response(2)).toBe("Independent answer")
   expect(f.response(3)).toContain("併入")
+  expect(f.history(1)).toContain("Reading")
+  expect(f.history(3)).not.toContain("Reading")
   expect(await f.pending()).toEqual([])
 })
 
@@ -205,6 +208,78 @@ it("routes a private status reply to the article, not the concurrent private cha
   await main
   expect(f.response(1)).toBe("Main result")
   expect(await f.pending()).toEqual([])
+})
+
+it("shows a late article correction's progress only on its own Telegram status", async () => {
+  const f = await setup()
+  const releaseMain = f.pause()
+  const main = f.send(1, "Concurrent main question")
+  await f.requests(1)
+  const releaseArticle = f.pause()
+  const article = f.send(2, "/f Article source")
+  await f.requests(2)
+  const correction = f.send(3, "Update the article", 2)
+  await f.waitForInput(3)
+  const releaseCorrection = f.pause()
+  f.pi.enqueueAnswer("Original article")
+  releaseArticle()
+  await f.requests(3)
+  await article
+  const releaseAnswer = f.pause()
+  f.pi.enqueue(
+    "update_progress",
+    { steps: [{ text: "Checking sources", status: "in_progress" }] },
+    false,
+  )
+  releaseCorrection()
+  await f.requests(4)
+  f.pi.enqueueAnswer("Updated article")
+  f.pi.enqueueAnswer("Main result")
+  await vi.waitFor(() => expect(f.response(3)).toContain("Checking sources"), { timeout: 5_000 })
+  releaseAnswer()
+  await correction
+  releaseMain()
+  await main
+  expect(f.history(1)).not.toContain("Checking sources")
+  expect(f.history(2)).not.toContain("Checking sources")
+  expect(f.response(3)).toBe("Updated article")
+})
+
+it("forwards tool activity only to the correction that owns the new run", async () => {
+  const f = await setup()
+  const release = f.pause()
+  const main = f.send(1, "Original question")
+  await f.requests(1)
+  const onActivity = vi.fn()
+  const onProgress = vi.fn()
+  const correction = f.registry.submit(7, "First correction", {
+    routing: "steer",
+    replyToMessageId: f.statuses.get(1),
+    delivery: { sourceMessageId: 2, statusMessageId: 101, mode: "default" },
+    onActivity,
+    onProgress,
+  })
+  await f.waitForInput(2)
+  const shared = vi.fn()
+  const extra = f.registry.submit(7, "Second correction", {
+    routing: "steer",
+    replyToMessageId: f.statuses.get(1),
+    delivery: { sourceMessageId: 3, statusMessageId: 102, mode: "default" },
+    onActivity: shared,
+    onProgress: shared,
+  })
+  await f.waitForInput(3)
+  const steps = [{ text: "Reading files", status: "in_progress" }]
+  f.pi.enqueueAnswer("Original answer")
+  f.pi.enqueue("search_chat_attachments", {}, false)
+  f.pi.enqueue("update_progress", { steps }, false)
+  f.pi.enqueueAnswer("Corrected answer")
+  release()
+  await Promise.all([main, correction, extra])
+  expect(onActivity).toHaveBeenCalledWith("tool", "search_chat_attachments")
+  expect(onActivity).toHaveBeenCalledWith("tool_finished", "search_chat_attachments")
+  expect(onProgress).toHaveBeenCalledExactlyOnceWith(steps)
+  expect(shared).not.toHaveBeenCalled()
 })
 
 it("keeps a clarification on its target while a reply to an older answer waits to navigate", async () => {

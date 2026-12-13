@@ -131,7 +131,7 @@ export class DurableOutbox {
     if (!conversation) return undefined
     // The running conversation already holds an admission permit. Check its exact input and
     // commit the steer and its delivery together, before a different run can take its place.
-    const id = await this.harness.commit(async (tx) => {
+    return this.harness.commit(async (tx) => {
       const outbox = await tx.doc(OutboxDoc)
       if (!outbox.pending.some((item) => item.requestId === target.requestId)) return
       const original = await tx.submissionByRequest(conversation.id, target.requestId)
@@ -156,10 +156,6 @@ export class DurableOutbox {
       outbox.pending.push({ ...pending, steerAfter: predecessor })
       return id
     }, context)
-    if (id === undefined) return undefined
-    const submission = await this.harness.submission(id, context)
-    if (!submission) throw new Error("Durable steer submission is missing")
-    return submission
   }
 
   async relateInput(conversationId: ConversationId, requestId: string): Promise<void> {

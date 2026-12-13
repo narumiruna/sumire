@@ -23,6 +23,7 @@ import {
   type Observation,
   type Registry,
   type Submission,
+  type SubmissionId,
   type TaskId,
 } from "@earendil-works/pi-durable"
 
@@ -63,7 +64,7 @@ import { jsonValue, type NativeTool } from "./tools.js"
 
 /** Transport adapter only: Harness owns every model turn and tool task. */
 export class DurableSession implements SessionHandle {
-  readonly #listeners = new Set<AgentSessionEventListener>()
+  readonly #listeners = new Map<AgentSessionEventListener, SubmissionId | undefined>()
   readonly #outbox: DurableOutbox
   #conversation: Conversation
   #observation?: Observation<ConversationView>
@@ -276,13 +277,14 @@ export class DurableSession implements SessionHandle {
       .map(({ tool }) => tool.name)
   }
 
-  subscribe(listener: AgentSessionEventListener): () => void {
-    this.#listeners.add(listener)
+  subscribe(listener: AgentSessionEventListener, input?: SubmissionId): () => void {
+    this.#listeners.set(listener, input)
     return () => this.#listeners.delete(listener)
   }
 
-  emit = (event: AgentSessionEvent): void => {
-    for (const listener of this.#listeners) {
+  private emit(event: AgentSessionEvent, firstInput?: SubmissionId): void {
+    for (const [listener, input] of this.#listeners) {
+      if (input !== undefined && input !== firstInput) continue
       try {
         listener(event)
       } catch (error) {
@@ -383,7 +385,7 @@ export class DurableSession implements SessionHandle {
     messageId: number,
     prompt: string,
     delivery: ResponseDelivery,
-    { images = [], onAccepted, sceneActor, projectAdmission }: SteerOptions,
+    { images = [], onAccepted, onEvent, sceneActor, projectAdmission }: SteerOptions,
   ): Promise<SessionAnswer | undefined> {
     const epoch = this.#epoch
     const target = (await this.harness.snapshot(OutboxDoc, context))?.pending.find(
@@ -391,6 +393,10 @@ export class DurableSession implements SessionHandle {
         item.delivery.statusMessageId === messageId || item.delivery.sourceMessageId === messageId,
     )
     if (!target || this.closing || this.#epoch !== epoch) return undefined
+    const session = [this, ...this.#children].find(
+      (item) => item.conversationId === target.conversationId,
+    )
+    if (!session) return undefined
     const content = images.length ? [{ type: "text" as const, text: prompt }, ...images] : prompt
     const pending: PendingResponse = {
       requestId: randomUUID(),
@@ -413,14 +419,26 @@ export class DurableSession implements SessionHandle {
         : {}),
     }
     this.resumePendingAdmissions()
-    const submission = await this.#outbox.admitSteer(
+    const id = await this.#outbox.admitSteer(
       target,
       pending,
-      () => this.closing || this.#epoch !== epoch,
+      () => session.closing || this.#epoch !== epoch,
     )
-    if (!submission) return undefined
-    onAccepted?.()
-    return this.finishSubmission(submission, target.conversationId, pending.requestId, pending)
+    if (id === undefined) return undefined
+    const unsubscribe = onEvent && session.subscribe(onEvent, id)
+    try {
+      const submission = await this.harness.submission(id, context)
+      if (!submission) throw new Error("Durable steer submission is missing")
+      onAccepted?.()
+      return await session.finishSubmission(
+        submission,
+        target.conversationId,
+        pending.requestId,
+        pending,
+      )
+    } finally {
+      unsubscribe?.()
+    }
   }
 
   private async finishSubmission(
@@ -915,6 +933,9 @@ export class DurableSession implements SessionHandle {
       }
       const prior = previous
       previous = value
+      // The first placed input owns progress. A correction that joins this run
+      // shares its answer and must not repeat the same updates on another status.
+      const firstInput = this.#live?.run?.inputs[0]
       // Observers only record changes on the commit line. Notify listeners off that line,
       // in order, so even a tool that starts and ends between microtasks stays visible.
       this.#updates = this.#updates
@@ -923,7 +944,7 @@ export class DurableSession implements SessionHandle {
           forwardDurableView(
             prior,
             value,
-            this.emit,
+            (event) => this.emit(event, firstInput),
             this.logger,
             this.sessionId,
             this.#nestedResults,

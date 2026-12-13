@@ -51,7 +51,7 @@ export interface SubmissionOptions {
 export type SteerOptions = Pick<
   SubmissionOptions,
   "images" | "sceneActor" | "projectAdmission" | "onAccepted"
->
+> & { onEvent?: AgentSessionEventListener }
 
 interface PendingInput {
   sourceMessageId: number
@@ -376,7 +376,7 @@ export class ChatSessionRegistry {
         source?.sourceMessageId ?? replyToMessageId,
         prompt,
         delivery,
-        options,
+        { ...options, onEvent: this.#submissionListener(chatId, owner.sessionId, options) },
       )
       assertCurrent()
       if (answer) return this.#finishAnswer(chatId, owner, options, generation, answer)
@@ -473,27 +473,9 @@ export class ChatSessionRegistry {
     }
 
     assertCurrent()
-    const notifyProgress = options.onProgress
-      ? progressListener(options.onProgress, this.logger)
-      : undefined
+    const notify = this.#submissionListener(chatId, session.sessionId, options)
     const unsubscribe = session.subscribe((event) => {
-      if (waitForTurn) return
-      notifyProgress?.(event)
-      if (options.onActivity) {
-        const activity = submissionActivity(event)
-        if (activity) {
-          try {
-            options.onActivity(activity, "toolName" in event ? event.toolName : undefined)
-          } catch (error) {
-            this.logger.warn("Activity listener failed", {
-              "event.name": "pi.activity.listener_failed",
-              "telegram.chat_id": chatId,
-              "pi.session_id": session.sessionId,
-              error,
-            })
-          }
-        }
-      }
+      if (!waitForTurn) notify(event)
     })
     let finishCapture = () => {}
     const capture = {
@@ -535,6 +517,32 @@ export class ChatSessionRegistry {
         this.#activePromptCaptures.delete(chatId)
       }
       finishCapture()
+    }
+  }
+
+  #submissionListener(
+    chatId: number,
+    sessionId: string,
+    options: SubmissionOptions,
+  ): AgentSessionEventListener {
+    const notifyProgress = options.onProgress
+      ? progressListener(options.onProgress, this.logger)
+      : undefined
+    return (event) => {
+      notifyProgress?.(event)
+      if (!options.onActivity) return
+      const activity = submissionActivity(event)
+      if (!activity) return
+      try {
+        options.onActivity(activity, "toolName" in event ? event.toolName : undefined)
+      } catch (error) {
+        this.logger.warn("Activity listener failed", {
+          "event.name": "pi.activity.listener_failed",
+          "telegram.chat_id": chatId,
+          "pi.session_id": sessionId,
+          error,
+        })
+      }
     }
   }
 
