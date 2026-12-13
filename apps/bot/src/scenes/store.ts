@@ -51,6 +51,24 @@ type Receipt = { key: string; operation: SceneOperation; request: string }
 export const SCENE_CREATOR_LIMIT = 50
 const sceneLimit = 2000
 const pageSize = 25
+const starter: ThreeSceneSpec = {
+  title: "3D Canvas",
+  description: "A blue icosahedron above a circular base.",
+  camera: { position: [4, 3, 6], target: [0, 0, 0] },
+  background: "#edf2fa",
+  objects: [
+    {
+      shape: "icosahedron",
+      position: [0, 0, 0],
+      size: [2, 2, 2],
+      color: "#557bd6",
+      spin: { axis: "y", speed: 0.25 },
+      material: { flatShading: true },
+    },
+    { shape: "cylinder", position: [0, -1.3, 0], size: [3, 0.3, 3], color: "#a5b5ce" },
+  ],
+  light: { ambient: 1, directional: 2, position: [5, 9, 4] },
+}
 const ownerSchema = z.strictObject({
   userId: z.int().positive(),
   chatId: z.int().refine((id) => id !== 0),
@@ -127,28 +145,37 @@ export class SceneStore {
         const { user_version: version } = this.db.prepare("PRAGMA user_version").get() as {
           user_version: number
         }
-        if (version > 1) throw new Error("Scene database schema is newer than this application")
-        if (version === 1) return
+        if (version > 2) throw new Error("Scene database schema is newer than this application")
+        if (version === 2) return
+        if (version === 0)
+          this.db.exec(`
+            CREATE TABLE scenes (
+              id TEXT PRIMARY KEY,
+              user_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, topic_id INTEGER NOT NULL,
+              title TEXT NOT NULL, search_title TEXT NOT NULL, spec TEXT NOT NULL,
+              status TEXT NOT NULL CHECK(status IN ('published', 'unpublished')),
+              revision INTEGER NOT NULL, visibility_revision INTEGER NOT NULL,
+              created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+            ) STRICT;
+            CREATE INDEX scene_creator ON scenes(user_id);
+            CREATE INDEX scene_updated ON scenes(updated_at DESC, id DESC);
+            CREATE INDEX scene_status_updated ON scenes(status, updated_at DESC, id DESC);
+            CREATE TABLE scene_invocations (
+              user_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, topic_id INTEGER NOT NULL,
+              key_hash TEXT NOT NULL, request_hash TEXT NOT NULL,
+              operation TEXT NOT NULL CHECK(operation IN ('create', 'update', 'unpublish')),
+              scene_id TEXT NOT NULL REFERENCES scenes(id),
+              PRIMARY KEY (user_id, chat_id, topic_id, key_hash)
+            ) STRICT, WITHOUT ROWID;
+          `)
+        // NULL is unclaimed; zero reserves the send until a positive Telegram ID is bound.
         this.db.exec(`
-          CREATE TABLE scenes (
-            id TEXT PRIMARY KEY,
-            user_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, topic_id INTEGER NOT NULL,
-            title TEXT NOT NULL, search_title TEXT NOT NULL, spec TEXT NOT NULL,
-            status TEXT NOT NULL CHECK(status IN ('published', 'unpublished')),
-            revision INTEGER NOT NULL, visibility_revision INTEGER NOT NULL,
-            created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+          CREATE TABLE live_canvases (
+            scene_id TEXT PRIMARY KEY REFERENCES scenes(id),
+            message_id INTEGER CHECK(message_id >= 0)
           ) STRICT;
-          CREATE INDEX scene_creator ON scenes(user_id);
-          CREATE INDEX scene_updated ON scenes(updated_at DESC, id DESC);
-          CREATE INDEX scene_status_updated ON scenes(status, updated_at DESC, id DESC);
-          CREATE TABLE scene_invocations (
-            user_id INTEGER NOT NULL, chat_id INTEGER NOT NULL, topic_id INTEGER NOT NULL,
-            key_hash TEXT NOT NULL, request_hash TEXT NOT NULL,
-            operation TEXT NOT NULL CHECK(operation IN ('create', 'update', 'unpublish')),
-            scene_id TEXT NOT NULL REFERENCES scenes(id),
-            PRIMARY KEY (user_id, chat_id, topic_id, key_hash)
-          ) STRICT, WITHOUT ROWID;
-          PRAGMA user_version = 1;
+          CREATE INDEX canvas_message ON live_canvases(message_id);
+          PRAGMA user_version = 2;
         `)
       })
     } catch (error) {
@@ -211,10 +238,24 @@ export class SceneStore {
   }
 
   create(owner: SceneOwner, spec: unknown, invocationKey: string): SceneRecord {
+    return this.insert(owner, spec, invocationKey, false)
+  }
+
+  openCanvas(owner: SceneOwner, invocationKey: string): SceneRecord {
+    return this.insert(owner, starter, invocationKey, true)
+  }
+
+  private insert(
+    owner: SceneOwner,
+    spec: unknown,
+    invocationKey: string,
+    live: boolean,
+  ): SceneRecord {
     const key = ownerKey(owner)
     const value = validate(threeSceneSpecSchema, spec, "Invalid scene payload")
     const payload = JSON.stringify(value)
-    const receipt = invocation(invocationKey, "create", payload)
+    // A change to the starter in a future version must not invalidate a canvas receipt.
+    const receipt = invocation(invocationKey, "create", live ? "canvas" : payload)
     return this.transaction(() => {
       const previous = this.replay(key, receipt)
       if (previous) return previous
@@ -236,9 +277,52 @@ export class SceneStore {
           status, revision, visibility_revision, created_at, updated_at)
           VALUES (?,?,?,?,?,?,?,'published',1,1,?,?)`)
         .run(id, ...key, value.title, value.title.toLowerCase(), payload, now, now)
+      if (live) this.db.prepare("INSERT INTO live_canvases (scene_id) VALUES (?)").run(id)
       this.remember(key, receipt, id)
       return { id, spec: value, revision: 1, status: "published" }
     })
+  }
+
+  canvasDelivery(owner: SceneOwner, id: string): number | "sending" | undefined {
+    const row = this.db
+      .prepare(`SELECT message_id FROM live_canvases JOIN scenes ON id=scene_id
+        WHERE id=? AND user_id=? AND chat_id=? AND topic_id=?`)
+      .get(id, ...ownerKey(owner))
+    if (row?.message_id == null) return undefined
+    return row.message_id === 0 ? "sending" : Number(row.message_id)
+  }
+
+  claimCanvas(owner: SceneOwner, id: string): boolean {
+    const result = this.db
+      .prepare(`UPDATE live_canvases SET message_id=0 WHERE message_id IS NULL AND scene_id=(
+        SELECT id FROM scenes WHERE id=? AND user_id=? AND chat_id=? AND topic_id=? AND status='published'
+      )`)
+      .run(id, ...ownerKey(owner))
+    return result.changes === 1
+  }
+
+  bindCanvas(owner: SceneOwner, id: string, messageId: number): void {
+    validate(z.int().positive(), messageId, "Invalid Telegram canvas message")
+    this.transaction(() => {
+      const delivery = this.canvasDelivery(owner, id)
+      if (delivery === messageId) return
+      if (delivery !== "sending") throw new SceneStoreError("conflict", "Canvas is not sending")
+      const bound = this.db
+        .prepare(`SELECT 1 FROM live_canvases JOIN scenes ON id=scene_id
+          WHERE chat_id=? AND message_id=?`)
+        .get(owner.chatId, messageId)
+      if (bound) throw new SceneStoreError("conflict", "Canvas message is already bound")
+      this.db.prepare("UPDATE live_canvases SET message_id=? WHERE scene_id=?").run(messageId, id)
+    })
+  }
+
+  canvasByMessage(owner: SceneOwner, messageId: number): string | undefined {
+    if (!Number.isSafeInteger(messageId) || messageId <= 0) return undefined
+    const row = this.db
+      .prepare(`SELECT scene_id FROM live_canvases JOIN scenes ON id=scene_id
+        WHERE message_id=? AND user_id=? AND chat_id=? AND topic_id=?`)
+      .get(messageId, ...ownerKey(owner))
+    return row && String(row.scene_id)
   }
 
   /** Recover a publication that committed before the conversation recorded its binding. */
@@ -270,9 +354,14 @@ export class SceneStore {
     const payload = JSON.stringify(value)
     const receipt = invocation(invocationKey, "update", id, expectedRevision, payload)
     return this.transaction(() => {
+      const row = this.requireOwned(key, id)
+      const canvas = this.db
+        .prepare("SELECT message_id FROM live_canvases WHERE scene_id=?")
+        .get(id)
+      if (canvas && (row.status !== "published" || !canvas.message_id))
+        throw new SceneStoreError("conflict", "Canvas is withdrawn or not delivered")
       const previous = this.replay(key, receipt)
       if (previous) return previous
-      const row = this.requireOwned(key, id)
       if (expectedRevision !== row.revision)
         throw new SceneStoreError(
           "conflict",
@@ -309,8 +398,36 @@ export class SceneStore {
   }
 
   readPublic(id: string): ThreeSceneSpec | undefined {
-    const row = this.db.prepare("SELECT spec FROM scenes WHERE id=? AND status='published'").get(id)
-    return row && threeSceneSpecSchema.parse(JSON.parse(String(row.spec)))
+    return this.readPublicData(id)?.spec
+  }
+
+  readPublicData(id: string): { spec: ThreeSceneSpec; liveRevision?: number } | undefined {
+    const row = this.db
+      .prepare(`SELECT spec, revision, scene_id FROM scenes LEFT JOIN live_canvases ON id=scene_id
+        WHERE id=? AND status='published'`)
+      .get(id)
+    if (!row) return undefined
+    return {
+      spec: threeSceneSpecSchema.parse(JSON.parse(String(row.spec))),
+      ...(row.scene_id !== null && { liveRevision: Number(row.revision) }),
+    }
+  }
+
+  /** Poll without reading the scene payload. The owner is for server-side project lookup only. */
+  publicCanvas(id: string): { revision: number; owner: SceneOwner } | undefined {
+    const row = this.db
+      .prepare(`SELECT revision, user_id, chat_id, topic_id FROM scenes JOIN live_canvases ON id=scene_id
+        WHERE id=? AND status='published'`)
+      .get(id)
+    if (!row) return undefined
+    return {
+      revision: Number(row.revision),
+      owner: {
+        userId: Number(row.user_id),
+        chatId: Number(row.chat_id),
+        topicId: row.topic_id === 0 ? null : Number(row.topic_id),
+      },
+    }
   }
 
   list(input: ThreeSceneListQuery): { items: SceneSummary[]; next?: string; hasScenes: boolean } {

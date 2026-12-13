@@ -24,6 +24,7 @@ export async function createTestSessionFactory(
     runtime?: RuntimeConfigAdmin
     github?: GitHubAuth
     scenes?: SceneStore
+    sendCanvas?: Parameters<typeof createPiSessionFactory>[2]["sendCanvas"]
     projects?: Parameters<typeof createPiSessionFactory>[2]["projects"]
   },
 ) {

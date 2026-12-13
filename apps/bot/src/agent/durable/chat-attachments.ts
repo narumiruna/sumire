@@ -55,7 +55,10 @@ export function createChatAttachmentTools(
           const request = await livePendingRequest(tx, api)
           if (!request?.sceneAdmission) return undefined
           authorize(name)
-          return { requestId: request.requestId, topicId: request.sceneAdmission.topicId }
+          return {
+            requestId: request.requestId,
+            topicId: request.sceneAdmission.attachmentThreadId ?? request.sceneAdmission.topicId,
+          }
         }, context)
         if (!scope) return failure("A current, attributable Telegram request is required.")
         const check = async () => {
@@ -65,7 +68,8 @@ export function createChatAttachmentTools(
             const request = await livePendingRequest(tx, api)
             return (
               request?.requestId === scope.requestId &&
-              request.sceneAdmission?.topicId === scope.topicId
+              (request.sceneAdmission?.attachmentThreadId ?? request.sceneAdmission?.topicId) ===
+                scope.topicId
             )
           }, context)
           if (!active) throw new Error("The attachment request is no longer active")

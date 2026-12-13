@@ -122,11 +122,71 @@ describe("Three.js project storage", () => {
     const token = store.bindPreview(owner, draft.id, 77)
     store.close()
     const db = new DatabaseSync(options.database)
-    db.exec("ALTER TABLE projects DROP COLUMN topic_id")
+    db.exec(`
+      ALTER TABLE projects DROP COLUMN topic_id;
+      ALTER TABLE drafts DROP COLUMN canvas_id;
+      DROP INDEX release_canvas;
+      ALTER TABLE operations DROP COLUMN canvas_id;
+    `)
     db.close()
     store = new ThreeProjectStore(options)
     expect(store.target(owner, 77)?.projectId).toBe(draft.projectId)
     expect(store.confirm(owner, token, 77, authorize).projectId).toBe(draft.projectId)
+  })
+
+  it("links only the confirmed version's canvas, independently of draft retention", () => {
+    const actor = { ...owner, chatId: -100, topicId: 12 }
+    const canvas = "a".repeat(32)
+    const replacement = "b".repeat(32)
+    const first = store.save(actor, undefined, "new", fixture("one"), undefined, canvas)
+    const { projectId } = first
+    expect(() =>
+      store.save(actor, undefined, "new", fixture("one"), undefined, replacement),
+    ).toThrow()
+    const token = store.bindPreview(actor, first.id, 11)
+    expect(store.canvasForProject(actor, projectId)).toBe(canvas)
+    expect(store.publicUrlForCanvas(actor, canvas)).toBeUndefined()
+    const { url } = store.confirm(actor, token, 11, authorize)
+    const second = store.save(
+      actor,
+      store.target(actor, 11),
+      "edit",
+      fixture("two"),
+      undefined,
+      replacement,
+    )
+    const next = store.bindPreview(actor, second.id, 12)
+    expect(store.canvasForProject(actor, projectId)).toBe(canvas)
+    expect(store.publicUrlForCanvas(actor, canvas)).toBe(url)
+    expect(store.publicUrlForCanvas(actor, replacement)).toBeUndefined()
+    const publication = store.confirm(actor, next, 12, authorize)
+    expect(store.publicUrlForCanvas(actor, canvas)).toBeUndefined()
+    store.bindPublication(actor, projectId, publication.withdrawToken, 13)
+    for (let n = 0; n < 4; n++) store.save(actor, undefined, `other-${n}`, fixture("other"))
+    restart()
+    expect(store.canvasForProject(actor, projectId)).toBe(replacement)
+    expect(store.publicUrlForCanvas(actor, replacement)).toBe(url)
+    for (const foreign of [
+      { ...actor, userId: 999 },
+      { ...actor, chatId: -101 },
+      { ...actor, topicId: 13 },
+    ]) {
+      expect(store.canvasForProject(foreign, projectId)).toBeUndefined()
+      expect(store.publicUrlForCanvas(foreign, replacement)).toBeUndefined()
+    }
+    store.withdraw(actor, publication.withdrawToken, 13, authorize)
+    expect(store.publicUrlForCanvas(actor, replacement)).toBeUndefined()
+    expect(store.canvasForProject(actor, projectId)).toBe(replacement)
+    const restored = store.save(
+      actor,
+      store.target(actor, 13),
+      "restore",
+      fixture("three"),
+      undefined,
+      replacement,
+    )
+    store.confirm(actor, store.bindPreview(actor, restored.id, 14), 14, authorize)
+    expect(store.publicUrlForCanvas(actor, replacement)).toBe(url)
   })
 
   it("binds group builds, receipts and recovery to one creator, chat and topic", () => {
@@ -364,7 +424,9 @@ describe("Three.js project storage", () => {
   })
 
   it("recovers a completed public switch when the private receipt transaction did not finish", () => {
-    const draft = store.save(owner, undefined, "request", fixture("first"))
+    const canvas = "a".repeat(32)
+    const actor = { ...owner, topicId: null }
+    const draft = store.save(owner, undefined, "request", fixture("first"), undefined, canvas)
     const token = store.bindPreview(owner, draft.id, 11)
     const db = new DatabaseSync(options.database)
     try {
@@ -373,6 +435,7 @@ describe("Three.js project storage", () => {
       )
       expect(() => store.confirm(owner, token, 11, authorize)).toThrow(/receipt interrupted/u)
       expect(state(draft.projectId)?.revision).toBe(1)
+      expect(store.publicUrlForCanvas(actor, canvas)).toBeUndefined()
       db.exec("DROP TRIGGER receipt_failure")
     } finally {
       db.close()
@@ -385,6 +448,7 @@ describe("Three.js project storage", () => {
     expect(revoked).not.toHaveBeenCalled()
     expect(state(draft.projectId)?.revision).toBe(1)
     const retry = store.confirm(owner, token, 11, authorize)
+    expect(store.publicUrlForCanvas(actor, canvas)).toBe(retry.url)
     expect(store.confirm(owner, token, 11, authorize)).toEqual(retry)
     expect(state(draft.projectId)?.revision).toBe(1)
   })

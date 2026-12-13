@@ -43,6 +43,7 @@ import {
   createToolSelectionExtension,
   guardDurableTool,
 } from "./durable/codemode.js"
+import { canvasInstructions, liveCanvas, type SendCanvas } from "./durable/live-canvas.js"
 import { GeneratedMediaFiles } from "./durable/media.js"
 import { migrateCodemodeStores } from "./durable/migration.js"
 import { createProgressExtension } from "./durable/progress.js"
@@ -102,6 +103,7 @@ export async function createPiSessionFactory(
     runtime?: RuntimeConfigReader
     github?: GitHubAuth
     scenes?: SceneStore
+    sendCanvas?: SendCanvas
     projects?: { store: ThreeProjectStore; worker: Pick<ThreeProjectWorker, "build" | "preview"> }
   },
   channelImages = new ChannelImageIndex(settings.botSessionLogDir, logger),
@@ -391,10 +393,28 @@ export async function createPiSessionFactory(
         logger,
         execution.saveAttachment,
       ).filter((tool) => control.store.allowsTool(chatId, tool.name))
+      const openCanvas =
+        sceneStore &&
+        control.sendCanvas &&
+        threeSceneToolNames.every((name) => control.store.allowsTool(chatId, name))
+          ? liveCanvas(
+              sceneStore,
+              settings.admin.origin,
+              chatId,
+              authorize,
+              control.sendCanvas,
+              logger,
+            )
+          : undefined
       const sceneTools = sceneStore
-        ? createThreeSceneTools(sceneStore, settings.admin.origin, chatId, authorize).filter(
-            (tool) => control.store.allowsTool(chatId, tool.name),
-          )
+        ? createThreeSceneTools(
+            sceneStore,
+            settings.admin.origin,
+            chatId,
+            authorize,
+            logger,
+            openCanvas,
+          ).filter((tool) => control.store.allowsTool(chatId, tool.name))
         : []
       const projectTools =
         control.projects && control.store.allowsTool(chatId, threeProjectToolName)
@@ -406,6 +426,7 @@ export async function createPiSessionFactory(
                 chatId,
                 authorize,
                 logger,
+                openCanvas,
               ),
             ]
           : []
@@ -521,6 +542,7 @@ export async function createPiSessionFactory(
                 ? agent.callable.map((tool) => tool.name).filter((name) => !direct.includes(name))
                 : []
               return [
+                ...(openCanvas ? [canvasInstructions] : []),
                 "This chat's current tool access is listed below. Skills and conversation history describe capabilities, not tool authorization.",
                 `Direct tools: ${direct.join(", ") || "none"}.`,
                 `Additional tools through codemode: ${indirect.join(", ") || "none"}.`,

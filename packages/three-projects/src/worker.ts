@@ -2,7 +2,7 @@ import { constants } from "node:fs"
 import { lstat, mkdir, mkdtemp, open, opendir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, extname, join } from "node:path"
-import { Writable } from "node:stream"
+import type { Writable } from "node:stream"
 import { ReadonlyProvider, RealFSProvider, VM } from "@earendil-works/gondolin"
 import { artifactType, makeManifest } from "./artifacts.js"
 import { contentSecurityPolicy } from "./display.js"
@@ -13,73 +13,22 @@ import {
   type ProjectPreviewImages,
 } from "./types.js"
 
-type WorkerCode =
-  | "source"
-  | "build"
-  | "preview"
-  | "asset"
-  | "network"
-  | "timeout"
-  | "limit"
-  | "unavailable"
+import {
+  type ReportStage,
+  renderProgress,
+  ThreeProjectWorkerError,
+  type WorkerCode,
+  WorkerProgress,
+} from "./worker-progress.js"
+
+export {
+  type ReportStage,
+  type ThreeProjectStage,
+  ThreeProjectWorkerError,
+  type WorkerDetails,
+} from "./worker-progress.js"
+
 type WorkerRole = "build" | "render"
-
-const renderSteps = [
-  "browser",
-  "desktop_load",
-  "desktop_frame",
-  "desktop_idle",
-  "desktop_capture",
-  "mobile_load",
-  "mobile_frame",
-  "mobile_idle",
-  "mobile_capture",
-  "browser_close",
-] as const
-
-export type ThreeProjectStage =
-  | "source"
-  | "build_vm"
-  | "build"
-  | "artifact"
-  | "render_vm"
-  | "render_start"
-  | (typeof renderSteps)[number]
-  | "images"
-
-type ReportStage = (stage: ThreeProjectStage) => void
-
-// Accept only the fixed, ordered protocol. Never buffer or log guest output.
-function renderProgress(report: ReportStage) {
-  let step = 0
-  let offset = 0
-  return new Writable({
-    write(chunk: Buffer, _encoding, done) {
-      for (const byte of chunk) {
-        const stage = renderSteps[step]
-        if (!stage) break
-        if (offset === stage.length && byte === 10) {
-          step++
-          offset = 0
-          report(stage)
-        } else if (byte === stage.charCodeAt(offset)) {
-          offset++
-        } else {
-          step = renderSteps.length
-          break
-        }
-      }
-      done()
-    },
-  })
-}
-
-export class ThreeProjectWorkerError extends Error {
-  constructor(readonly code: WorkerCode) {
-    super(`Three.js project worker: ${code}`)
-    this.name = "ThreeProjectWorkerError"
-  }
-}
 
 const maxPath = 240
 const maxDepth = 8
@@ -276,19 +225,19 @@ export class ThreeProjectWorker {
     onStage?: ReportStage,
   ): Promise<ProjectArtifact> {
     return this.#run(signal, onStage, async (signal, report) => {
-      const files = await this.#phase(limits.buildMs, signal, async (signal) => {
-        report("source")
+      const files = await this.#phase(limits.buildMs, signal, report, async (signal) => {
+        report.start("source")
         const source = await snapshot(workspace, projectPath, signal)
-        report("build_vm")
-        return this.#withGuest("build", source, signal, async (vm) => {
-          report("build")
+        report.start("build_vm")
+        return this.#withGuest("build", source, signal, report, async (vm) => {
+          report.start("build")
           await this.#exec(
             vm,
             "build",
             [String(limits.files), String(limits.artifactBytes), String(maxPath)],
             signal,
           )
-          report("artifact")
+          report.start("artifact")
           const raw = await readGuest(
             vm,
             "/tmp/files.json",
@@ -336,19 +285,13 @@ export class ThreeProjectWorker {
   async #run<T>(
     caller: AbortSignal,
     onStage: ReportStage | undefined,
-    action: (signal: AbortSignal, report: ReportStage) => Promise<T>,
+    action: (signal: AbortSignal, report: WorkerProgress) => Promise<T>,
   ): Promise<T> {
     caller.throwIfAborted()
     this.#stop.signal.throwIfAborted()
-    if (this.#active) throw new ThreeProjectWorkerError("unavailable")
+    if (this.#active) throw ThreeProjectWorkerError.busy()
     const signal = AbortSignal.any([caller, this.#stop.signal])
-    const work = action(signal, (stage) => {
-      // Set #active and snapshot the input before an observer can re-enter.
-      if (onStage)
-        void Promise.resolve(stage)
-          .then(onStage)
-          .catch(() => {})
-    })
+    const work = action(signal, new WorkerProgress(onStage))
     this.#active = work
     try {
       const result = await work
@@ -362,10 +305,10 @@ export class ThreeProjectWorker {
   #render(
     files: ProjectFile[],
     parent: AbortSignal,
-    report: ReportStage,
+    report: WorkerProgress,
   ): Promise<ProjectPreviewImages> {
-    return this.#phase(limits.previewMs, parent, async (signal) => {
-      report("render_vm")
+    return this.#phase(limits.previewMs, parent, report, async (signal) => {
+      report.start("render_vm")
       validateFiles(files, "preview")
       // Take a private copy before the first await. The render guest never receives the source mount.
       const snapshot = files.map(({ path, bytes }) => ({ path, bytes: Buffer.from(bytes) }))
@@ -375,10 +318,16 @@ export class ThreeProjectWorker {
         maxBytes: limits.previewBytes,
         csp: contentSecurityPolicy,
       })
-      return this.#withGuest("render", snapshot, signal, async (vm) => {
-        report("render_start")
-        await this.#exec(vm, "render", [params], signal, renderProgress(report))
-        report("images")
+      return this.#withGuest("render", snapshot, signal, report, async (vm) => {
+        report.start("render_start")
+        const markers = renderProgress(report, signal)
+        try {
+          await this.#exec(vm, "render", [params], signal, markers.stdout)
+        } finally {
+          markers.finish()
+        }
+        if (report.first) throw report.first
+        report.start("images")
         const version = await readGuest(vm, "/tmp/result/browser-version", 32, signal)
         const browserVersion = version.toString("ascii")
         if (!/^\d+\.\d+\.\d+\.\d+$/u.test(browserVersion))
@@ -404,20 +353,29 @@ export class ThreeProjectWorker {
   async #phase<T>(
     ms: number,
     parent: AbortSignal,
+    report: WorkerProgress,
     action: (signal: AbortSignal) => Promise<T>,
   ): Promise<T> {
+    report.phase(ms)
     const timeout = AbortSignal.timeout(ms)
     const signal = AbortSignal.any([parent, timeout])
+    const abort = () => {
+      if (timeout.aborted) report.fail(new ThreeProjectWorkerError("timeout"), "host_timeout")
+      else report.fail(parent.reason, this.#stop.signal.aborted ? "vm_interrupted" : "cancelled")
+    }
+    signal.addEventListener("abort", abort, { once: true })
     try {
       signal.throwIfAborted()
       const result = await action(signal)
+      if (report.first) throw report.first
       signal.throwIfAborted()
       return result
     } catch (error) {
+      if (!report.first) report.fail(error)
       parent.throwIfAborted()
-      if (timeout.aborted) throw new ThreeProjectWorkerError("timeout")
-      if (error instanceof ThreeProjectWorkerError) throw error
-      throw new ThreeProjectWorkerError("unavailable")
+      throw report.first
+    } finally {
+      signal.removeEventListener("abort", abort)
     }
   }
 
@@ -425,13 +383,18 @@ export class ThreeProjectWorker {
     role: WorkerRole,
     files: ProjectFile[],
     signal: AbortSignal,
+    report: WorkerProgress,
     action: (vm: VM) => Promise<T>,
   ): Promise<T> {
     const staging = await mkdtemp(join(tmpdir(), "sumire-three-"))
     let vm: VM | undefined
     let closing: Promise<void> | undefined
     const close = () => {
-      if (vm && !closing) closing = vm.close()
+      if (vm && !closing) {
+        report.start(`${role}_vm_close`)
+        const guest = vm
+        closing = Promise.resolve().then(() => guest.close())
+      }
       closing?.catch(() => {})
     }
     signal.addEventListener("abort", close, { once: true })
@@ -462,13 +425,20 @@ export class ThreeProjectWorker {
       await vm.start()
       signal.throwIfAborted()
       return await action(vm)
+    } catch (error) {
+      if (!signal.aborted && !report.first) report.fail(error)
+      throw error
     } finally {
       signal.removeEventListener("abort", close)
       close()
       try {
-        await closing
-      } finally {
-        await rm(staging, { recursive: true, force: true })
+        try {
+          await closing
+        } finally {
+          await rm(staging, { recursive: true, force: true })
+        }
+      } catch (error) {
+        report.fail(error, "cleanup")
       }
     }
   }

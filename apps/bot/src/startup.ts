@@ -7,6 +7,7 @@ import { GitHubAuth } from "./admin/github-auth.js"
 import { McpAdmin } from "./admin/mcp.js"
 import { RuntimeConfigAdmin } from "./admin/runtime-config.js"
 import { AdminStore } from "./admin/store.js"
+import type { SendCanvas } from "./agent/durable/live-canvas.js"
 import { createPiSessionFactory } from "./agent/pi-session-factory.js"
 import { asSessionCreator, ChatSessionRegistry } from "./agent/session-registry.js"
 import { loadSettings } from "./config/settings.js"
@@ -16,6 +17,7 @@ import { createLogger, type Logger } from "./logging.js"
 import { SceneStore } from "./scenes/store.js"
 import { createTelegramAgentBot } from "./telegram/bot.js"
 import { ChannelImageIndex } from "./telegram/channel-images.js"
+import { telegramCanvas } from "./telegram/live-canvas.js"
 import { assertThreeProjectAccess } from "./three-projects/access.js"
 import { ThreeProjectStore } from "./three-projects/store.js"
 import { threeProjectPublicPath } from "./three-projects/types.js"
@@ -67,8 +69,11 @@ export async function startApplication(): Promise<void> {
         projectStore.recover((owner) => assertThreeProjectAccess(store, owner))
         projectWorker = new ThreeProjectWorker()
       }
+      const sendCanvas: SendCanvas = (...args) => telegramCanvas(telegram.bot.api)(...args)
       const control = {
         store,
+        sendCanvas,
+        logger,
         mcp,
         runtime,
         github: githubAuth,
@@ -99,6 +104,7 @@ export async function startApplication(): Promise<void> {
       const telegram = createTelegramAgentBot(settings, registry, logger, {
         ...(documentConverter ? { documentConverter } : {}),
         channelImages,
+        scenes,
         ...(projectStore ? { projectStore } : {}),
         control: store,
         runtime,

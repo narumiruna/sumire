@@ -1,4 +1,4 @@
-import { type ThreeSceneSpec, threeSceneSpecSchema } from "@narumitw/sumire-contracts/three-scenes"
+import type { ThreeSceneSpec } from "@narumitw/sumire-contracts/three-scenes"
 import {
   AmbientLight,
   Color,
@@ -15,6 +15,7 @@ import {
 } from "three"
 import { OrbitControls } from "three/addons/controls/OrbitControls.js"
 import { buildSceneObjects } from "./three-scene-objects.js"
+import { watchScene } from "./three-scene-sync.js"
 import "./three-viewer.css"
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -93,12 +94,10 @@ function getWebGL2Context() {
   }
 }
 
-function renderScene(data: ThreeSceneSpec, context: WebGL2RenderingContext) {
-  const renderer = new WebGLRenderer({ canvas, context })
+function buildScene(data: ThreeSceneSpec) {
   const scene = new Scene()
   scene.background = new Color(data.background)
   if (data.fog) scene.fog = new Fog(data.fog.color, data.fog.near, data.fog.far)
-  renderer.shadowMap.enabled = data.shadows ?? false
   scene.add(new AmbientLight(0xffffff, data.light?.ambient ?? 0.8))
   const sun = new DirectionalLight(0xffffff, data.light?.directional ?? 2)
   sun.position.set(...(data.light?.position ?? [5, 10, 7]))
@@ -157,20 +156,47 @@ function renderScene(data: ThreeSceneSpec, context: WebGL2RenderingContext) {
     scene.add(light)
   }
 
+  return {
+    scene,
+    radius,
+    target,
+    position: new Vector3(...data.camera.position),
+    shadows: data.shadows ?? false,
+    animated: objects.animated,
+    update: objects.update,
+    dispose() {
+      objects.dispose()
+      sun.shadow.dispose()
+    },
+  }
+}
+
+function renderScene(data: ThreeSceneSpec, context: WebGL2RenderingContext) {
+  const renderer = new WebGLRenderer({ canvas, context })
+  let current = buildScene(data)
+  renderer.shadowMap.enabled = current.shadows
   const camera = new PerspectiveCamera()
-  camera.position.set(...data.camera.position)
-  const distance = camera.position.distanceTo(target)
   const controls = new OrbitControls(camera, canvas)
   controls.mouseButtons.MIDDLE = null
-  controls.target.copy(target)
-  controls.minDistance = distance / 20
-  controls.maxDistance = distance * 10
-  camera.near = controls.minDistance / 10
-  camera.far = controls.maxDistance + radius
-  controls.update()
-  controls.saveState()
+  let adjusted = false
+  const resetView = () => {
+    const distance = current.position.distanceTo(current.target)
+    camera.position.copy(current.position)
+    controls.target.copy(current.target)
+    controls.minDistance = distance / 20
+    controls.maxDistance = distance * 10
+    camera.near = controls.minDistance / 10
+    camera.far = controls.maxDistance + current.radius
+    camera.updateProjectionMatrix()
+    controls.update()
+    adjusted = false
+  }
+  resetView()
 
-  const draw = () => renderer.render(scene, camera)
+  let active = true
+  const draw = () => {
+    if (active) renderer.render(current.scene, camera)
+  }
   const resize = () => {
     const { clientWidth: width, clientHeight: height } = viewport
     if (!width || !height) return
@@ -183,151 +209,245 @@ function renderScene(data: ThreeSceneSpec, context: WebGL2RenderingContext) {
     draw()
   }
 
+  const listeners = new AbortController()
+  const options = { signal: listeners.signal }
   const zoomIn = () => controls.dollyIn(0.85)
   const zoomOut = () => controls.dollyOut(0.85)
-  const resetView = () => controls.reset()
-  element("zoom-in").addEventListener("click", zoomIn)
-  element("zoom-out").addEventListener("click", zoomOut)
-  element("reset-view").addEventListener("click", resetView)
-  canvas.addEventListener("pointerdown", (event) => {
-    // Prevent the browser's middle-button autoscroll or paste.
-    if (event.button === 1) event.preventDefault()
-  })
-  canvas.addEventListener("auxclick", (event) => {
-    if (event.button !== 1) return
-    event.preventDefault()
-    resetView()
-  })
-  canvas.addEventListener("keydown", (event) => {
-    if (event.ctrlKey || event.metaKey || event.altKey) return
-    const angle = Math.PI / 18
-    const panStep = 24
-    switch (event.key) {
-      case "ArrowLeft":
-        if (event.shiftKey) controls.pan(-panStep, 0)
-        else controls.rotateLeft(angle)
-        break
-      case "ArrowRight":
-        if (event.shiftKey) controls.pan(panStep, 0)
-        else controls.rotateLeft(-angle)
-        break
-      case "ArrowUp":
-        if (event.shiftKey) controls.pan(0, -panStep)
-        else controls.rotateUp(angle)
-        break
-      case "ArrowDown":
-        if (event.shiftKey) controls.pan(0, panStep)
-        else controls.rotateUp(-angle)
-        break
-      case "+":
-      case "=":
-        zoomIn()
-        break
-      case "-":
-        zoomOut()
-        break
-      default:
-        return
-    }
-    event.preventDefault()
-  })
-  canvas.addEventListener("webglcontextlost", () => {
-    showMessage("The 3D view stopped working. Reload the page if it does not return.")
-  })
-  canvas.addEventListener("webglcontextrestored", () => {
-    resize()
-    showView()
-  })
+  element("zoom-in").addEventListener("click", zoomIn, options)
+  element("zoom-out").addEventListener("click", zoomOut, options)
+  element("reset-view").addEventListener("click", resetView, options)
+  canvas.addEventListener(
+    "pointerdown",
+    (event) => {
+      // Prevent the browser's middle-button autoscroll or paste.
+      if (event.button === 1) event.preventDefault()
+    },
+    options,
+  )
+  canvas.addEventListener(
+    "auxclick",
+    (event) => {
+      if (event.button !== 1) return
+      event.preventDefault()
+      resetView()
+    },
+    options,
+  )
+  canvas.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+      const angle = Math.PI / 18
+      const panStep = 24
+      switch (event.key) {
+        case "ArrowLeft":
+          if (event.shiftKey) controls.pan(-panStep, 0)
+          else controls.rotateLeft(angle)
+          break
+        case "ArrowRight":
+          if (event.shiftKey) controls.pan(panStep, 0)
+          else controls.rotateLeft(-angle)
+          break
+        case "ArrowUp":
+          if (event.shiftKey) controls.pan(0, -panStep)
+          else controls.rotateUp(angle)
+          break
+        case "ArrowDown":
+          if (event.shiftKey) controls.pan(0, panStep)
+          else controls.rotateUp(-angle)
+          break
+        case "+":
+        case "=":
+          zoomIn()
+          break
+        case "-":
+          zoomOut()
+          break
+        default:
+          return
+      }
+      event.preventDefault()
+    },
+    options,
+  )
+  canvas.addEventListener(
+    "webglcontextlost",
+    () => {
+      showMessage("The 3D view stopped working. Reload the page if it does not return.")
+    },
+    options,
+  )
+  canvas.addEventListener(
+    "webglcontextrestored",
+    () => {
+      resize()
+      showView()
+    },
+    options,
+  )
 
   resize()
-  controls.addEventListener("change", draw)
+  const changed = () => {
+    adjusted = true
+    draw()
+  }
+  controls.addEventListener("change", changed)
   const observer = new ResizeObserver(resize)
   observer.observe(viewport)
-  window.addEventListener("resize", resize)
+  window.addEventListener("resize", resize, options)
 
   const motion = element<HTMLButtonElement>("toggle-motion")
   const preference = matchMedia("(prefers-reduced-motion: reduce)")
   const timer = new Timer()
   timer.connect(document)
   let elapsed = 0
-  let playing = false
-  motion.hidden = !objects.animated
-  const setMotion = (enabled: boolean) => {
-    playing = enabled && objects.animated
-    motion.textContent = playing ? "Pause animation" : "Play animation"
+  let play = !preference.matches
+  const animate = () => {
     timer.update()
-    renderer.setAnimationLoop(
-      playing
-        ? () => {
-            timer.update()
-            elapsed += Math.min(timer.getDelta(), 0.1)
-            objects.update(elapsed)
-            draw()
-          }
-        : null,
-    )
+    elapsed += Math.min(timer.getDelta(), 0.1)
+    current.update(elapsed)
     draw()
   }
-  motion.addEventListener("click", () => setMotion(!playing))
-  const reducedMotion = () => {
-    if (preference.matches) setMotion(false)
+  const updateMotion = () => {
+    motion.hidden = !current.animated
+    motion.textContent = play ? "Pause animation" : "Play animation"
+    timer.update()
+    renderer.setAnimationLoop(active && play && current.animated ? animate : null)
   }
-  preference.addEventListener("change", reducedMotion)
-  setMotion(!preference.matches)
-  const dispose = (event: PageTransitionEvent) => {
-    if (event.persisted) return
-    window.removeEventListener("pagehide", dispose)
-    renderer.setAnimationLoop(null)
-    observer.disconnect()
-    window.removeEventListener("resize", resize)
-    preference.removeEventListener("change", reducedMotion)
-    controls.dispose()
-    timer.dispose()
-    objects.dispose()
-    sun.shadow.dispose()
-    renderer.dispose()
-  }
-  window.addEventListener("pagehide", dispose)
+  motion.addEventListener(
+    "click",
+    () => {
+      play = !play
+      updateMotion()
+    },
+    options,
+  )
+  preference.addEventListener(
+    "change",
+    () => {
+      if (preference.matches) {
+        play = false
+        updateMotion()
+      }
+    },
+    options,
+  )
+  updateMotion()
   showView()
+
+  return {
+    replace(data: ThreeSceneSpec) {
+      // Follow authored framing until this viewer takes control. Reset uses the latest framing.
+      const previous = current
+      const previousFar = camera.far
+      current = buildScene(data)
+      controls.removeEventListener("change", changed)
+      try {
+        current.update(elapsed)
+        renderer.shadowMap.enabled = current.shadows
+        if (!adjusted) resetView()
+        else {
+          camera.far =
+            controls.maxDistance + current.radius + controls.target.distanceTo(current.target)
+          camera.updateProjectionMatrix()
+        }
+        draw()
+      } catch (error) {
+        current.dispose()
+        current = previous
+        renderer.shadowMap.enabled = current.shadows
+        if (!adjusted) resetView()
+        camera.far = previousFar
+        camera.updateProjectionMatrix()
+        draw()
+        throw error
+      } finally {
+        controls.addEventListener("change", changed)
+      }
+      previous.dispose()
+      updateMotion()
+    },
+    setActive(enabled: boolean) {
+      if (enabled === active) return
+      active = enabled
+      updateMotion()
+      if (active) resize()
+    },
+    dispose() {
+      listeners.abort()
+      renderer.setAnimationLoop(null)
+      observer.disconnect()
+      controls.removeEventListener("change", changed)
+      controls.dispose()
+      timer.dispose()
+      current.dispose()
+      renderer.dispose()
+    },
+  }
 }
 
-async function loadScene() {
+function loadScene() {
   const scenePath = /^\/three\/[0-9a-f]{32}$/.exec(window.location.pathname)?.[0]
   if (!scenePath) {
     showMessage("This scene is not available.")
     return
   }
 
+  const project = document.createElement("a")
+  project.id = "full-project"
+  project.textContent = "Open full project"
+  project.target = "_blank"
+  project.rel = "noopener noreferrer"
+  const interrupted = element("updates-paused")
+  const title = element("scene-title")
+  const description = element("scene-description")
+  let view: ReturnType<typeof renderScene> | undefined
   showMessage("Loading scene…")
-  try {
-    const response = await fetch(`${scenePath}/data`, {
-      mode: "same-origin",
-      credentials: "omit",
-      cache: "no-store",
-      redirect: "error",
-    })
-    if (response.status === 404) {
+  watchScene(scenePath, {
+    display(data) {
+      if (view) view.replace(data)
+      else {
+        const context = getWebGL2Context()
+        if (context) view = renderScene(data, context)
+        else showMessage("The 3D view needs WebGL 2, which is unavailable in this browser.")
+      }
+      document.title = `${data.title} | Sumire`
+      title.textContent = data.title
+      description.textContent = data.description
+      description.hidden = !data.description
+    },
+    setProject(url) {
+      if (url) {
+        project.href = url
+        if (!project.isConnected) interrupted.after(project)
+      } else {
+        project.remove()
+        project.removeAttribute("href")
+      }
+    },
+    setInterrupted(paused) {
+      interrupted.hidden = !paused
+    },
+    setActive(active) {
+      view?.setActive(active)
+    },
+    unavailable() {
+      document.title = "3D scene | Sumire"
+      title.textContent = "3D scene"
+      description.textContent = ""
+      description.hidden = true
+      interrupted.hidden = true
+      canvas.width = 0
       showMessage("This scene is not available.")
-      return
-    }
-    if (!response.ok) throw new Error("Could not fetch scene data")
-    // Validate again before allocating geometry or using renderer properties.
-    const data = threeSceneSpecSchema.parse(await response.json())
-    document.title = `${data.title} | Sumire`
-    element("scene-title").textContent = data.title
-    const description = element("scene-description")
-    description.textContent = data.description
-    description.hidden = !data.description
-
-    const context = getWebGL2Context()
-    if (!context) {
-      showMessage("The 3D view needs WebGL 2, which is unavailable in this browser.")
-      return
-    }
-    renderScene(data, context)
-  } catch {
-    showMessage("Could not load this scene. Reload the page to try again.")
-  }
+    },
+    failed() {
+      showMessage("Could not load this scene. Reload the page to try again.")
+    },
+    dispose() {
+      view?.dispose()
+      view = undefined
+    },
+  })
 }
 
-void loadScene()
+loadScene()

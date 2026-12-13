@@ -178,15 +178,19 @@ export class DurableOutbox {
       }
     }, context)
   }
-  async clear(): Promise<void> {
-    const media = await this.harness.commit(async (tx) => {
+  async clear(): Promise<string[]> {
+    const { media, canvases } = await this.harness.commit(async (tx) => {
       const outbox = await tx.doc(OutboxDoc)
       const media = outbox.pending.flatMap((item) => item.media ?? []).map((item) => ({ ...item }))
       for (const item of outbox.pending) await captureInterruptedBindings(tx, item)
+      const canvases = outbox.pending
+        .filter((item) => item.canvasId || item.openingCanvas)
+        .map((item) => item.requestId)
       outbox.pending = []
-      return media
+      return { media, canvases }
     }, context)
     await Promise.all(media.map((item) => this.files?.remove(item)))
+    return canvases
   }
   async acknowledge(requestId: string, delivered: readonly number[] = []): Promise<void> {
     const media = await this.harness.commit(async (tx) => {

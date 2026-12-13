@@ -96,7 +96,7 @@ export type ResponseDelivery = {
   mode: "default" | "publish"
 }
 
-export type SceneActor = { userId: number; topicId: number | null }
+export type SceneActor = { userId: number; topicId: number | null; attachmentThreadId?: number }
 export type SceneAdmission = SceneActor & {
   selection:
     | { kind: "reply"; checkpoint?: string; messageId?: number }
@@ -113,7 +113,7 @@ export const SceneBindingDoc = defineDocFamily({
   initial: (sceneId: string | null) => ({ sceneId }),
 })
 
-type ProjectBinding = { projectId?: string; retryReference?: string }
+type ProjectBinding = { projectId?: string; retryReference?: string; canvasId?: string }
 
 export const ProjectBindingDoc = defineDocFamily({
   checkpointWhen: () => false,
@@ -147,6 +147,8 @@ export type PendingResponse = {
   projectBuildFailed?: true
   projectPreview?: ProjectPreviewReceipt
   sceneIds?: string[]
+  canvasId?: string
+  openingCanvas?: true
   media?: GeneratedMedia[]
   textMessageIds?: number[]
   relatedRequestIds?: string[]
@@ -177,6 +179,7 @@ export async function replySceneId(tx: Tx, admission: SceneAdmission) {
 }
 
 async function sceneReferences(tx: Tx, pending: PendingResponse, admission: SceneAdmission) {
+  if (pending.openingCanvas) return []
   if (pending.sceneIds?.length) return pending.sceneIds
   const inherited = await replySceneId(tx, admission)
   return inherited ? [inherited] : []
@@ -208,6 +211,7 @@ async function captureProjectBinding(tx: Tx, pending: PendingResponse, reference
     if (!pending.projectRetryReference)
       await tx.doc(ProjectBindingDoc, projectBindingKey(admission, retryReference), {
         retryReference,
+        ...(pending.canvasId ? { canvasId: pending.canvasId } : {}),
       })
     await tx.doc(ProjectBindingDoc, key, { retryReference })
   }

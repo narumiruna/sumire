@@ -1,7 +1,9 @@
 import { defineTool, type Tx } from "@earendil-works/pi-durable"
 import { threeSceneSpecSchema, threeSceneUrl } from "@narumitw/sumire-contracts/three-scenes"
 import { z } from "zod"
+import type { Logger } from "../../logging.js"
 import { type SceneRecord, type SceneStore, SceneStoreError } from "../../scenes/store.js"
+import type { OpenCanvas } from "./live-canvas.js"
 import { livePendingRequest } from "./live-pending.js"
 import { type PendingResponse, replySceneId, SceneConversationDoc, sceneTopicKey } from "./state.js"
 
@@ -18,7 +20,8 @@ function noteScene(request: PendingResponse, sceneId: string) {
 
 async function selectedScene(tx: Tx, pending: PendingResponse) {
   const admission = pending.sceneAdmission
-  if (!admission) return undefined
+  if (!admission || pending.openingCanvas) return undefined
+  if (pending.canvasId) return pending.canvasId
   const selection = admission.selection
   if (selection.kind === "private") {
     const { sceneIds } = await tx.doc(
@@ -103,50 +106,107 @@ export function createThreeSceneTools(
   origin: string,
   chatId: number,
   authorize: (name: string) => void,
+  logger: Logger,
+  openCanvas?: OpenCanvas,
 ) {
-  return actions.map((action) =>
-    defineTool({
+  return actions.map((action) => {
+    const opening = action.name === create && openCanvas
+    const schema = opening ? createArgs.partial() : action.input
+    return defineTool({
       name: action.name,
-      description: action.description,
-      parameters: z.toJSONSchema(action.input, { target: "draft-7" }),
+      description: opening
+        ? "Call with {} first to open and send a public live canvas before drawing. Use update_three_scene in stages with the returned revision. " +
+          action.description
+        : action.description,
+      parameters: z.toJSONSchema(schema, { target: "draft-7" }),
       callers: ["model"],
       replay: action.name === read ? "safe" : "unsafe",
       executionMode: "sequential",
       outputLimits: { maxBytes: 68 * 1024 },
       async execute(args, api, context) {
-        const input = action.input.safeParse(args)
-        if (!input.success) return failure("Invalid scene tool arguments.")
+        const started = performance.now()
+        let requestId: string | undefined
+        const revision = (outcome: string, number?: number, reason?: string) => {
+          const fields = {
+            "event.name": "three.canvas.revision",
+            "pi.tool_call_id": api.callId,
+            "pi.request_id": requestId,
+            "three.step": action.name,
+            "three.duration_ms": Math.round(performance.now() - started),
+            "three.revision": number,
+            "three.reason": reason,
+            "operation.outcome": outcome,
+          }
+          try {
+            if (outcome === "error") logger.warn("Scene revision failed", fields)
+            else logger.info("Scene revision", fields)
+          } catch {
+            // Never retry a committed revision because a logger failed.
+          }
+        }
+        const input = schema.safeParse(args)
+        if (!input.success) {
+          revision("rejected", undefined, "invalid")
+          return failure("Invalid scene tool arguments.")
+        }
         try {
-          return await api.commit(async (tx) => {
+          const canvas = opening ? await opening(api, context) : undefined
+          if (opening && !canvas)
+            return failure("The live canvas was not delivered. Do not draw or send another link.")
+          if (canvas && (!("scene" in input.data) || !input.data.scene))
+            return result(canvas, origin, create)
+          if (canvas && canvas.revision !== 1) {
+            revision("rejected", canvas.revision, "conflict")
+            return failure(
+              "This live canvas already has a drawing. Use read_three_scene and update_three_scene with its latest revision.",
+            )
+          }
+          const saved = await api.commit(async (tx) => {
             const request = await livePendingRequest(tx, api)
+            requestId = request?.requestId
             const admission = request?.sceneAdmission
-            if (!request || !admission)
-              return failure("A current, attributable Telegram request is required.")
+            if (!request || !admission) return undefined
             const owner = { userId: admission.userId, chatId, topicId: admission.topicId }
             const invocation = `${request.requestId}:${api.taskId}`
-            if (action.name === create && "scene" in input.data) {
+            if (action.name === create && "scene" in input.data && input.data.scene) {
               authorize(action.name)
+              if (canvas) {
+                if (request.canvasId !== canvas.id) return
+                authorize(update)
+                return store.update(owner, canvas.id, 1, input.data.scene, invocation)
+              }
               const key = `${request.requestId}:create`
               const record =
                 store.readCreated(owner, key) ?? store.create(owner, input.data.scene, key)
               noteScene(request, record.id)
-              return result(record, origin, action.name)
+              return record
             }
             const explicit = "url" in input.data ? input.data.url : undefined
             const id = explicit ? shareId(origin, explicit) : await selectedScene(tx, request)
-            if (!id) return unavailable()
+            if (!id) return
             authorize(action.name)
-            if (action.name === unpublish)
-              return result(store.unpublish(owner, id, invocation), origin, action.name)
+            if (action.name === unpublish) return store.unpublish(owner, id, invocation)
             const record =
               action.name === update && "expectedRevision" in input.data
                 ? store.update(owner, id, input.data.expectedRevision, input.data.scene, invocation)
                 : store.readOwned(owner, id)
-            if (!record) return unavailable()
-            noteScene(request, record.id)
-            return result(record, origin, action.name)
+            if (record) noteScene(request, record.id)
+            return record
           }, context)
+          if (!saved) {
+            revision("rejected", undefined, "unavailable")
+            return action.name === create
+              ? failure("A current, attributable Telegram request is required.")
+              : unavailable()
+          }
+          revision("completed", saved.revision)
+          return result(saved, origin, action.name)
         } catch (error) {
+          revision(
+            context.abortSignal?.aborted ? "cancelled" : "error",
+            undefined,
+            error instanceof SceneStoreError ? error.code : "unavailable",
+          )
           if (!(error instanceof SceneStoreError)) throw error
           if (error.code === "not_found") return unavailable()
           if (error.code === "conflict")
@@ -155,6 +215,6 @@ export function createThreeSceneTools(
           return failure("The scene exceeds the supported size or geometry limits.")
         }
       },
-    }),
-  )
+    })
+  })
 }

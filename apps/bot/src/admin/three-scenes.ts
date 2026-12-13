@@ -5,7 +5,9 @@ import {
   threeSceneIdSchema,
   threeSceneUrl,
 } from "@narumitw/sumire-contracts/three-scenes"
+import type { Logger } from "../logging.js"
 import { type SceneStore, SceneStoreError, type SceneSummary } from "../scenes/store.js"
+import type { ThreeProjectStore } from "../three-projects/store.js"
 import { AdminError, type AdminStore } from "./store.js"
 
 export const isPublicThreeScenePath = (pathname: string) =>
@@ -19,13 +21,72 @@ export function setPublicThreeSceneHeaders(res: ServerResponse) {
   )
 }
 
-export function publicThreeScene(scenes: SceneStore | undefined, url: URL) {
-  const route = /^\/three\/([^/]+)(\/data)?$/.exec(url.pathname)
+// Aggregate transport outcomes across all canvases. A completed HTTP
+// response is not evidence that a particular visitor displayed a frame.
+export function canvasSyncStats(logger?: Logger) {
+  let sent = 0
+  let checks = 0
+  let failures = 0
+  let recoveries = 0
+  let interrupted = false
+  let timer: NodeJS.Timeout | undefined
+  function flush() {
+    clearTimeout(timer)
+    timer = undefined
+    if (!sent && !checks && !failures) return
+    const fields = {
+      "event.name": "three.canvas.sync",
+      "three.data_sent": sent,
+      "three.requests": checks,
+      "three.failed": failures,
+      "three.recoveries": recoveries,
+    }
+    try {
+      logger?.[failures ? "warn" : "info"]("Live canvas HTTP summary", fields)
+    } catch {
+      // The public viewer does not depend on telemetry.
+    }
+    sent = checks = failures = recoveries = 0
+  }
+  return {
+    flush,
+    observe(res: ServerResponse, data: boolean) {
+      if (!logger) return
+      res.once("close", () => {
+        if (res.statusCode === 404 || res.statusCode === 410) return
+        if (!res.writableFinished || res.statusCode !== 200) {
+          interrupted = true
+          failures++
+        } else {
+          if (interrupted) recoveries++
+          interrupted = false
+          if (data) sent++
+          else checks++
+        }
+        timer ??= setTimeout(flush, 60_000).unref()
+      })
+    },
+  }
+}
+
+export function publicThreeScene(
+  scenes: SceneStore | undefined,
+  url: URL,
+  projects?: Pick<ThreeProjectStore, "publicUrlForCanvas">,
+) {
+  const route = /^\/three\/([^/]+)(\/data|\/live)?$/.exec(url.pathname)
   const id = threeSceneIdSchema.safeParse(route?.[1])
   if (!id.success || url.search) throw new AdminError(404, "Not found")
-  const spec = scenes?.readPublic(id.data)
-  if (!spec) throw new AdminError(404, "Not found")
-  return { spec, data: Boolean(route?.[2]) }
+  if (route?.[2] === "/live") {
+    const canvas = scenes?.publicCanvas(id.data)
+    if (!canvas) throw new AdminError(404, "Not found")
+    const projectUrl = projects?.publicUrlForCanvas(canvas.owner, id.data)
+    return { kind: "live" as const, data: { revision: canvas.revision, projectUrl } }
+  }
+  const scene = scenes?.readPublicData(id.data)
+  if (!scene) throw new AdminError(404, "Not found")
+  if (route?.[2] === "/data") return { kind: "data" as const, ...scene }
+  return { kind: "page" as const }
 }
 
 const project = (row: SceneSummary, origin: string): ThreeSceneAdminRow => ({

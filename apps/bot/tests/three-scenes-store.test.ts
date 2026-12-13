@@ -46,6 +46,90 @@ it("keeps the same public ID and latest revision after time advances and storage
   expect(scenes.list({}).items).toHaveLength(1)
 })
 
+it("keeps the starter, exclusive send claim and Telegram receipt across restarts", () => {
+  const opened = scenes.openCanvas(owner, "request")
+  const { id } = opened
+  expect(opened).toMatchObject({ revision: 1, status: "published" })
+  expect(opened.spec.objects.some((object) => object.spin)).toBe(true)
+  expect(scenes.readPublic(id)).toEqual(opened.spec)
+  expect(scenes.canvasDelivery(owner, id)).toBeUndefined()
+  expect(() => scenes.bindCanvas(owner, id, 25)).toThrow()
+  const edit = () => scenes.update(owner, id, 1, house, "edit")
+  expect(edit).toThrow(expect.objectContaining({ code: "conflict" }))
+  const concurrent = new SceneStore(file)
+  try {
+    expect(scenes.claimCanvas(owner, id)).toBe(true)
+    expect(concurrent.claimCanvas(owner, id)).toBe(false)
+    expect(concurrent.canvasByMessage(owner, 0)).toBeUndefined()
+  } finally {
+    concurrent.close()
+  }
+  scenes.close()
+  scenes = new SceneStore(file)
+  expect(scenes.openCanvas(owner, "request")).toEqual(opened)
+  expect(scenes.canvasDelivery(owner, id)).toBe("sending")
+  expect(scenes.claimCanvas(owner, id)).toBe(false)
+  expect(edit).toThrow(expect.objectContaining({ code: "conflict" }))
+  expect(() => scenes.bindCanvas(owner, id, 0)).toThrow()
+  scenes.bindCanvas(owner, id, 25)
+  scenes.close()
+  scenes = new SceneStore(file)
+  scenes.bindCanvas(owner, id, 25)
+  expect(() => scenes.bindCanvas(owner, id, 26)).toThrow()
+  expect(scenes.claimCanvas(owner, id)).toBe(false)
+  expect(scenes.canvasDelivery(owner, id)).toBe(25)
+  expect(scenes.canvasByMessage(owner, 25)).toBe(id)
+  expect(edit()).toMatchObject({ revision: 2, spec: house })
+  expect(() => scenes.update(owner, id, 1, house, "stale")).toThrow()
+  expect(() => scenes.update(owner, id, 2, { ...house, script: "x" }, "next")).toThrow()
+  expect(scenes.readPublicData(id)).toEqual({ spec: house, liveRevision: 2 })
+  scenes.unpublish(owner, id, "withdraw")
+  expect(scenes.openCanvas(owner, "request")).toMatchObject({ id, status: "unpublished" })
+  expect(scenes.canvasByMessage(owner, 25)).toBe(id)
+  expect(edit).toThrow()
+  expect(() => scenes.update(owner, id, 2, house, "late")).toThrow()
+  expect(scenes.readPublic(id)).toBeUndefined()
+  expect(scenes.publicCanvas(id)).toBeUndefined()
+  expect(scenes.list({}).items).toHaveLength(1)
+})
+
+it("scopes canvas delivery and message lookups to the creator, chat and topic", () => {
+  const { id } = scenes.openCanvas(owner, "open")
+  const others = [
+    { ...owner, userId: 74 },
+    { ...owner, chatId: -96 },
+    { ...owner, topicId: null },
+  ]
+  for (const other of others) expect(scenes.claimCanvas(other, id)).toBe(false)
+  expect(scenes.claimCanvas(owner, id)).toBe(true)
+  for (const other of others) expect(() => scenes.bindCanvas(other, id, 10)).toThrow()
+  scenes.bindCanvas(owner, id, 10)
+  for (const other of others) {
+    expect(scenes.canvasByMessage(other, 10)).toBeUndefined()
+    expect(scenes.canvasDelivery(other, id)).toBeUndefined()
+    expect(scenes.openCanvas(other, "open").id).not.toBe(id)
+  }
+  const second = scenes.openCanvas(owner, "another")
+  expect(scenes.claimCanvas(owner, second.id)).toBe(true)
+  expect(() => scenes.bindCanvas(owner, second.id, 10)).toThrow()
+  const withdrawn = scenes.openCanvas(owner, "withdrawn")
+  scenes.unpublish(owner, withdrawn.id, "hide")
+  expect(scenes.claimCanvas(owner, withdrawn.id)).toBe(false)
+})
+
+it("migrates legacy scenes without requiring a delivery or turning them into canvases", () => {
+  const scene = scenes.create(owner, house, "static")
+  scenes.close()
+  using db = new DatabaseSync(file)
+  db.exec("DROP TABLE live_canvases; PRAGMA user_version = 1")
+  scenes = new SceneStore(file)
+  expect(scenes.readPublicData(scene.id)).toEqual({ spec: house })
+  expect(scenes.claimCanvas(owner, scene.id)).toBe(false)
+  expect(() => scenes.openCanvas(owner, "static")).toThrow()
+  expect(scenes.update(owner, scene.id, 1, house, "edit").revision).toBe(2)
+  expect(scenes.openCanvas(owner, "new").status).toBe("published")
+})
+
 it("rejects different user, chat, or topic owners without changing the scene", () => {
   const created = scenes.create(owner, house, "creation")
   for (const other of [

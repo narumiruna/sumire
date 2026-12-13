@@ -16,6 +16,7 @@ import { ProviderAdmin } from "../src/admin/providers.js"
 import { createAdminServer } from "../src/admin/server.js"
 import { AdminStore } from "../src/admin/store.js"
 import { SceneStore } from "../src/scenes/store.js"
+import { ThreeProjectStore } from "../src/three-projects/store.js"
 import { house } from "./helpers/three-scene.js"
 
 const origin = "https://scenes.example.test"
@@ -23,10 +24,12 @@ const html = '<!doctype html><script type="module" src="/assets/viewer-6a.js"></
 const owner = { userId: 73, chatId: -95, topicId: 12 }
 let directory: string
 let scenes: SceneStore
+let projectStore: ThreeProjectStore
 let store: AdminStore
 let server: ReturnType<typeof createAdminServer>
 let session: ReturnType<AdminStore["createSession"]>
 const apply = vi.fn(async () => {})
+const syncLog = vi.fn()
 
 async function call(
   url: string,
@@ -86,6 +89,12 @@ beforeEach(async () => {
   directory = mkdtempSync(path.join(os.tmpdir(), "sumire-three-http-"))
   store = new AdminStore(path.join(directory, "admin.sqlite"), 42)
   scenes = new SceneStore(path.join(directory, "three-scenes.sqlite"))
+  projectStore = new ThreeProjectStore({
+    database: path.join(directory, "private", "projects.sqlite"),
+    drafts: path.join(directory, "private", "drafts"),
+    publicPath: path.join(directory, "public"),
+    baseDomain: "showcase.example",
+  })
   session = store.createSession("42")
   writeFileSync(path.join(directory, "three.html"), html)
   mkdirSync(path.join(directory, "assets"))
@@ -95,6 +104,8 @@ beforeEach(async () => {
     {
       store,
       scenes,
+      projectStore,
+      logger: { debug: vi.fn(), info: syncLog, warn: syncLog, error: vi.fn() },
       mcp: new McpAdmin(store, directory),
       providers: new ProviderAdmin({} as ModelRuntime, store),
       apply,
@@ -105,10 +116,31 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await server.stop()
+  projectStore.close()
   scenes.close()
   store.close()
   rmSync(directory, { recursive: true, force: true })
   vi.clearAllMocks()
+})
+
+it("aggregates live transport failures and recoveries without exposing viewer or scene identities", async () => {
+  const { id } = scenes.openCanvas(owner, "synthetic")
+  const path = `/three/${id}`
+  vi.spyOn(projectStore, "publicUrlForCanvas").mockImplementationOnce(() => {
+    throw new Error("private detail")
+  })
+  expect((await call(`${path}/live`)).status).toBe(500)
+  expect((await call(`${path}/live`)).status).toBe(200)
+  expect((await call(`${path}/data`)).status).toBe(200)
+  expect(syncLog).not.toHaveBeenCalled()
+  await server.stop()
+  expect(syncLog).toHaveBeenCalledExactlyOnceWith("Live canvas HTTP summary", {
+    "event.name": "three.canvas.sync",
+    "three.data_sent": 1,
+    "three.requests": 1,
+    "three.failed": 1,
+    "three.recoveries": 1,
+  })
 })
 
 it("serves only the pinned viewer and raw published payload on unauthenticated GET", async () => {
@@ -127,6 +159,8 @@ it("serves only the pinned viewer and raw published payload on unauthenticated G
     headers: { "content-type": "application/json; charset=utf-8" },
   })
   expect(JSON.parse(data.body)).toEqual(house)
+  expect(data.headers["x-sumire-live"]).toBeUndefined()
+  expect(data.headers["x-sumire-revision"]).toBeUndefined()
   expectPublicHeaders(data)
   expect(await call("/assets/viewer-6a.js")).toMatchObject({ status: 200, body: "export {}" })
   expect((await call("/three.html")).status).toBe(404)
@@ -144,6 +178,7 @@ it("serves only the pinned viewer and raw published payload on unauthenticated G
     `/three/${"f".repeat(32)}/data`,
     `/three/${"A".repeat(32)}`,
     `${link}.html`,
+    `${link}/live`,
     `${link}/data/extra`,
     `${link}?extra=1`,
   ]) {
@@ -151,6 +186,66 @@ it("serves only the pinned viewer and raw published payload on unauthenticated G
     expect(result.status).toBe(404)
     expectPublicHeaders(result)
   }
+})
+
+it("serves live revisions and only the current approved project URL without caching", async () => {
+  const { id, spec } = scenes.openCanvas(owner, "private-request")
+  const path = `/three/${id}`
+  const poll = async () => {
+    const response = await call(`${path}/live`, "GET", { "if-none-match": "*" })
+    expect(response.status).toBe(200)
+    expectPublicHeaders(response)
+    return JSON.parse(response.body)
+  }
+  const data = async (revision: number) => {
+    const response = await call(`${path}/data`, "GET", { "if-none-match": "*" })
+    expect(response.status).toBe(200)
+    expectPublicHeaders(response)
+    expect(response.headers["x-sumire-live"]).toBe("1")
+    expect(response.headers["x-sumire-revision"]).toBe(String(revision))
+    return JSON.parse(response.body)
+  }
+  expect(await call(path)).toMatchObject({ status: 200, body: html })
+  expect(await poll()).toEqual({ revision: 1 })
+  expect(await data(1)).toEqual(spec)
+  expect((await call(`${path}/live?projectId=override`)).status).toBe(404)
+  expect((await call(`${path}/live`, "POST")).status).toBe(405)
+  scenes.claimCanvas(owner, id)
+  scenes.bindCanvas(owner, id, 10)
+  scenes.update(owner, id, 1, house, "edit")
+  expect(await data(2)).toEqual(house)
+  const draft = projectStore.save(
+    owner,
+    undefined,
+    "private-build",
+    {
+      files: [{ path: "index.html", bytes: Buffer.from("<h1>Project</h1>") }],
+      desktop: Buffer.from("desktop"),
+      mobile: Buffer.from("mobile"),
+      browserVersion: "fixture",
+    },
+    undefined,
+    id,
+  )
+  const token = projectStore.bindPreview(owner, draft.id, 11)
+  expect(await poll()).toEqual({ revision: 2 })
+  const publication = projectStore.confirm(owner, token, 11, () => {})
+  expect(await poll()).toEqual({ revision: 2, projectUrl: publication.url })
+  expect(await data(2)).toEqual(house)
+  scenes.unpublish(owner, id, "hide")
+  for (const suffix of ["", "/data", "/live"]) {
+    const response = await call(path + suffix, "GET", auth())
+    expect(response.status).toBe(404)
+    expectPublicHeaders(response)
+    expect(response.headers["x-sumire-live"]).toBeUndefined()
+    expect(response.headers["x-sumire-revision"]).toBeUndefined()
+  }
+  scenes.setVisibility(id, { status: "published", expectedVisibilityRevision: 2 })
+  expect(await poll()).toEqual({ revision: 2, projectUrl: publication.url })
+  projectStore.bindPublication(owner, draft.projectId, publication.withdrawToken, 12)
+  projectStore.withdraw(owner, publication.withdrawToken, 12, () => {})
+  expect(await poll()).toEqual({ revision: 2 })
+  expect(await data(2)).toEqual(house)
 })
 
 it("requires an administrator session, exact Origin, and CSRF before changing visibility", async () => {

@@ -4,7 +4,9 @@ import { DatabaseSync } from "node:sqlite"
 import type { PiSessionFactory } from "../agent/pi-session-factory.js"
 import type { ChatSessionRegistry } from "../agent/session-registry.js"
 import { IssueAnalysisRuntime } from "../issues/runtime.js"
+import type { Logger } from "../logging.js"
 import type { SceneStore } from "../scenes/store.js"
+import type { ThreeProjectStore } from "../three-projects/store.js"
 import type { AdminConfig } from "./auth.js"
 import type { GitHubAuth } from "./github-auth.js"
 import { importProviders } from "./import.js"
@@ -54,7 +56,9 @@ interface AdminControl {
   mcp: McpAdmin
   runtime?: RuntimeConfigAdmin
   github?: GitHubAuth
+  logger?: Logger
   scenes?: SceneStore
+  projects?: { store: ThreeProjectStore }
 }
 
 export async function startAdmin(
@@ -131,7 +135,9 @@ async function startOwnedAdmin(
     mcp,
     ...(control.runtime ? { runtime: control.runtime } : {}),
     ...(control.github ? { github: control.github } : {}),
+    logger: control.logger,
     scenes: control.scenes,
+    projectStore: control.projects?.store,
     providers,
     apply,
     tools: () => factory.toolNames ?? [],
