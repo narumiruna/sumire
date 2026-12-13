@@ -71,7 +71,7 @@
     "@huggingface/transformers": "4.3.2",
     "cheerio": "1.2.0",
     "fast-xml-parser": "5.12.1",
-    "impers": "0.1.3",
+    "impers": "0.1.4",
     "ipaddr.js": "2.5.0",
     "pdf-parse": "2.4.5",
     "playwright": "1.66.0",
