@@ -128,6 +128,12 @@ compiler API, and SDK updates require a separate review of the exposed actions.
 When updating `impers`, update the checksum-verified
 [libcurl-impersonate bundle](apps/bot/README.md#docker) with it.
 
+When updating Pi or `cheerio-select`, review the root `overrides`. Remove each
+one when its dependency chain resolves a patched version of `minimatch` or
+`css-what` without it. Run `npm audit` and `npm install-scripts ls` after the
+update. Keep the `koffi` install script pinned to the reviewed version. The
+`ssh2` and `cpu-features` native builds are optional and stay disabled.
+
 Run one workspace with `--workspace`, for example:
 
 ```bash

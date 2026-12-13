@@ -42,7 +42,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@polymarket/client": "0.20.1",
+    "@polymarket/client": "0.23.0",
     "typebox": "1.4.9"
   },
   "peerDependencies": {
@@ -54,7 +54,7 @@
     "@earendil-works/pi-coding-agent": "1.10.0",
     "@types/node": "26.6.12",
     "typescript": "7.0.2",
-    "typescript-compiler": "npm:typescript@6.0.3",
+    "typescript-compiler": "npm:typescript@7.0.2",
     "vitest": "5.1.2"
   }
 }
