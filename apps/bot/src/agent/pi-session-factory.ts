@@ -405,6 +405,7 @@ export async function createPiSessionFactory(
                 path.join(settings.botSessionLogDir, String(chatId), "workspace"),
                 chatId,
                 authorize,
+                logger,
               ),
             ]
           : []

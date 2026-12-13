@@ -632,12 +632,12 @@ export class DurableSession implements SessionHandle {
     return this.#closing
   }
 
-  async acknowledge(requestId: string): Promise<void> {
+  async acknowledge(requestId: string, ...delivered: number[]): Promise<void> {
     if (this.closing) return
     const response = (await this.harness.snapshot(OutboxDoc, context))?.pending.find(
       (item) => item.requestId === requestId,
     )
-    await this.#outbox.acknowledge(requestId)
+    await this.#outbox.acknowledge(requestId, delivered)
     const owner = this.rootOwner
     const child = [...owner.#children].find(
       (item) => item.conversationId === response?.conversationId,

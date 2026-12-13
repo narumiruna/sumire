@@ -132,7 +132,7 @@ export interface SessionHandle {
     signal: AbortSignal,
   ): Promise<DurableInspectionResponse>
   dispose(): void | Promise<void>
-  acknowledge(requestId: string): Promise<void>
+  acknowledge(requestId: string, ...delivered: number[]): Promise<void>
   hasPendingResponses(): Promise<boolean>
   assertResponseMediaAccess?(): void | Promise<void>
   readResponseImage?(requestId: string, id: string): Promise<Buffer>
@@ -698,6 +698,7 @@ export class ChatSessionRegistry {
           session,
           checkpoint.requestId,
           checkpoint.generation,
+          telegramMessageIds,
         )
       } catch (error) {
         this.logger.warn("Could not acknowledge durable delivery", {
@@ -716,6 +717,7 @@ export class ChatSessionRegistry {
     session: SessionHandle,
     requestId: string,
     generation: number,
+    delivered: readonly number[] = [],
     sourceMessageId?: number,
   ): Promise<void> {
     const isCurrent = () =>
@@ -734,7 +736,7 @@ export class ChatSessionRegistry {
       },
       async (span) => {
         try {
-          await session.acknowledge(requestId)
+          await session.acknowledge(requestId, ...delivered)
           // A closing session can resolve acknowledge without changing its outbox.
           const current = isCurrent()
           span.setAttribute("delivery.outcome", current ? "acknowledged" : "cancelled")
@@ -875,6 +877,7 @@ export class ChatSessionRegistry {
                 session,
                 answer.requestId,
                 generation,
+                answer.textMessageIds,
                 delivery.sourceMessageId,
               )
           }

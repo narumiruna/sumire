@@ -2,6 +2,7 @@ import { constants } from "node:fs"
 import { lstat, mkdir, mkdtemp, open, opendir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, extname, join } from "node:path"
+import { Writable } from "node:stream"
 import { ReadonlyProvider, RealFSProvider, VM } from "@earendil-works/gondolin"
 import { artifactType, makeManifest } from "./artifacts.js"
 import { contentSecurityPolicy } from "./display.js"
@@ -22,6 +23,56 @@ type WorkerCode =
   | "limit"
   | "unavailable"
 type WorkerRole = "build" | "render"
+
+const renderSteps = [
+  "browser",
+  "desktop_load",
+  "desktop_frame",
+  "desktop_idle",
+  "desktop_capture",
+  "mobile_load",
+  "mobile_frame",
+  "mobile_idle",
+  "mobile_capture",
+  "browser_close",
+] as const
+
+export type ThreeProjectStage =
+  | "source"
+  | "build_vm"
+  | "build"
+  | "artifact"
+  | "render_vm"
+  | "render_start"
+  | (typeof renderSteps)[number]
+  | "images"
+
+type ReportStage = (stage: ThreeProjectStage) => void
+
+// Accept only the fixed, ordered protocol. Never buffer or log guest output.
+function renderProgress(report: ReportStage) {
+  let step = 0
+  let offset = 0
+  return new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      for (const byte of chunk) {
+        const stage = renderSteps[step]
+        if (!stage) break
+        if (offset === stage.length && byte === 10) {
+          step++
+          offset = 0
+          report(stage)
+        } else if (byte === stage.charCodeAt(offset)) {
+          offset++
+        } else {
+          step = renderSteps.length
+          break
+        }
+      }
+      done()
+    },
+  })
+}
 
 export class ThreeProjectWorkerError extends Error {
   constructor(readonly code: WorkerCode) {
@@ -218,17 +269,26 @@ export class ThreeProjectWorker {
 
   constructor(private readonly imageRoot = "/opt/three-projects") {}
 
-  build(workspace: string, projectPath: string, signal: AbortSignal): Promise<ProjectArtifact> {
-    return this.#run(signal, async (signal) => {
+  build(
+    workspace: string,
+    projectPath: string,
+    signal: AbortSignal,
+    onStage?: ReportStage,
+  ): Promise<ProjectArtifact> {
+    return this.#run(signal, onStage, async (signal, report) => {
       const files = await this.#phase(limits.buildMs, signal, async (signal) => {
+        report("source")
         const source = await snapshot(workspace, projectPath, signal)
+        report("build_vm")
         return this.#withGuest("build", source, signal, async (vm) => {
+          report("build")
           await this.#exec(
             vm,
             "build",
             [String(limits.files), String(limits.artifactBytes), String(maxPath)],
             signal,
           )
+          report("artifact")
           const raw = await readGuest(
             vm,
             "/tmp/files.json",
@@ -256,12 +316,16 @@ export class ThreeProjectWorker {
           return files
         })
       })
-      return { files, ...(await this.#render(files, signal)) }
+      return { files, ...(await this.#render(files, signal, report)) }
     })
   }
 
-  preview(files: ProjectFile[], signal: AbortSignal): Promise<ProjectPreviewImages> {
-    return this.#run(signal, (signal) => this.#render(files, signal))
+  preview(
+    files: ProjectFile[],
+    signal: AbortSignal,
+    onStage?: ReportStage,
+  ): Promise<ProjectPreviewImages> {
+    return this.#run(signal, onStage, (signal, report) => this.#render(files, signal, report))
   }
 
   async close(): Promise<void> {
@@ -269,12 +333,22 @@ export class ThreeProjectWorker {
     await this.#active?.catch(() => {})
   }
 
-  async #run<T>(caller: AbortSignal, action: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  async #run<T>(
+    caller: AbortSignal,
+    onStage: ReportStage | undefined,
+    action: (signal: AbortSignal, report: ReportStage) => Promise<T>,
+  ): Promise<T> {
     caller.throwIfAborted()
     this.#stop.signal.throwIfAborted()
     if (this.#active) throw new ThreeProjectWorkerError("unavailable")
     const signal = AbortSignal.any([caller, this.#stop.signal])
-    const work = action(signal)
+    const work = action(signal, (stage) => {
+      // Set #active and snapshot the input before an observer can re-enter.
+      if (onStage)
+        void Promise.resolve(stage)
+          .then(onStage)
+          .catch(() => {})
+    })
     this.#active = work
     try {
       const result = await work
@@ -285,8 +359,13 @@ export class ThreeProjectWorker {
     }
   }
 
-  #render(files: ProjectFile[], parent: AbortSignal): Promise<ProjectPreviewImages> {
+  #render(
+    files: ProjectFile[],
+    parent: AbortSignal,
+    report: ReportStage,
+  ): Promise<ProjectPreviewImages> {
     return this.#phase(limits.previewMs, parent, async (signal) => {
+      report("render_vm")
       validateFiles(files, "preview")
       // Take a private copy before the first await. The render guest never receives the source mount.
       const snapshot = files.map(({ path, bytes }) => ({ path, bytes: Buffer.from(bytes) }))
@@ -297,7 +376,9 @@ export class ThreeProjectWorker {
         csp: contentSecurityPolicy,
       })
       return this.#withGuest("render", snapshot, signal, async (vm) => {
-        await this.#exec(vm, "render", [params], signal)
+        report("render_start")
+        await this.#exec(vm, "render", [params], signal, renderProgress(report))
+        report("images")
         const version = await readGuest(vm, "/tmp/result/browser-version", 32, signal)
         const browserVersion = version.toString("ascii")
         if (!/^\d+\.\d+\.\d+\.\d+$/u.test(browserVersion))
@@ -392,7 +473,13 @@ export class ThreeProjectWorker {
     }
   }
 
-  async #exec(vm: VM, role: WorkerRole, args: string[], signal: AbortSignal): Promise<void> {
+  async #exec(
+    vm: VM,
+    role: WorkerRole,
+    args: string[],
+    signal: AbortSignal,
+    stdout?: Writable,
+  ): Promise<void> {
     const result = await vm.exec(
       [
         "/usr/bin/env",
@@ -404,7 +491,7 @@ export class ThreeProjectWorker {
         `/opt/worker/${role}.mjs`,
         ...args,
       ],
-      { cwd: "/opt/worker", signal, stdout: "ignore", stderr: "ignore" },
+      { cwd: "/opt/worker", signal, stdout: stdout ?? "ignore", stderr: "ignore" },
     )
     signal.throwIfAborted()
     if (result.ok) return

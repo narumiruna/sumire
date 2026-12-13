@@ -104,6 +104,12 @@ Scene data and visibility live in the separate `three-scenes.sqlite` state file.
 
 The project store binds previews and publication notices to the creator, chat, and forum topic. The durable session links the project ID to the creator's answer checkpoint or interrupted status message. A follow-up can carry that ID through a reply chain without another build. Reset clears these session links, not published projects. The store rechecks ownership and the current revision before a build. Recovery delivers the saved preview in the original topic and never treats a reply as permission to publish.
 
+When the worker fails to build a new project, only the same creator in the same chat and topic can retry by replying to the exact answer or interrupted status. The retry allows a new build with `path`, not rollback or publication. An unrelated reply, a follow-up without a failed attempt, and a save error do not create a retry link. Do not infer missing links from text or replay a build on recovery.
+
+The original status, a confirmed replacement notice, and subsequent failed retries share one key derived from the first request ID. Acknowledgement saves replacement IDs without inventing a transcript checkpoint. The first successful save replaces the retry link with the real project ID, including for replies to earlier failures. Recheck the link before saving so concurrent reply forks cannot create two projects. A later success in the same request also clears the failure. Failed updates stay linked to their existing project.
+
+The project store and Durable commit separately. If the bot stops between commits, an explicit retry can replace the unsent draft under the same key with a fresh build. The store rejects replacement of a bound, invalidated, or published draft.
+
 ### Reasons and Alternatives
 
 Independent files match the current session-scoped state, chat-specific tool instances, and per-chat reset and close operations. They also avoid sharing a database's writer lock between chats. This is not a measured speed improvement: all chats still share the process and host resources. The costs are more files, connections, and Harness instances, plus separate reads for cross-chat history queries. Startup recovery already releases idle historical owners; this decision adds no new eviction policy.

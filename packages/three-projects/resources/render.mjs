@@ -40,7 +40,23 @@ class PreviewError extends Error {
 function inspectPage() {
   let rendered = false
   let blocked = ""
-  Object.defineProperty(window, "__sumirePreview", { get: () => ({ rendered, blocked }) })
+  let paused = false
+  const requestFrame = window.requestAnimationFrame.bind(window)
+  // Stop repeating expensive draws only once the page and visible frame are ready.
+  // Wrap callbacks at registration so even an already queued loop can be paused.
+  window.requestAnimationFrame = (callback) =>
+    requestFrame((time) => {
+      if (!paused) callback.call(window, time)
+    })
+  Object.defineProperty(window, "__sumirePreview", {
+    get: () => ({
+      rendered,
+      blocked,
+      pause: () => {
+        paused = true
+      },
+    }),
+  })
   addEventListener("securitypolicyviolation", (event) => {
     // Chromium does not issue a request for CSP violations.
     const url = URL.parse(event.blockedURI, location.href)
@@ -54,7 +70,17 @@ function inspectPage() {
       blocked = "policy"
     }
   })
+  // A framebuffer query can stall the software GPU. Recheck an offscreen
+  // target only after a bind, not once per mesh in a postprocessing pass.
+  const offscreen = new WeakSet()
   for (const prototype of [WebGLRenderingContext.prototype, WebGL2RenderingContext.prototype]) {
+    for (const name of ["bindFramebuffer", "deleteFramebuffer"]) {
+      const change = prototype[name]
+      prototype[name] = function (...args) {
+        offscreen.delete(this)
+        return Reflect.apply(change, this, args)
+      }
+    }
     for (const name of [
       "drawArrays",
       "drawElements",
@@ -69,12 +95,20 @@ function inspectPage() {
         writable: true,
         value(...args) {
           const result = Reflect.apply(draw, this, args)
-          if (!rendered && this.canvas instanceof HTMLCanvasElement && this.canvas.isConnected) {
-            const { width, height } = this.canvas.getBoundingClientRect()
-            rendered =
-              width > 0 &&
-              height > 0 &&
-              this.getParameter(this.DRAW_FRAMEBUFFER_BINDING ?? this.FRAMEBUFFER_BINDING) === null
+          if (
+            !rendered &&
+            !offscreen.has(this) &&
+            this.canvas instanceof HTMLCanvasElement &&
+            this.canvas.isConnected
+          ) {
+            if (
+              this.getParameter(this.DRAW_FRAMEBUFFER_BINDING ?? this.FRAMEBUFFER_BINDING) !== null
+            ) {
+              offscreen.add(this)
+            } else {
+              const { width, height } = this.canvas.getBoundingClientRect()
+              rendered = width > 0 && height > 0
+            }
           }
           return result
         },
@@ -95,6 +129,7 @@ function budget(promise, ms) {
 
 let browser
 try {
+  process.stdout.write("browser\n")
   browser = await chromium.launch({
     headless: true,
     executablePath: "/opt/browser/chrome-headless-shell",
@@ -108,6 +143,7 @@ try {
   })
   await mkdir("/tmp/result")
   for (const [name, viewport] of Object.entries(views)) {
+    process.stdout.write(`${name}_load\n`)
     const context = await browser.newContext({ viewport, serviceWorkers: "block" })
     try {
       const failed = Promise.withResolvers()
@@ -152,6 +188,7 @@ try {
       })
       try {
         await page.goto(entry, { waitUntil: "commit", timeout: 35_000 })
+        process.stdout.write(`${name}_frame\n`)
         await Promise.race([
           failed.promise.then((error) => {
             throw error
@@ -162,13 +199,18 @@ try {
               return state && (state.rendered || state.blocked)
             },
             null,
-            { timeout: 120_000 },
+            { timeout: 120_000, polling: 100 },
           ),
         ])
+        process.stdout.write(`${name}_idle\n`)
         await page.waitForLoadState("networkidle", { timeout: 20_000 })
         const getState = () =>
           budget(
-            page.evaluate(() => window.__sumirePreview),
+            page.evaluate(() => {
+              const { rendered, blocked, pause } = window.__sumirePreview
+              if (rendered && !blocked) pause()
+              return { rendered, blocked }
+            }),
             10_000,
           )
         const assertFrame = ({ rendered, blocked }) => {
@@ -177,6 +219,7 @@ try {
           if (!rendered || blocked) throw new PreviewError(10)
         }
         assertFrame(await getState())
+        process.stdout.write(`${name}_capture\n`)
         const cdp = await context.newCDPSession(page)
         // Surface screenshots can stall on SwiftShader under QEMU TCG.
         const { data } = await budget(
@@ -199,6 +242,7 @@ try {
       await context.close()
     }
   }
+  process.stdout.write("browser_close\n")
   await writeFile("/tmp/result/browser-version", browser.version())
 } catch (error) {
   process.exitCode =

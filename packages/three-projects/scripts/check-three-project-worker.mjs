@@ -87,7 +87,24 @@ async function main() {
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
   composer.addPass(new OutputPass());
-  composer.render();
+  // Intentionally use separate draw calls to exercise software rendering under QEMU.
+  const box = new THREE.BoxGeometry(0.05, 0.045, 0.04);
+  for (let i = 0; i < 5400; i++) {
+    const obj = new THREE.Mesh(box, material);
+    obj.position.set(
+      (i % 60 - 29.5) * 0.07, // Keep the center pixel clear for the GLB check.
+      (Math.floor(i / 60) % 30 - 15) * 0.07,
+      -0.4 - Math.floor(i / 1800) * 0.05,
+    );
+    scene.add(obj);
+  }
+  function loop() {
+    requestAnimationFrame(loop);
+    mesh.rotation.z += 0.001;
+    composer.render();
+  }
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  loop();
   const rgba = new Uint8Array(4);
   gl.readPixels(innerWidth / 2, innerHeight / 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
   if (rgba[0] < 200 || rgba[1] > 160 || rgba[2] > 90 || rgba[3] !== 255) throw Error('Expected shaded triangle');
@@ -129,7 +146,30 @@ try {
   await rm(extra)
   log("Source validation passed")
 
-  const result = await worker.build(workspace, "/workspace/project", signal)
+  const stages = []
+  const result = await worker.build(workspace, "/workspace/project", signal, (stage) => {
+    stages.push(stage)
+    log(stage)
+  })
+  assert.deepEqual(stages, [
+    "source",
+    "build_vm",
+    "build",
+    "artifact",
+    "render_vm",
+    "render_start",
+    "browser",
+    "desktop_load",
+    "desktop_frame",
+    "desktop_idle",
+    "desktop_capture",
+    "mobile_load",
+    "mobile_frame",
+    "mobile_idle",
+    "mobile_capture",
+    "browser_close",
+    "images",
+  ])
   assert.deepEqual(result.files.find(({ path }) => path === "triangle.glb")?.bytes, glb)
   assert.deepEqual(result.files.find(({ path }) => path === "pixel.png")?.bytes, pixel)
   for (const name of ["desktop", "mobile"]) {
