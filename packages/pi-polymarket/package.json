@@ -42,7 +42,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@polymarket/client": "0.20.1",
+    "@polymarket/client": "0.21.0",
     "typebox": "1.4.9"
   },
   "peerDependencies": {
