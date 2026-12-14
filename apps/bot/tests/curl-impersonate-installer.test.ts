@@ -9,17 +9,17 @@ import { expect, it } from "vitest"
 const installer = fileURLToPath(
   new URL("../../../scripts/install-curl-impersonate.sh", import.meta.url),
 )
-const release = "v2.3.2"
+const release = "v2.4.2"
 const platforms = [
   {
     architecture: "amd64",
     platform: "x86_64-linux-gnu",
-    checksum: "7716be1ec87f13ecc776c211003bd1122c345287829b1f18a494a5467c90ab1e",
+    checksum: "41ef1eabf946270ba55056f5e1505ce28728fc736371a6d1c8810ad6ad2c8dba",
   },
   {
     architecture: "arm64",
     platform: "aarch64-linux-gnu",
-    checksum: "1cb74a3b5103df020c252f9efef5a779c87380ee6244b365a90a0e4f7086864e",
+    checksum: "d89411f9dded53b817e6bd2d6e0b5b570487f2be418ecc9d97088404baebc9ae",
   },
 ]
 

@@ -19,9 +19,7 @@ interface CompletionRequest {
 
 type AnswerText = string | ((request: CompletionRequest) => string)
 type Reply =
-  | { tool: string; args: unknown }
-  | { text: AnswerText }
-  | { error: string; status: number }
+  { tool: string; args: unknown } | { text: AnswerText } | { error: string; status: number }
 
 /** A local fixture speaks the real Chat Completions wire contract, without calling a model. */
 export async function createPiFixture(overrides: Partial<Settings> = {}) {

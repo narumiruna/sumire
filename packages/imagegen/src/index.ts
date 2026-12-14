@@ -5,14 +5,7 @@ export const IMAGE_ENDPOINT = "https://chatgpt.com/backend-api/codex/images/gene
 export const MAX_RESPONSE_BYTES = 4 * Math.ceil(MAX_IMAGE_BYTES / 3) + 65_536
 export const MAX_PROMPT_CHARS = 32_000
 export type ImagegenFailure =
-  | "auth"
-  | "input"
-  | "denied"
-  | "quota"
-  | "timeout"
-  | "cancelled"
-  | "response"
-  | "transport"
+  "auth" | "input" | "denied" | "quota" | "timeout" | "cancelled" | "response" | "transport"
 const messages: Record<ImagegenFailure, string> = {
   auth: "Compatible Codex OAuth is unavailable. Sign in to openai-codex through Pi.",
   input: "The image prompt must contain 1 to 32,000 characters and cannot be blank.",

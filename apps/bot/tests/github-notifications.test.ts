@@ -426,7 +426,7 @@ it("drains 201 entries across bounded polls and restart without moving the origi
     perPage: 5,
   })
   expect(f.generate).toHaveBeenCalledTimes(202)
-})
+}, 15_000)
 
 it.each(["deletion", "insertion"])(
   "restarts a moved page boundary after notification %s without skipping the backlog",

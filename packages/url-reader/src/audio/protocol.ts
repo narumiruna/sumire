@@ -5,10 +5,7 @@ export const DEFAULT_REVISION = "5332fcc35e32a33b86612b9a57a89be7906102b1"
 
 export type AudioPhase = "decode" | "model_load" | "inference"
 export type AudioErrorKind =
-  | "dependency_missing"
-  | "media_duration_limit"
-  | "transcription_failed"
-  | "empty_content"
+  "dependency_missing" | "media_duration_limit" | "transcription_failed" | "empty_content"
 export type AudioDependency = "ffmpeg" | "@huggingface/transformers"
 
 const messages: Record<AudioErrorKind, string> = {

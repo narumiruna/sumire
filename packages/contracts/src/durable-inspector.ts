@@ -110,10 +110,7 @@ export type DurableEntryItem = {
 }
 
 export type DurableInspectionItem =
-  | DurableConversationItem
-  | DurableTaskItem
-  | DurableDocumentItem
-  | DurableEntryItem
+  DurableConversationItem | DurableTaskItem | DurableDocumentItem | DurableEntryItem
 
 export type DurableInspectionLoadedResponse = {
   version: 1

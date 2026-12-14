@@ -63,7 +63,7 @@ describe("client-backed tools", () => {
       [...new Set(polymarketApi.filter((item) => !item.secure).map((item) => item.method))].sort(),
     ).toEqual(Object.keys(client).sort())
     await client.closeSubscriptions()
-    expect(new Set(polymarketApi.map((item) => item.method)).size).toBe(125)
+    expect(new Set(polymarketApi.map((item) => item.method)).size).toBe(127)
   })
 
   it("registers the public-only extension and shutdown cleanup", () => {
@@ -185,6 +185,8 @@ describe("client-backed tools", () => {
     ["convert", "wallet", [{}]],
     ["horizontalSplit", "wallet", [{}]],
     ["horizontalMerge", "wallet", [{}]],
+    ["executePlan", "wallet", [{ plan: {} }]],
+    ["executeCollateralReturnPlan", "wallet", [{ plan: {} }]],
     ["sendOrderHeartbeat", "orders", []],
     ["cancelWalletOrders", "orders", [{ orderIds: ["order-1"] }]],
     ["cancelAllWalletOrders", "orders", []],
@@ -210,13 +212,14 @@ describe("client-backed tools", () => {
   })
 
   it.each([
-    ["prepareConvert", "wallet"],
-    ["prepareHorizontalSplit", "wallet"],
-    ["prepareHorizontalMerge", "wallet"],
-    ["planCollateralReturn", "wallet"],
-    ["waitForOrderFillSettlement", "orders"],
-    ["listWalletOpenOrders", "orders"],
-  ])("keeps %s read-only", async (action, group) => {
+    ["prepareConvert", "wallet", [{}]],
+    ["prepareHorizontalSplit", "wallet", [{}]],
+    ["prepareHorizontalMerge", "wallet", [{}]],
+    ["planCollateralReturn", "wallet", []],
+    ["planDirectionalSplit", "wallet", [{ maxSpend: 10 }]],
+    ["waitForOrderFillSettlement", "orders", [{}]],
+    ["listWalletOpenOrders", "orders", [{}]],
+  ])("keeps %s read-only", async (action, group, args) => {
     const method = vi.fn(async () => ({ ok: true }))
     const { runtime, value } = setup({}, { [action]: method })
     const name = `polymarket_${group}_query`
@@ -229,9 +232,29 @@ describe("client-backed tools", () => {
       readOnlyHint: true,
       destructiveHint: false,
     })
-    const args = action === "planCollateralReturn" ? [] : [{}]
     expect(await value(name, { action, client: "secure", args })).toEqual({ ok: true })
     expect(method).toHaveBeenCalledExactlyOnceWith(...args)
+  })
+
+  it("exposes both collateral return scopes and keeps wallet plans private to secure clients", async () => {
+    const publicTools = setup()
+    for (const method of ["planCollateralReturn", "planDirectionalSplit", "executePlan"]) {
+      expect(await publicTools.value("polymarket_api", { method })).toEqual([])
+    }
+    const planCollateralReturn = vi.fn(async () => ({ ok: true }))
+    const { value } = setup({}, { planCollateralReturn })
+    const [spec] = await value("polymarket_api", { method: "planCollateralReturn" })
+    expect(spec.args[0].optional).toBe(true)
+    expect(spec.args[0].schema.anyOf).toMatchObject([
+      { properties: { scope: { const: "directional" } }, required: ["scope"] },
+      { properties: { scope: { anyOf: [{ const: "combo" }] } }, required: [] },
+    ])
+    await value("polymarket_wallet_query", {
+      action: "planCollateralReturn",
+      client: "secure",
+      args: [{ scope: "directional" }],
+    })
+    expect(planCollateralReturn).toHaveBeenCalledExactlyOnceWith({ scope: "directional" })
   })
 
   it("dispatches positional arguments and preserves method receiver", async () => {

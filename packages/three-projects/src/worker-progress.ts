@@ -1,14 +1,7 @@
 import { Writable } from "node:stream"
 
 export type WorkerCode =
-  | "source"
-  | "build"
-  | "preview"
-  | "asset"
-  | "network"
-  | "timeout"
-  | "limit"
-  | "unavailable"
+  "source" | "build" | "preview" | "asset" | "network" | "timeout" | "limit" | "unavailable"
 
 type Viewport = "desktop" | "mobile"
 export type ThreeProjectStage =

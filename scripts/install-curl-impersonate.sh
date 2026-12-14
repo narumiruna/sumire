@@ -2,8 +2,8 @@
 set -eu
 
 case "$TARGETARCH" in
-    amd64) platform=x86_64-linux-gnu; checksum=7716be1ec87f13ecc776c211003bd1122c345287829b1f18a494a5467c90ab1e ;;
-    arm64) platform=aarch64-linux-gnu; checksum=1cb74a3b5103df020c252f9efef5a779c87380ee6244b365a90a0e4f7086864e ;;
+    amd64) platform=x86_64-linux-gnu; checksum=41ef1eabf946270ba55056f5e1505ce28728fc736371a6d1c8810ad6ad2c8dba ;;
+    arm64) platform=aarch64-linux-gnu; checksum=d89411f9dded53b817e6bd2d6e0b5b570487f2be418ecc9d97088404baebc9ae ;;
     *) echo "Unsupported curl-impersonate architecture: $TARGETARCH" >&2; exit 1 ;;
 esac
 
@@ -11,7 +11,7 @@ for attempt in 1 2 3 4; do
     if curl --fail --location --silent --show-error --continue-at - \
         --connect-timeout 15 --max-time 600 --max-redirs 5 \
         --proto '=https' --proto-redir '=https' \
-        "https://github.com/lexiforest/curl-impersonate/releases/download/v2.3.2/libcurl-impersonate-v2.3.2.${platform}.tar.gz" \
+        "https://github.com/lexiforest/curl-impersonate/releases/download/v2.4.2/libcurl-impersonate-v2.4.2.${platform}.tar.gz" \
         --output /tmp/libcurl.tar.gz; then break; fi
     if [ "$attempt" -eq 4 ]; then exit 1; fi
     sleep 1

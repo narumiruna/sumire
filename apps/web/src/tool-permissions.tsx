@@ -63,12 +63,7 @@ export function permissionResult({ key, name, server }: PermissionRow, policy: P
 }
 
 export type PermissionFilter =
-  | "all"
-  | "missing"
-  | "unavailable"
-  | "selected"
-  | "blocked"
-  | "changed"
+  "all" | "missing" | "unavailable" | "selected" | "blocked" | "changed"
 
 export function permissionMatches(
   row: PermissionRow,

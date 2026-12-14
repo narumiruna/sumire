@@ -95,28 +95,38 @@ for (const [group, names] of Object.entries(groups)) {
     for (const prop of type.getProperties()) {
       const declaration = prop.valueDeclaration ?? prop.declarations?.[0]
       const methodType = checker.getTypeOfSymbolAtLocation(prop, declaration)
-      const signature = methodType.getCallSignatures()[0]
+      const signatures = methodType.getCallSignatures()
+      const [signature] = signatures
       if (!signature) continue
       if (prop.name.startsWith("__@")) continue
       const secure = name.startsWith("Secure") || name === "SessionKeyActions"
+      const collateralPlan = prop.name === "planCollateralReturn"
       const readOnly =
         group === "subscriptions" ||
-        prop.name === "planCollateralReturn" ||
+        collateralPlan ||
+        prop.name === "planDirectionalSplit" ||
         (!secure && !/^[A-Z]/.test(group)) ||
         /^(fetch|list|estimate|download|prepare|wait)/.test(prop.name) ||
         ["firstPage", "from"].includes(prop.name)
       const args = signature.parameters.map((p) => {
         const d = p.valueDeclaration ?? p.declarations[0]
-        // Resuming with delegated credentials is host-only, never a JSON tool request.
-        const t =
-          prop.name === "openPerpsSession"
-            ? checker.getDeclaredTypeOfSymbol(
-                exports.find((item) => item.name === "CreatePerpsSessionRequest"),
-              )
-            : checker.getTypeOfSymbolAtLocation(p, d)
+        let t = checker.getTypeOfSymbolAtLocation(p, d)
+        let optional = Boolean(d.questionToken || d.initializer)
+        // Cover both the required directional request and the optional combo request.
+        if (collateralPlan && p.name === "request") {
+          t = checker.getDeclaredTypeOfSymbol(
+            exports.find((item) => item.name === "PlanCollateralReturnRequest"),
+          )
+          optional = true
+        } else if (prop.name === "openPerpsSession") {
+          // Resuming with delegated credentials is host-only, never a JSON tool request.
+          t = checker.getDeclaredTypeOfSymbol(
+            exports.find((item) => item.name === "CreatePerpsSessionRequest"),
+          )
+        }
         return {
           name: p.name,
-          optional: Boolean(d.questionToken || d.initializer),
+          optional,
           type: checker.typeToString(t, d, ts.TypeFormatFlags.NoTruncation),
           schema: schema(t),
         }
@@ -126,11 +136,11 @@ for (const [group, names] of Object.entries(groups)) {
         method: prop.name,
         secure,
         readOnly,
-        signature: checker.signatureToString(
-          signature,
-          declaration,
-          ts.TypeFormatFlags.NoTruncation,
-        ),
+        signature: (collateralPlan ? signatures : [signature])
+          .map((sig) =>
+            checker.signatureToString(sig, declaration, ts.TypeFormatFlags.NoTruncation),
+          )
+          .join("\n"),
         description: ts.displayPartsToString(prop.getDocumentationComment(checker)),
         args,
       })
