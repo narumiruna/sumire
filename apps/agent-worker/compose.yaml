@@ -1,0 +1,28 @@
+services:
+  agent:
+    image: cloudflare/workerd:1.20261214.1@sha256:dd4e8f3865c868bab854bd87c7c391bd05593c2865bf95d6ff8e03944318098a
+    entrypoint: ["/usr/local/bin/workerd", "serve", "/app/config.capnp"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./agent:/app:ro
+      - agent-state:/data
+    depends_on: [host]
+  host:
+    image: node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+    command: ["node", "/app/host.mjs"]
+    user: node
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./host:/app:ro
+
+networks:
+  default:
+    internal: true
+
+volumes:
+  agent-state:

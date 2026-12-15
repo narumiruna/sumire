@@ -1,0 +1,31 @@
+{
+  "name": "@narumitw/sumire-agent-worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:dependencies": "npm run build --workspace @narumitw/sumire-progress",
+    "prebuild": "npm run build:dependencies",
+    "pretypecheck": "npm run build:dependencies",
+    "pretest": "npm run build:dependencies",
+    "build": "node build.mjs",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "lint": "biome lint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "smoke": "npm run build && node smoke.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261214.1",
+    "@earendil-works/chord": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-durable": "1.10.0",
+    "@narumitw/sumire-progress": "0.3.7",
+    "@types/node": "26.6.12",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "zod": "4.6.7"
+  }
+}
