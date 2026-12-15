@@ -11,14 +11,27 @@ permissions:
 
 concurrency:
   group: deploy
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
     name: deploy-bot
     runs-on: self-hosted
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/@narumitw/sumire@')
 
     steps:
+      # Do not clean the live checkout or change its bind mounts before the backup.
+      - name: Stage release tools separately
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: .candidate
+          persist-credentials: false
+
+      - name: Require maintenance approval, stop owners and verify snapshot
+        run: |
+          test "$(git -C .candidate rev-parse HEAD)" = "$GITHUB_SHA"
+          node .candidate/scripts/release.mjs backup "$GITHUB_SHA"
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -37,6 +50,11 @@ jobs:
           MORSEL_API_KEY: ${{ secrets.MORSEL_API_KEY }}
           OTTER_TOKEN: ${{ secrets.OTTER_TOKEN }}
         run: |
+          set -eu
+          : "${BOT_TOKEN:?}" "${ENCRYPTION_KEY:?}" "${BOT_ADMIN_ID:?}"
+          for value in "$BOT_TOKEN" "$ENCRYPTION_KEY" "$BOT_ADMIN_ID" "$BOT_VM_BACKEND" "$SUMIRE_ORIGIN" "$FIRECRAWL_API_KEY" "$LOGFIRE_TOKEN" "$SENTRY_DSN" "$MORSEL_API_KEY" "$OTTER_TOKEN"; do
+            [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || exit 1
+          done
           install -m 600 /dev/null .env
           printf '%s\n' \
             "BOT_TOKEN=${BOT_TOKEN}" \
@@ -54,6 +72,9 @@ jobs:
         env:
           SUMIRE_ORIGIN: ${{ vars.SUMIRE_ORIGIN }}
         run: |
+          set -eu
+          export COMPOSE_PROJECT_NAME="${GITHUB_WORKSPACE##*/}"
+          docker compose --profile three-projects config -q
           if [[ "$SUMIRE_ORIGIN" =~ [^[:space:]] ]]; then
             export COMPOSE_PROFILES=three-projects
           else
@@ -61,8 +82,10 @@ jobs:
             docker compose --profile three-projects stop three-projects
           fi
           docker compose build
+          trap 'node scripts/release.mjs stop' ERR INT TERM
           docker compose up -d --no-build --remove-orphans --force-recreate --wait --wait-timeout 180
           docker image prune -f
+          trap - ERR INT TERM
 
       - name: Remove environment file
         if: always()

@@ -1,6 +1,6 @@
 # Bot Durable Integration
 
-Start with `../pi-session-factory.ts` for runtime construction and `session.ts` for the chat session adapter.
+Start with `../pi-session-factory.ts` for Node capabilities, `../bridge/worker.ts` for Harness construction and `session.ts` for the chat adapter. See [workerd deployment and migration](../../../../../docs/workerd.md).
 
 | Module | Responsibility |
 | --- | --- |
@@ -76,16 +76,17 @@ flowchart TD
     Bot[Sumire process] --> Admin[Shared administration state]
     Admin --> AdminDB[(admin.sqlite)]
     Bot --> Registry[Chat session registry]
-    Registry --> A[Chat A Harness and capabilities]
-    Registry --> B[Chat B Harness and capabilities]
-    A --> ADB[(Chat A session.sqlite)]
-    B --> BDB[(Chat B session.sqlite)]
+    Registry --> Host[Node capabilities and authorization]
+    Host <-->|RPC| A[Chat A Durable Object and Harness]
+    Host <-->|RPC| B[Chat B Durable Object and Harness]
+    A --> ADB[(Chat A local SQLite)]
+    B --> BDB[(Chat B local SQLite)]
 ```
 
 ### Boundaries
 
 - Shared administration state stays in `.telegramagent/admin.sqlite`. It includes chat metadata, policy, and managed runtime configuration. Pi-owned provider authentication files remain separate; chat databases do not isolate credentials.
-- Each chat keeps `.telegramagent/sessions/<chat-id>/durable/session.sqlite`. It holds all of that chat's conversations, forks, tasks, documents, and pending responses. A conversation is not a separate database.
+- Each chat has a dedicated SQLite database on the Worker's `agent-state` volume. It holds all of that chat's conversations, forks, tasks, documents, and pending responses. A conversation is not a separate database.
 - Preserve the [document scopes and checkpoint fork policies](state.ts) when changing storage.
 - Conversation and entry IDs belong to their chat's storage. Resolve checkpoints through the owning chat and session identity, not a numeric ID alone.
 - The factory creates separate tool registries, permission guards, and MCP connections for each chat. New sessions, recovery, forks, and scheduled work use the current applied bot model, thinking level, and permissions, not old session selections. Check approval and pause status separately for each chat. Recovery must verify the authorization epoch and capability identity before executing stored work.
@@ -130,7 +131,7 @@ Reconsider the layout only when a measured resource or query problem warrants th
 
 The storage audit found two gaps: persistence of both chats' selected forks and outboxes after reopen, and preservation of a peer chat during targeted cancel/reset. Three cases in `durable-runtime.test.ts` close those gaps. Existing owner-handover and recovery tests remain in use; they are not duplicated.
 
-All paths below are relative to `apps/bot/tests/`. The SQLite tests use disposable storage and offline model/transport fixtures. Registry-only tests supplement them with controlled lifecycle races.
+The original Node storage tests below cover the source adapter. Use `workerd-*.test.ts` and the [container rehearsal](../../../../../docs/workerd.md#offline-checks) for the new boundary. All paths below are relative to `apps/bot/tests/`. The SQLite tests use disposable storage and offline model/transport fixtures. Registry-only tests supplement them with controlled lifecycle races.
 
 | Contract | Test and observable evidence |
 | --- | --- |
@@ -178,7 +179,7 @@ Non-failing diagnostics came from unchanged code: a Biome informational template
 
 ## Operations and Verification Limits
 
-The [admin schema v6 migration](../../../../../docs/webui.md#upgrade-to-admin-schema-v6) changes the authorization epoch. Drain work and pending deliveries before upgrading; old work must not resume under new permissions. The per-chat storage layout is unchanged, but session routing upgrades `sumire.session` to version 2. Follow the [native Pi Durable upgrade and recovery procedure](../../../../../docs/pi-durable-native-upgrade.md), including its session-routing operator handoff and metadata-only comparisons. Keep one storage owner, retain the state volume, and never use `docker compose down -v`.
+The [admin schema v6 migration](../../../../../docs/webui.md#upgrade-to-admin-schema-v6) changes the authorization epoch. Drain work and pending deliveries before upgrading; old work must not resume under new permissions. The workerd cutover requires the earlier `sumire.session` version 2 upgrade and changes the active storage location. Keep legacy `session.sqlite` files read-only. Follow the [native Pi Durable upgrade and recovery procedure](../../../../../docs/pi-durable-native-upgrade.md), including its session-routing operator handoff and metadata-only comparisons. Keep one storage owner, retain the state volume, and never use `docker compose down -v`.
 
 Current routing root gates passed as recorded above; historical results are separate. Deployment, live article/main/reply checks, and a controlled restart require separate authorization and remain unverified. Offline fixtures do not establish live provider acceptance, Telegram/Morsel delivery, production-image recovery, or performance.
 

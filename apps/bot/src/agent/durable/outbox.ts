@@ -44,7 +44,7 @@ export class DurableOutbox {
 
   constructor(
     private readonly harness: Harness,
-    private readonly files?: GeneratedMediaFiles,
+    private readonly files?: Pick<GeneratedMediaFiles, "prune" | "remove" | "read">,
     private readonly beforeSubmit?: (pending: PendingResponse) => Promise<() => void>,
   ) {}
 

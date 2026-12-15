@@ -10,6 +10,9 @@ import { SceneStore } from "../src/scenes/store.js"
 import { startApplication } from "../src/startup.js"
 import { createTelegramAgentBot } from "../src/telegram/bot.js"
 
+vi.mock("../src/agent/bridge/host.js", () => ({
+  AgentHost: { fromVolume: async () => ({ start: vi.fn(), close: vi.fn() }) },
+}))
 vi.mock("../src/admin/runtime-config.js", { spy: true })
 vi.mock("../src/config/settings.js", { spy: true })
 vi.mock("../src/logging.js", { spy: true })

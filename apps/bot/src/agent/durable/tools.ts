@@ -1,4 +1,3 @@
-import type { JsonValue } from "@earendil-works/chord/json"
 import type {
   ExtensionAPI,
   ExtensionFactory,
@@ -17,6 +16,7 @@ import {
   createWriteTool,
 } from "@earendil-works/pi-durable/tools"
 import type { TSchema } from "typebox"
+import { jsonValue } from "./json.js"
 
 export type NativeTool = ToolDefinition<TSchema>
 
@@ -24,10 +24,7 @@ export function isCodemodeCallable(tool: Pick<NativeTool, "exposure">): boolean 
   return tool.exposure !== "model-only" && tool.exposure !== "hidden"
 }
 
-/** Discard optional undefined fields before values cross durable's JSON-only storage boundary. */
-export function jsonValue<T>(value: T): T & JsonValue {
-  return JSON.parse(JSON.stringify(value))
-}
+export { jsonValue } from "./json.js"
 
 export async function collectTools(factory: ExtensionFactory): Promise<ToolDefinition[]> {
   const tools: ToolDefinition[] = []

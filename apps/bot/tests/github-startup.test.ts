@@ -6,6 +6,7 @@ const f = vi.hoisted(() => ({
   closeFailure: false,
   authCloseFailure: false,
   factoryFailure: false,
+  migrationFailure: false,
   transportFailure: true,
   error: vi.fn((_message: string, _details?: unknown) => {}),
   githubAuth: {
@@ -68,12 +69,31 @@ vi.mock("../src/admin/mcp.js", () => ({
     }
   },
 }))
+vi.mock("../src/agent/bridge/host.js", () => ({
+  AgentHost: {
+    fromVolume: async () => ({
+      async start() {
+        f.events.push("bridge-start")
+      },
+      async migrate(root: string, chats: number[]) {
+        expect(root).toBe("/fixture/sessions")
+        expect(chats).toEqual([7, -8])
+        f.events.push("migrate")
+        if (f.migrationFailure) throw new Error("fixture migration failure")
+      },
+      async close() {
+        f.events.push("bridge-close")
+      },
+    }),
+  },
+}))
 vi.mock("../src/agent/pi-session-factory.js", () => ({
   createPiSessionFactory: async (_settings: unknown, _logger: unknown, control: unknown) => {
     expect(control).toHaveProperty("github.close", f.githubAuth.close)
     f.events.push("factory")
     if (f.factoryFailure) throw new Error("fixture factory failure")
-    return { modelRuntime: f.modelRuntime }
+    expect(control).toHaveProperty("bridge.migrate")
+    return { modelRuntime: f.modelRuntime, listChats: async () => [7, -8] }
   },
 }))
 vi.mock("../src/agent/session-registry.js", () => ({
@@ -123,6 +143,7 @@ afterEach(() => {
   f.closeFailure = false
   f.authCloseFailure = false
   f.factoryFailure = false
+  f.migrationFailure = false
   f.transportFailure = true
   f.error.mockClear()
   f.close.mockClear()
@@ -131,8 +152,10 @@ afterEach(() => {
 
 it("starts GitHub after applied provider setup and closes it before sessions and the admin store", async () => {
   await expect(startApplication()).rejects.toThrow("fixture transport failure")
-  expect(f.events.slice(0, 4)).toEqual([
+  expect(f.events.slice(0, 6)).toEqual([
+    "bridge-start",
     "factory",
+    "migrate",
     "admin-applied",
     "github-start",
     "telegram-start",
@@ -188,7 +211,9 @@ it("closes GitHub authentication when startup fails before the mention worker st
   f.factoryFailure = true
   await expect(startApplication()).rejects.toThrow("fixture factory failure")
   expect(f.events).toEqual([
+    "bridge-start",
     "factory",
+    "bridge-close",
     "scene-store-close",
     "github-auth-close",
     "mcp-close",
@@ -197,6 +222,15 @@ it("closes GitHub authentication when startup fails before the mention worker st
   ])
   expect(f.close).not.toHaveBeenCalled()
   expect(f.githubAuth.close).toHaveBeenCalledOnce()
+})
+
+it("blocks polling and all external work if one chat cannot migrate", async () => {
+  f.migrationFailure = true
+  await expect(startApplication()).rejects.toThrow("fixture migration failure")
+  expect(f.events.slice(0, 4)).toEqual(["bridge-start", "factory", "migrate", "bridge-close"])
+  expect(f.events).not.toContain("admin-applied")
+  expect(f.events).not.toContain("github-start")
+  expect(f.events).not.toContain("telegram-start")
 })
 
 it("closes stores and logging even if GitHub authentication close fails", async () => {

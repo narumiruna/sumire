@@ -5,10 +5,14 @@ import {
   parseProgressDetails,
   validateProgressArguments,
 } from "@narumitw/sumire-progress"
+import { jsonValue } from "./json.js"
 import { ProgressDoc } from "./state.js"
-import { jsonValue } from "./tools.js"
 
-export function createProgressExtension(authorize: () => void = () => {}) {
+export function createProgressExtension(
+  authorize: (
+    api: import("@earendil-works/pi-durable").ToolExecutionApi,
+  ) => void | Promise<void> = () => {},
+) {
   return defineExtension({
     name: "sumire-progress",
     sections: [
@@ -36,7 +40,7 @@ export function createProgressExtension(authorize: () => void = () => {}) {
         replay: "safe",
         executionMode: "sequential",
         async execute(args, api, context) {
-          authorize()
+          await authorize(api)
           // Recovery invokes execute with the saved intent, without prepareArguments.
           // New calls remain strict because prepareArguments rejects legacy fields.
           const legacy = parseProgressDetails({ version: 1, steps: args.steps })

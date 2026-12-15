@@ -25,7 +25,7 @@ import type {
 } from "@narumitw/sumire-contracts"
 import { z } from "zod"
 import { entryContent } from "./durable-entry-content.js"
-import { AdminError } from "./store.js"
+import { AdminError } from "./error.js"
 
 export type DurableInspectionStorage = Pick<
   Storage,

@@ -6,6 +6,8 @@ on:
     branches:
       - main
     paths:
+      - "compose.yaml"
+      - ".github/workflows/deploy.yml"
       - "packages/runtime-config/**"
       - "scripts/**"
       - ".github/workflows/ci.yml"
@@ -34,6 +36,8 @@ on:
     branches:
       - main
     paths:
+      - "compose.yaml"
+      - ".github/workflows/deploy.yml"
       - "packages/runtime-config/**"
       - "scripts/**"
       - ".github/workflows/ci.yml"
@@ -146,6 +150,15 @@ jobs:
       - name: Verify workerd recovery in Docker Compose
         if: matrix.suite == 'agent-worker'
         run: npm run smoke --workspace apps/agent-worker
+      - name: Exercise production migration, bridge and offline rollback
+        if: matrix.suite == 'agent-worker'
+        timeout-minutes: 20
+        run: |
+          node --import tsx apps/agent-worker/tests/migration-smoke.mjs
+          npm run rehearsal --workspace apps/agent-worker
+          docker build --target agent -t sumire-agent:ci .
+          node scripts/agent-smoke.mjs sumire-agent:ci
+          node scripts/release-smoke.mjs
 
   # Keep the existing required-check name; a failed/cancelled matrix must not pass it.
   typescript:

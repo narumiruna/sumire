@@ -1,4 +1,7 @@
 .git
+.candidate
+**/token
+**/restore.json
 .venv
 **/.venv
 .env

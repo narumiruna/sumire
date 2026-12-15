@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import type { PiSessionFactory } from "../agent/pi-session-factory.js"
-import type { ChatSessionRegistry } from "../agent/session-registry.js"
+import type { ChatSessionRegistry, SessionHandle } from "../agent/session-registry.js"
 import { IssueAnalysisRuntime } from "../issues/runtime.js"
 import type { Logger } from "../logging.js"
 import type { SceneStore } from "../scenes/store.js"
@@ -64,7 +64,7 @@ interface AdminControl {
 export async function startAdmin(
   config: AdminConfig,
   control: AdminControl,
-  factory: PiSessionFactory,
+  factory: PiSessionFactory<SessionHandle>,
   sessions: ChatSessionRegistry,
 ) {
   const directory = path.join(path.dirname(control.store.file), "issues")
@@ -97,7 +97,7 @@ export async function startAdmin(
 async function startOwnedAdmin(
   config: AdminConfig,
   control: AdminControl,
-  factory: PiSessionFactory,
+  factory: PiSessionFactory<SessionHandle>,
   sessions: ChatSessionRegistry,
   directory: string,
 ) {

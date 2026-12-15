@@ -1,9 +1,40 @@
 services:
+  # No network or application credentials. Only the two RPC peers read the result.
+  bridge-init:
+    image: node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+    entrypoint: ["node", "/init-bridge.mjs"]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./scripts/init-bridge.mjs:/init-bridge.mjs:ro
+      - bridge-token:/run/bridge
+
+  agent:
+    build:
+      context: .
+      target: agent
+    image: sumire-agent:local
+    depends_on:
+      bridge-init:
+        condition: service_completed_successfully
+    networks: [bridge]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    volumes:
+      - agent-state:/data
+      - bridge-token:/run/bridge:ro
+
   sumire:
     build:
       context: .
       dockerfile: Dockerfile
     image: sumire:local
+    depends_on: [agent]
+    networks: [default, bridge]
     env_file:
       - .env
     environment:
@@ -18,9 +49,9 @@ services:
         - node
         - --input-type=module
         - -e
-        - "const adminId=process.env.BOT_ADMIN_ID?.trim();const configuredOrigin=process.env.SUMIRE_ORIGIN?.trim();if(!adminId)process.exit(1);const origin=configuredOrigin||'http://localhost:17465';const {request}=await import('node:http');const req=request('http://127.0.0.1:17465/healthz',{headers:{host:new URL(origin).host},signal:AbortSignal.timeout(3000)},res=>{res.resume();process.exit(res.statusCode===200?0:1)});req.on('error',()=>process.exit(1));req.end()"
+        - "const adminId=process.env.BOT_ADMIN_ID?.trim();const configuredOrigin=process.env.SUMIRE_ORIGIN?.trim();if(!adminId)process.exit(1);const token=(await import('node:fs')).readFileSync('/run/bridge/token','utf8');const agent=await fetch('http://agent:8787/ready',{headers:{authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(2000)});if(agent.status!==200)process.exit(1);const origin=configuredOrigin||'http://localhost:17465';const {request}=await import('node:http');const req=request('http://127.0.0.1:17465/healthz',{headers:{host:new URL(origin).host},signal:AbortSignal.timeout(3000)},res=>{res.resume();process.exit(res.statusCode===200?0:1)});req.on('error',()=>process.exit(1));req.end()"
       interval: 30s
-      timeout: 5s
+      timeout: 7s
       start_period: 60s
       retries: 3
     init: true
@@ -28,6 +59,7 @@ services:
       - seccomp=./apps/bot/resources/chromium/seccomp-profile.json
     restart: unless-stopped
     volumes:
+      - bridge-token:/run/bridge:ro
       - workdir:/workdir
       - ./instructions:/app/instructions:ro
       - ./skills:/app/skills:ro
@@ -60,9 +92,13 @@ services:
       - three-project-public:/var/lib/sumire-three-projects:ro
 
 networks:
+  bridge:
+    internal: true
   three-project-display: {}
 
 volumes:
+  bridge-token:
+  agent-state:
   three-project-public:
   workdir:
   events:

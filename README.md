@@ -11,7 +11,7 @@ Monorepo for the Sumire Telegram AI bot and shared URL-loading packages.
 | [`packages/policy`](packages/policy/README.md) | Shared policy schemas and authorization rules. |
 | [`apps/web`](docs/webui.md) | Passkey-authenticated Radix administration frontend, served by the bot. |
 | [`apps/bot`](apps/bot/README.md) | Primary TypeScript bot built on Pi Durable and used by CI/CD. |
-| [`apps/agent-worker`](docs/workerd.md) | Isolated workerd proof of concept for Pi Durable chat sessions. Not part of the bot deployment. |
+| [`apps/agent-worker`](docs/workerd.md) | Internal workerd service for Pi Durable chat sessions, plus an isolated offline fixture. |
 | [`packages/login`](packages/login/README.md) | Pi OAuth login client and extension. |
 | [`packages/imagegen`](packages/imagegen/README.md) | Experimental bounded Codex image generation client with bot-owned Telegram delivery. |
 | [`packages/progress`](packages/progress/README.md) | Pi package for branch-aware structured progress state. |
@@ -30,16 +30,19 @@ Bot-owned shared runtime resources stay at the repository root:
 
 ## TypeScript bot
 
-**Upgrading an existing installation?** Follow the [admin schema v6 upgrade and recovery procedure](docs/webui.md#upgrade-to-admin-schema-v6) before starting the new image. Drain work and replies first. The migration invalidates pending work under the old policy and can pause approved chats.
+**Upgrading an existing installation?** Do not run the fresh-install commands. Follow the [offline upgrade and rollback procedure](docs/pi-durable-native-upgrade.md#operator-procedure) before changing the checkout or rebuilding. If crossing [admin schema v6](docs/webui.md#upgrade-to-admin-schema-v6), the migration invalidates pending work under the old policy and can pause approved chats.
 
-Run the primary TypeScript bot with Docker Compose from the repository root:
+For a **fresh installation** only, use Docker Compose from the repository root:
 
 ```bash
 cp .env.example .env
-docker compose up -d --build
+# Fill in the required bootstrap values before starting.
+docker compose up -d --build --wait --wait-timeout 180
 ```
 
-See [Troubleshooting Sumire](TROUBLESHOOTING.md) to check Docker logs and Logfire traces. To stop the service, run `docker compose down`.
+`sumire` owns Telegram, the WebUI, scheduling, permissions, credentials and tool execution. `agent` runs the production workerd bundle on an internal network. It alone mounts `agent-state` at `/data`. No RPC port is published. The networkless `bridge-init` job creates a random 32-byte credential once. Only the two running peers mount `bridge-token`, read-only at `/run/bridge`. Do not put this credential in `.env` or GitHub Actions. Keep the `state`, `events`, `workdir`, `three-project-public`, `agent-state`, `bridge-token` and cache volumes together.
+
+See [Troubleshooting Sumire](TROUBLESHOOTING.md#agent-startup-and-upgrades) for startup failures. Use `docker compose stop` for a normal local shutdown. Do not remove volumes.
 
 ### Error tracking
 
@@ -51,7 +54,7 @@ Production coding tools, including CodeMode calls, use disposable Gondolin micro
 
 ### WebUI
 
-See [WebUI setup, passkey login, permissions, and recovery](docs/webui.md). The backend defaults to loopback port `17465`, selected after checking `listenr`. Use `docker compose up -d --build`, then send `/admin` to get the local passkey setup URL. For remote access, set `SUMIRE_ORIGIN` and use an existing HTTPS reverse proxy. By default, `compose.yaml` publishes only loopback port `17465`, not port 443.
+See [WebUI setup, passkey login, permissions, and recovery](docs/webui.md). The backend defaults to loopback port `17465`, selected after checking `listenr`. After the stack is healthy, send `/admin` to get the local passkey setup URL. For remote access, set `SUMIRE_ORIGIN` and use an existing HTTPS reverse proxy. By default, `compose.yaml` publishes only loopback port `17465`, not port 443.
 
 Set the bot model and thinking level once in **Providers & models**. Review **Tool permissions** (including MCP servers) and **Skills** before approving access. All approved, unpaused Telegram chats use these settings. Sessions, histories, workspaces, and MCP connections stay separate. The bot does not choose a model from credentials or old sessions.
 
@@ -68,14 +71,14 @@ Administrators manage service credentials and non-confidential values on **Secre
 ### Build cache
 
 ```bash
-docker compose --progress plain build sumire
+docker compose --progress plain build sumire agent
 ```
 
 Keep the same Docker builder to reuse local cache. Do not use `--no-cache` or prune the cache unless you intend a clean build. GitHub Actions layer caching does not preserve cache-mount contents. A fresh runner can still need downloads after dependency inputs change.
 
 Keep the old `whisper-cache` volume for rollback. ONNX cannot reuse its Python weights. See [local audio operation and verification](apps/bot/README.md#local-audio-transcription) for first-use downloads, native platform requirements, and rollout checks.
 
-Run `npm run smoke --workspace apps/agent-worker` after `npm ci` to test a separate Node.js and workerd deployment with synthetic chats. See the [workerd experiment and migration plan](docs/workerd.md) for prerequisites and limits.
+`npm run smoke --workspace apps/agent-worker` after `npm ci` tests the offline fixture, not the production deployment. See [workerd](docs/workerd.md) and the [isolated deployment checks](docs/pi-durable-native-upgrade.md#isolated-deployment-checks) for production bundle and rollback testing.
 
 See the [TypeScript app README](apps/bot/README.md) for local development, configuration, and behavior. Before upgrading existing durable conversations, read the [native Pi Durable upgrade and recovery procedure](docs/pi-durable-native-upgrade.md).
 
@@ -85,7 +88,7 @@ The [former implementation plans](https://github.com/narumiruna/sumire/tree/e116
 
 Use Node.js 26 or newer for local commands. CI, release workflows, and Docker images use Node.js 26.
 
-The root `package.json` manages the `apps/*` and `packages/*` npm workspaces. Use the root `package-lock.json` for all workspaces; CI rejects workspace lockfiles and a root `npm-shrinkwrap.json`. GitHub CI, container publishing, and deployment target `apps/bot`.
+The root `package.json` manages the `apps/*` and `packages/*` npm workspaces. Use the root `package-lock.json` for all workspaces; CI rejects workspace lockfiles and a root `npm-shrinkwrap.json`. The `apps/bot` release includes the matching `apps/agent-worker` bundle.
 
 The root `biome.json` defines formatting and lint rules for all TypeScript
 workspaces. CI rejects `biome.json` and `biome.jsonc` files under `apps/` or
@@ -169,10 +172,9 @@ Configure the `PAT_TOKEN` repository secret for the [release workflow](.github/w
 
 ### Deployment
 
-The [Deploy workflow](.github/workflows/deploy.yml) runs when a `@narumitw/sumire@*` tag is pushed, for example `@narumitw/sumire@0.17.0`. Pushes to `main` and tags for other workspaces do not trigger deployment. Manual runs remain available through `workflow_dispatch`.
+The [Deploy workflow](.github/workflows/deploy.yml) runs when a `@narumitw/sumire@*` tag is pushed, for example `@narumitw/sumire@0.17.0`. Pushes to `main` and tags for other workspaces do not trigger deployment. Manual runs through `workflow_dispatch` are limited to `main` or a Sumire release tag.
 
-Each tag identifies a repository commit, so Docker Compose builds the bot and
-its dependencies from the same revision.
+A trigger does **not** authorize a deployment. The dedicated self-hosted runner requires Node.js 26+, Docker Compose, a private backup directory outside the checkout and a one-use [operator approval](docs/pi-durable-native-upgrade.md#maintenance-approval). The workflow stages the new tools separately. It stops the old owners and verifies a matching image and volume backup before replacing the checkout or building either service. A failed rollout requires operator review, never automatic rollback.
 
 ## Security
 

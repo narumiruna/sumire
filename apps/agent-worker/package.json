@@ -17,7 +17,8 @@
     "lint": "biome lint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "smoke": "npm run build && node smoke.mjs"
+    "smoke": "npm run build && node smoke.mjs",
+    "rehearsal": "npm run build && node rehearsal.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261214.1",

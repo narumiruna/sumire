@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { promisify } from "node:util"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterAll, afterEach, describe, expect, it } from "vitest"
 import { loadSettings } from "../src/config/settings.js"
 
 const compose = readFileSync(new URL("../../../compose.yaml", import.meta.url), "utf8")
@@ -12,6 +14,10 @@ if (!commandLine) throw new Error("Missing Compose admin healthcheck command")
 const command: string = JSON.parse(commandLine.trim().slice(2))
 const execute = promisify(execFile)
 const servers: Server[] = []
+const directory = mkdtempSync(join(tmpdir(), "sumire-probe-"))
+const token = join(directory, "token")
+writeFileSync(token, "a".repeat(64))
+afterAll(() => rmSync(directory, { recursive: true }))
 
 afterEach(async () => {
   for (const server of servers.splice(0)) {
@@ -22,9 +28,19 @@ afterEach(async () => {
   }
 })
 
-async function probe(environment: NodeJS.ProcessEnv, target?: string) {
-  // Replace only the connection port. Keep the real client and configured Host unchanged.
-  const script = target ? command.replace("http://127.0.0.1:17465/healthz", target) : command
+async function probe(environment: NodeJS.ProcessEnv, target: string, agentStatus = 200) {
+  const agent = createServer((req, res) => {
+    const valid = req.url === "/ready" && req.headers.authorization === `Bearer ${"a".repeat(64)}`
+    res.writeHead(valid ? agentStatus : 401)
+    res.end()
+  })
+  await new Promise<void>((resolve) => agent.listen(0, "127.0.0.1", resolve))
+  servers.push(agent)
+  // Substitute only the loopback targets and disposable credential path.
+  const script = command
+    .replace("http://127.0.0.1:17465/healthz", target)
+    .replace("http://agent:8787", `http://127.0.0.1:${(agent.address() as AddressInfo).port}`)
+    .replace("'/run/bridge/token'", JSON.stringify(token))
   return execute(process.execPath, ["--input-type=module", "-e", script], {
     env: environment,
     encoding: "utf8",
@@ -73,6 +89,12 @@ describe("Compose admin healthcheck", () => {
     const { target, received } = await endpoint(host)
     await expect(probe(environment, target)).resolves.toMatchObject({ stdout: "", stderr: "" })
     expect(received).toEqual([{ host, path: "/healthz" }])
+  })
+
+  it.each([401, 503])("fails closed when agent readiness returns %i", async (status) => {
+    const { target, received } = await endpoint("localhost:17465")
+    await expect(probe({ BOT_ADMIN_ID: "42" }, target, status)).rejects.toMatchObject({ code: 1 })
+    expect(received).toEqual([])
   })
 
   it("fails when the health endpoint rejects the request", async () => {

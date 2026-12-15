@@ -3,8 +3,8 @@ import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript"
 import {
   type CodemodeResult,
   type CodemodeRunOptions,
-  CodemodeSandbox,
-} from "@earendil-works/pi-codemode"
+  CodemodeSandboxBase,
+} from "@earendil-works/pi-codemode/portable"
 import {
   defineDoc,
   defineExtension,
@@ -16,6 +16,7 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable"
 import { createCodemodeExtension, createCodemodeTool } from "@earendil-works/pi-durable/codemode"
+import { type CodemodeCall, createRemoteSandbox } from "../bridge/codemode.js"
 import { LegacyCodemodeCallTask } from "./migration.js"
 
 const policyMemo = "sumire.codemode-policy.v1"
@@ -74,18 +75,20 @@ type ScriptPolicy = {
 }
 
 /** Only adapt host policy. Pi owns the VM journal and all nested task scheduling. */
-class HostDeadlineSandbox extends CodemodeSandbox {
-  readonly exits: Promise<void>[]
+class HostDeadlineSandbox extends CodemodeSandboxBase {
   succeeded = false
-  constructor(private readonly policy: ScriptPolicy) {
-    const exits: Promise<void>[] = []
-    super({
-      memoryLimitBytes: 256 * 1024 * 1024,
-      onWorkerStarted: (exited) => {
-        exits.push(exited)
-      },
+  constructor(
+    private readonly policy: ScriptPolicy,
+    private readonly vm: Pick<CodemodeSandboxBase, "start" | "close">,
+  ) {
+    // Pi Durable uses only deterministic start(). Never admit a non-journaled execute().
+    super({}, () => {
+      throw new Error("Codemode requires a durable run")
     })
-    this.exits = exits
+  }
+
+  override close() {
+    return this.vm.close()
   }
 
   override start(code: string, options: CodemodeRunOptions) {
@@ -93,7 +96,7 @@ class HostDeadlineSandbox extends CodemodeSandbox {
     if (remaining <= 0) throw new Error("Codemode host deadline passed while interrupted")
     const namespaceName = (name: string) =>
       Object.hasOwn(this.policy.aliases, name) ? this.policy.aliases[name] : name
-    const run = super.start(code, {
+    const run = this.vm.start(code, {
       ...options,
       timeoutMs: Math.min(options.timeoutMs ?? remaining, remaining),
       // Preserve MCP namespace aliases without replacing native discovery or its journal.
@@ -198,9 +201,12 @@ export function createDurableCodemode(
   namespaceAliases: () => Record<string, string>,
   ready: (signal?: AbortSignal) => Promise<void>,
   authorize: () => void,
+  runtime?: CodemodeCall | { createSandbox: () => CodemodeSandboxBase },
 ) {
   // No VM is created by construction; every invocation owns and closes its own sandbox.
-  const descriptionSandbox = new CodemodeSandbox()
+  const descriptionSandbox = new CodemodeSandboxBase({}, () => {
+    throw new Error("Codemode metadata cannot run a script")
+  })
   const native = createCodemodeExtension({ sandbox: descriptionSandbox, models: false })
   const metadata = native.tools?.find((tool) => tool.name === "codemode")
   if (!metadata) throw new Error("Native codemode was not registered")
@@ -247,7 +253,20 @@ export function createDurableCodemode(
             },
             context,
           )
-          const sandbox = new HostDeadlineSandbox(admitted)
+          if (!runtime) throw new Error("Codemode runtime is unavailable")
+          const vm =
+            typeof runtime === "function"
+              ? createRemoteSandbox(
+                  runtime,
+                  {
+                    conversationId: api.conversationId,
+                    taskId: api.taskId,
+                    callId: api.callId,
+                  },
+                  admitted.deadline,
+                )
+              : runtime.createSandbox()
+          const sandbox = new HostDeadlineSandbox(admitted, vm)
           try {
             const tool = createCodemodeTool({ sandbox, models: false })
             const result = await tool.execute(
@@ -284,15 +303,7 @@ export function createDurableCodemode(
               }
             return result
           } finally {
-            // Upstream termination unreferences the worker before its exit event.
-            // Keep shutdown alive until the VM really exits and SQLite can close.
-            const keepAlive = setInterval(() => {}, 1000)
-            try {
-              await sandbox.close()
-              await Promise.all(sandbox.exits)
-            } finally {
-              clearInterval(keepAlive)
-            }
+            await sandbox.close()
           }
         },
       },

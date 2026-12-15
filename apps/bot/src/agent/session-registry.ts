@@ -51,7 +51,7 @@ export interface SubmissionOptions {
 export type SteerOptions = Pick<
   SubmissionOptions,
   "images" | "sceneActor" | "projectAdmission" | "onAccepted"
-> & { onEvent?: AgentSessionEventListener }
+> & { onEvent?: AgentSessionEventListener; requestId?: string }
 
 interface PendingInput {
   sourceMessageId: number
@@ -92,6 +92,8 @@ export interface SessionHandle {
   readonly sessionId: string
   readonly isMainStreaming?: boolean
   readonly conversationId?: number
+  /** Refresh remote routing state, e.g. after a disconnected observer. */
+  refreshState?(): Promise<void>
   createConversation?(checkpoint?: string, purpose?: "article" | "reply"): Promise<SessionHandle>
   resolvePendingReply?(messageId: number): Promise<string | undefined>
   hasPendingStatus?(messageId: number): Promise<boolean>
@@ -108,6 +110,7 @@ export interface SessionHandle {
   prompt(
     text: string,
     options?: {
+      requestId?: string
       images?: ImageContent[]
       onAccepted?: () => void
       waitForTurn?: () => Promise<void>
@@ -116,8 +119,8 @@ export interface SessionHandle {
       projectAdmission?: ProjectAdmission
     },
   ): Promise<SessionAnswer>
-  steer(text: string, images?: ImageContent[]): Promise<"queued">
-  followUp(text: string, images?: ImageContent[]): Promise<"queued">
+  steer(text: string, images?: ImageContent[], requestId?: string): Promise<"queued">
+  followUp(text: string, images?: ImageContent[], requestId?: string): Promise<"queued">
   appendPassiveContext(
     text: string,
     onEntry?: (checkpoint: string) => void | Promise<void>,
@@ -146,6 +149,7 @@ export type SessionCreator = (chatId: number) => Promise<SessionHandle>
 
 interface ChatSessionRegistryOptions {
   control: AdminStore
+  resetStorage?: (chatId: number) => Promise<void>
   replyTreeEnabled?: boolean
   replyTreeMaxRecordsPerChat?: number
   replyTreeMaxIndexBytes?: number
@@ -363,6 +367,10 @@ export class ChatSessionRegistry {
     }
     const owner = await this.#getOrCreate(chatId)
     assertCurrent()
+    if (owner.refreshState) {
+      await owner.refreshState()
+      assertCurrent()
+    }
     let session = owner
     let restoredCheckpoint: string | undefined
     if (options.routing === "steer") {
@@ -1003,6 +1011,9 @@ export class ChatSessionRegistry {
       this.#recoveryOnly.delete(session)
     }
     this.#creating.delete(chatId)
+    // A remote owner may have been evicted or never loaded in this process.
+    // Keep local recovery metadata until deletion has been confirmed.
+    await this.options.resetStorage?.(chatId)
     const cleanup = await Promise.allSettled([
       rm(path.join(this.sessionRoot, String(chatId), "pi"), { force: true, recursive: true }),
       rm(path.join(this.sessionRoot, String(chatId), "durable"), { force: true, recursive: true }),

@@ -26,6 +26,21 @@ docker logs --since 30m --tail 200 --timestamps CONTAINER_ID
 
 For an older incident, set `--since` and `--until` to timestamps that include the time zone. Keep a line limit. Do not use `--follow` or request unbounded output.
 
+## Agent startup and upgrades
+
+Inspect the matching Compose **project** as well as the service. The deployment workflow removes `.env`, so you can use Docker labels without reconstructing secrets. Run from the deployment root:
+
+```sh
+docker ps -a --filter "label=com.docker.compose.project=${PWD##*/}" --format '{{.ID}} {{.Label "com.docker.compose.service"}} {{.Status}}'
+docker inspect --format '{{.Image}} {{.State.Status}} {{.State.ExitCode}}' CONTAINER_ID
+docker logs --since 15m --tail 100 --timestamps CONTAINER_ID
+```
+
+1. `bridge-init` should exit with code 0. A missing, invalid or unreadable credential blocks startup. Do not print the credential, inspect the full environment, rotate one peer alone or delete the token volume.
+2. `agent` must run on the private bridge with its own `agent-state` volume. `sumire` health requires an authenticated response from `agent:8787/ready` **and** a successful admin probe. A working WebUI alone is insufficient. No RPC port is published. Do not expose ports or bypass authentication for diagnosis.
+3. For a migration or authorization failure, record only the stage, time, image IDs and sanitized error classification. Missing markers, a wrong volume or an incomplete import require review of **all** chats. Never delete state, point the old image at migrated data, start another poller or run the offline fixture as a substitute.
+4. A failed approval, backup, build or health check is not permission to retry. Check whether the old owner stopped and whether any new work was admitted. Follow the [operator recovery procedure](docs/pi-durable-native-upgrade.md#rollback-and-limits) before any restart. Keep archive manifests, restore configuration, health logs and identifiers private.
+
 ## Logfire
 
 In the Logfire UI, open project `bot`, select the incident window, and filter by `service_name = 'sumire'`. Start with `telegram.request` and [trace the request](#trace-a-request).
@@ -160,4 +175,4 @@ Fatal polling errors are redacted. The process exits with a nonzero status so Co
 
 Report the time window, event names, outcomes, and any missing evidence. Omit credentials, private URLs, identifiers, and raw conversation content. Do not paste raw logs into issues or pull requests.
 
-If a Telegram token appears in historical logs, notify the operator. **Only as an authorized remediation**, revoke it via @BotFather, replace `BOT_TOKEN` in `.env`, and recreate the service from the repository root with `docker compose up -d --build sumire`. See [historical telemetry handling](apps/bot/README.md#operator-verification-and-historical-data).
+If a Telegram token appears in historical logs, notify the operator. **Only as an authorized remediation**, revoke it via @BotFather, replace `BOT_TOKEN` in the authoritative secret store, and follow the [maintenance procedure](docs/pi-durable-native-upgrade.md#maintenance-approval) to recreate the service. See [historical telemetry handling](apps/bot/README.md#operator-verification-and-historical-data).

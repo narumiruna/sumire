@@ -33,6 +33,9 @@ import type { ThreeProjectStore } from "../three-projects/store.js"
 import { threeProjectToolName } from "../three-projects/types.js"
 import { createBotUrlLoader } from "../url-loader.js"
 import { traceUrlLoad } from "../url-telemetry.js"
+import { createNodeSandbox } from "./bridge/codemode-node.js"
+import { promptSections } from "./bridge/config.js"
+import type { AgentHost } from "./bridge/host.js"
 import {
   chatAttachmentToolNames,
   createChatAttachmentTools,
@@ -64,18 +67,19 @@ import { createMcpTransport, McpCapability } from "./mcp-capability.js"
 import { createBotModelRuntime } from "./model-runtime.js"
 import { buildPiSystemPrompt } from "./pi-system-prompt.js"
 import { createReadImageExtension } from "./read-image.js"
+import type { SessionHandle } from "./session-registry.js"
 import { createVariableTool } from "./variables.js"
 
 const selectableUrlLoaders = ["built-in", "httpx", "curl-cffi", "playwright", "firecrawl"]
 const soulSectionPlaceholder = "{{SOUL_SECTION}}"
 
-export interface PiSessionFactory {
+export interface PiSessionFactory<T extends SessionHandle = DurableSession> {
   modelRuntime?: ModelRuntime
   toolNames?: string[]
   builtInToolGroups?: Inventory["builtInToolGroups"]
   toolAvailability?(): Promise<Inventory["toolAvailability"]>
   skills?: { name: string; description: string }[]
-  create(chatId: number): Promise<DurableSession>
+  create(chatId: number): Promise<T>
   listChats(): Promise<number[]>
 }
 
@@ -94,22 +98,41 @@ export type CodingExecutionFactory = (options: {
   authorizeShell(): (environment: NodeJS.ProcessEnv) => void
 }) => Promise<CodingExecution>
 
+interface SessionControl {
+  store: AdminStore
+  mcp: McpAdmin
+  runtime?: RuntimeConfigReader
+  github?: GitHubAuth
+  scenes?: SceneStore
+  sendCanvas?: SendCanvas
+  projects?: { store: ThreeProjectStore; worker: Pick<ThreeProjectWorker, "build" | "preview"> }
+}
+
+type FactoryArgs = [
+  channelImages?: ChannelImageIndex,
+  modelRuntimeOverride?: ModelRuntime,
+  executionFactory?: CodingExecutionFactory,
+]
+export function createPiSessionFactory(
+  settings: Settings,
+  logger: Logger,
+  control: SessionControl & { bridge: AgentHost },
+  ...args: FactoryArgs
+): Promise<PiSessionFactory<SessionHandle>>
+export function createPiSessionFactory(
+  settings: Settings,
+  logger: Logger,
+  control: SessionControl,
+  ...args: FactoryArgs
+): Promise<PiSessionFactory>
 export async function createPiSessionFactory(
   settings: Settings,
   logger: Logger,
-  control: {
-    store: AdminStore
-    mcp: McpAdmin
-    runtime?: RuntimeConfigReader
-    github?: GitHubAuth
-    scenes?: SceneStore
-    sendCanvas?: SendCanvas
-    projects?: { store: ThreeProjectStore; worker: Pick<ThreeProjectWorker, "build" | "preview"> }
-  },
+  control: SessionControl & { bridge?: AgentHost },
   channelImages = new ChannelImageIndex(settings.botSessionLogDir, logger),
   modelRuntimeOverride?: ModelRuntime,
   executionFactory?: CodingExecutionFactory,
-): Promise<PiSessionFactory> {
+): Promise<PiSessionFactory<SessionHandle>> {
   if (!control) throw new Error("Database authorization is required")
   const agentDir = path.join(settings.botSessionLogDir, ".pi-agent")
 
@@ -246,7 +269,12 @@ export async function createPiSessionFactory(
             continue
           try {
             const files = await readdir(path.join(settings.botSessionLogDir, entry.name, "durable"))
-            if (files.includes("session.sqlite")) chats.push(id)
+            if (
+              files.includes("session.sqlite") ||
+              files.includes("agent-state.json") ||
+              files.includes("authorizations.sqlite")
+            )
+              chats.push(id)
           } catch (error) {
             if (!isMissing(error)) throw error
           }
@@ -524,42 +552,31 @@ export async function createPiSessionFactory(
           if (result.status === "rejected") throw result.reason
         }
       }
+      const hostTools = [
+        ...chatCoding,
+        ...chatBaseTools.map(adaptTool),
+        ...sceneTools,
+        ...projectTools,
+        ...attachmentTools,
+      ]
+      const allTools = () => [
+        ...hostTools,
+        ...mcpTools.map((tool) => ({
+          ...adaptTool(tool),
+          namespace: tool.namespace && {
+            name: tool.namespace.name,
+            description: tool.namespace.description ?? "",
+            instructions: tool.namespace.instructions,
+          },
+        })),
+      ]
+      const canvas = openCanvas ? canvasInstructions : undefined
+      const hasMcp = permittedMcp.servers.length > 0
       registry.install(
         defineExtension({
           name: "sumire",
-          tools: [
-            ...chatCoding,
-            ...chatBaseTools.map(adaptTool),
-            ...sceneTools,
-            ...projectTools,
-            ...attachmentTools,
-          ].map(guardedTool),
-          sections: [
-            section("system", () => systemPrompt, { tag: false }),
-            section("tool_access", ({ agent }) => {
-              const direct = agent.tools.map((tool) => tool.name)
-              const indirect = direct.includes("codemode")
-                ? agent.callable.map((tool) => tool.name).filter((name) => !direct.includes(name))
-                : []
-              return [
-                ...(openCanvas ? [canvasInstructions] : []),
-                "This chat's current tool access is listed below. Skills and conversation history describe capabilities, not tool authorization.",
-                `Direct tools: ${direct.join(", ") || "none"}.`,
-                `Additional tools through codemode: ${indirect.join(", ") || "none"}.`,
-                "When asked to list tools, report only this chat's current tools. A skill or MCP server is not itself a callable tool.",
-                "Use an available tool for the request before claiming it cannot run. Do not ask the user to supply a tool result or infer that the source cannot be read.",
-                permittedMcp.servers.length > 0
-                  ? [
-                      "The shared bot policy permits MCP server access. A missing MCP tool can mean a discovery or connection failure, an empty server tool list, or a tool policy limit.",
-                      direct.includes("codemode")
-                        ? "For a missing MCP tool, use codemode searchTools/describeNamespace once to retry discovery. Only call tools returned by discovery. If the tool is still absent, report that discovery did not provide it and ask the administrator to check the connection and tool policy."
-                        : "Codemode is not enabled in the shared bot policy. Do not use it for discovery. If an MCP tool is absent, report that it is currently unavailable and ask the administrator to check the connection and tool policy.",
-                      "Do not claim that missing discovery results prove missing authorization.",
-                    ].join(" ")
-                  : "If the required tool is absent, report that it is unavailable and ask the administrator to check shared tool permissions in the Web UI.",
-              ].join("\n")
-            }),
-          ],
+          tools: hostTools.map(guardedTool),
+          sections: promptSections(systemPrompt, canvas, hasMcp),
         }),
       )
       if (control.store.allowsTool(chatId, "update_progress"))
@@ -568,8 +585,66 @@ export async function createPiSessionFactory(
       let session: DurableSession | undefined
       let storage: Awaited<ReturnType<typeof openNodeSqliteStorage>> | undefined
       try {
+        const timeoutMs = Math.round(settings.botCodemodeTimeoutSeconds * 1_000)
+        const harnessSettings: import("@earendil-works/pi-durable").HarnessSettings = {
+          compaction: {
+            enabled: true,
+            reserveTokens: Math.max(
+              1,
+              Math.round(
+                settings.botAgentContextTokenBudget * (1 - settings.botAgentCompactionTriggerRatio),
+              ),
+            ),
+            backgroundTokens: 0,
+          },
+          retry: {
+            enabled: true,
+            maxRetries: Math.max(0, settings.botAgentMaxAttempts - 1),
+            baseDelayMs: Math.round(settings.botAgentRetryBaseDelaySeconds * 1_000),
+          },
+          followUpMode: "one-at-a-time",
+          steeringMode: "one-at-a-time",
+          // Never let a correction to a failed private task leak into a later request.
+          ...(chatId > 0 ? { afterFailedRun: "withdraw" as const } : {}),
+        }
+        if (control.bridge) {
+          await mcp?.ready()
+          assertSessionPolicy()
+          admissionReady = true
+          return await control.bridge.open({
+            chatId,
+            epoch: state.epoch,
+            directory,
+            runtime,
+            selectedModel,
+            authorize,
+            authorizeMedia,
+            cleanup,
+            assertSessionPolicy,
+            currentEpoch: () => control.store.snapshot().epoch,
+            env: execution.env,
+            tools: allTools,
+            ready: async (signal) => {
+              await mcp?.ready(signal)
+            },
+            generations,
+            aliases: mcpNamespaceAliases,
+            summary: () => mcp?.summary(),
+            config: {
+              systemPrompt,
+              cwd: execution.cwd,
+              thinking: policy.thinking,
+              settings: harnessSettings,
+              canvas,
+              mcp: hasMcp,
+              timeoutMs,
+              progress: control.store.allowsTool(chatId, "update_progress"),
+              codemode: control.store.allowsTool(chatId, "codemode"),
+            },
+          })
+        }
         const codemode = createDurableCodemode(
-          Math.round(settings.botCodemodeTimeoutSeconds * 1_000),
+          timeoutMs,
           () => {
             if (!harness) throw new Error("Durable harness is not open")
             return harness
@@ -578,6 +653,7 @@ export async function createPiSessionFactory(
           mcpNamespaceAliases,
           (signal) => mcp?.ready(signal) ?? Promise.resolve(),
           () => authorize("codemode"),
+          { createSandbox: createNodeSandbox },
         )
         registry.install({
           ...codemode,
@@ -594,28 +670,7 @@ export async function createPiSessionFactory(
             models: runtime,
             registry,
             ...(execution.env ? { env: execution.env } : {}),
-            settings: {
-              compaction: {
-                enabled: true,
-                reserveTokens: Math.max(
-                  1,
-                  Math.round(
-                    settings.botAgentContextTokenBudget *
-                      (1 - settings.botAgentCompactionTriggerRatio),
-                  ),
-                ),
-                backgroundTokens: 0,
-              },
-              retry: {
-                enabled: true,
-                maxRetries: Math.max(0, settings.botAgentMaxAttempts - 1),
-                baseDelayMs: Math.round(settings.botAgentRetryBaseDelaySeconds * 1_000),
-              },
-              followUpMode: "one-at-a-time",
-              steeringMode: "one-at-a-time",
-              // Never let a correction to a failed private task leak into a later request.
-              ...(chatId > 0 ? { afterFailedRun: "withdraw" as const } : {}),
-            },
+            settings: harnessSettings,
             onReport: (report) =>
               logger.warn("Durable runtime report", {
                 "event.name": "pi.runtime.report",
@@ -664,6 +719,7 @@ export async function createPiSessionFactory(
           inspection,
           chatId,
           sessionFile,
+          files: new GeneratedMediaFiles(directory),
           cwd: execution.cwd,
           model: selectedModel,
           thinkingLevel: policy.thinking,

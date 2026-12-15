@@ -33,7 +33,7 @@ COPY packages/pi-url-reader/package.json packages/pi-url-reader/package.json
 COPY packages/pi-polymarket/package.json packages/pi-polymarket/package.json
 COPY packages/three-projects/package.json packages/three-projects/package.json
 RUN --mount=type=cache,target=/root/.npm \
-    npm ci --workspace @narumitw/sumire --workspace @narumitw/sumire-admin --include-workspace-root=false --no-audit --no-fund
+    npm ci --workspace @narumitw/sumire --workspace @narumitw/sumire-admin --workspace @narumitw/sumire-agent-worker --include-workspace-root=false --no-audit --no-fund
 
 # Compile only source/configuration, keeping tests, docs, and skills out of build cache keys.
 FROM dependencies AS runtime-config-build
@@ -66,6 +66,24 @@ FROM dependencies AS progress-build
 COPY packages/progress/tsconfig*.json packages/progress/
 COPY packages/progress/src/ packages/progress/src/
 RUN npm run build --workspace @narumitw/sumire-progress
+
+FROM dependencies AS agent-build
+
+COPY --from=progress-build /build/packages/progress/dist /build/packages/progress/dist
+COPY apps/bot/src/ apps/bot/src/
+WORKDIR /build/apps/agent-worker
+COPY apps/agent-worker/build.mjs ./
+COPY apps/agent-worker/src/ src/
+COPY apps/agent-worker/host/ host/
+RUN --network=none node build.mjs \
+    && mkdir /agent && cp dist/agent.js /agent/agent.js \
+    && ln -s /run/bridge/token /agent/token
+
+# Only the production entry point. Do not copy the offline probe or its host.
+FROM cloudflare/workerd:1.20261214.1@sha256:dd4e8f3865c868bab854bd87c7c391bd05593c2865bf95d6ff8e03944318098a AS agent
+COPY --from=agent-build /agent/ /app/
+COPY apps/agent-worker/agent.capnp /app/agent.capnp
+ENTRYPOINT ["/usr/local/bin/workerd", "serve", "/app/agent.capnp"]
 
 FROM dependencies AS imagegen-build
 

@@ -7,6 +7,7 @@ import { GitHubAuth } from "./admin/github-auth.js"
 import { McpAdmin } from "./admin/mcp.js"
 import { RuntimeConfigAdmin } from "./admin/runtime-config.js"
 import { AdminStore } from "./admin/store.js"
+import { AgentHost } from "./agent/bridge/host.js"
 import type { SendCanvas } from "./agent/durable/live-canvas.js"
 import { createPiSessionFactory } from "./agent/pi-session-factory.js"
 import { asSessionCreator, ChatSessionRegistry } from "./agent/session-registry.js"
@@ -35,6 +36,7 @@ export async function startApplication(): Promise<void> {
   let mcp: McpAdmin | undefined
   let githubAuth: GitHubAuth | undefined
   let adminServer: Awaited<ReturnType<typeof startAdmin>> | undefined
+  let bridge: AgentHost | undefined
   let sessions: ChatSessionRegistry | undefined
   let github: GithubMentionWorker | undefined
   let closeRuntime: (() => Promise<void>) | undefined
@@ -70,7 +72,11 @@ export async function startApplication(): Promise<void> {
         projectWorker = new ThreeProjectWorker()
       }
       const sendCanvas: SendCanvas = (...args) => telegramCanvas(telegram.bot.api)(...args)
+      const agent = await AgentHost.fromVolume(logger)
+      bridge = agent
+      await agent.start()
       const control = {
+        bridge: agent,
         store,
         sendCanvas,
         logger,
@@ -86,12 +92,14 @@ export async function startApplication(): Promise<void> {
       const documentConverter = await createConfiguredDocumentConverter(settings)
       const channelImages = new ChannelImageIndex(settings.botSessionLogDir, logger)
       const piFactory = await createPiSessionFactory(settings, logger, control, channelImages)
+      await agent.migrate(settings.botSessionLogDir, await piFactory.listChats())
       const registry = new ChatSessionRegistry(
         asSessionCreator(piFactory),
         settings.botSessionLogDir,
         logger,
         {
           control: store,
+          resetStorage: (chatId) => agent.reset(chatId),
           replyTreeEnabled: settings.botReplyTreeEnabled,
           replyTreeMaxRecordsPerChat: settings.botReplyTreeMaxRecordsPerChat,
           replyTreeMaxIndexBytes: settings.botReplyTreeMaxIndexBytes,
@@ -160,6 +168,7 @@ export async function startApplication(): Promise<void> {
                 { name: "admin_server", close: () => adminServer?.stop() },
                 { name: "sessions", close: () => sessions?.dispose() },
               ]),
+          { name: "agent_bridge", close: () => bridge?.close() },
           { name: "three_project_worker", close: () => projectWorker?.close() },
           { name: "three_project_store", close: () => projectStore?.close() },
           { name: "scene_store", close: () => scenes?.close() },

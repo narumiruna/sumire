@@ -16,16 +16,10 @@ import { z } from "zod"
 import { initializeScheduleStorage } from "../schedules/schema.js"
 import type { AuditFilters } from "./audit-query.js"
 import type { ChatFilters } from "./chat-query.js"
+import { AdminError } from "./error.js"
 import { migrateSharedPolicy } from "./shared-policy-migration.js"
 
-export class AdminError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message)
-  }
-}
+export { AdminError } from "./error.js"
 export const sessionMaxAgeMs = 30 * 24 * 3600_000
 const sessionIdleTimeoutMs = 7 * 24 * 3600_000
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex")

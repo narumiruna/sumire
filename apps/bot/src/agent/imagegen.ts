@@ -3,6 +3,7 @@ import { defineTool, LiveDoc } from "@earendil-works/pi-durable"
 import type { ToolAvailability } from "@narumitw/sumire-contracts"
 import { generateImage, ImagegenError, isCanonicalCodexRoot } from "@narumitw/sumire-imagegen"
 import { Type } from "typebox"
+import { ToolCommitUnconfirmed } from "./bridge/tool-protocol.js"
 import type { GeneratedMediaFiles } from "./durable/media.js"
 import { OutboxDoc } from "./durable/state.js"
 
@@ -157,7 +158,9 @@ export function createImagegenTool(
           structuredOutput: data,
           details: data,
         }
-      } catch {
+      } catch (error) {
+        // A lost acknowledgement is not proof of rollback. Startup prunes orphaned files.
+        if (error instanceof ToolCommitUnconfirmed) committed = true
         throw new Error(
           "Generated image could not be saved for delivery. Do not generate again automatically.",
         )

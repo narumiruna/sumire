@@ -1,0 +1,29 @@
+services:
+  sumire:
+    image: runtime-application
+    pull_policy: never
+    # The same helper imports either image's compiled bot, not a host checkout.
+    entrypoint: ["sh", "-ec", "ln -s dist apps/bot/src; exec sleep infinity"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./workerd-rehearsal.ts:/app/apps/bot/tests/helpers/workerd-rehearsal.ts:ro
+      - ./agent/token:/token:ro
+      - node-state:/experiment
+  agent:
+    image: cloudflare/workerd:1.20261214.1@sha256:dd4e8f3865c868bab854bd87c7c391bd05593c2865bf95d6ff8e03944318098a
+    entrypoint: ["/usr/local/bin/workerd", "serve", "/app/agent.capnp"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./agent:/app:ro
+      - agent-state:/data
+
+networks:
+  default:
+    internal: true
+
+volumes:
+  agent-state:
+  node-state:

@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto"
-import path from "node:path"
-
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context"
 import type { AgentMessage } from "@earendil-works/pi-agent-core"
 import type { Api, ImageContent, Model, ModelThinkingLevel } from "@earendil-works/pi-ai"
+import type { Models } from "@earendil-works/pi-ai/models"
 import type {
   AgentSessionEvent,
   AgentSessionEventListener,
@@ -29,7 +28,7 @@ import {
 
 import type { DurableInspectionQuery } from "@narumitw/sumire-contracts"
 import type { DurableInspectionReader } from "../../admin/durable-inspector.js"
-import { AdminError } from "../../admin/store.js"
+import { AdminError } from "../../admin/error.js"
 import type { Logger } from "../../logging.js"
 import { Semaphore } from "../../semaphore.js"
 import type { ProjectAdmission } from "../../three-projects/types.js"
@@ -47,7 +46,8 @@ import {
   recordMessageEntries,
   recordNestedResults,
 } from "./events.js"
-import { GeneratedMediaFiles } from "./media.js"
+import { jsonValue } from "./json.js"
+import type { GeneratedMediaFiles } from "./media.js"
 import { forkCodemodeConversation } from "./migration.js"
 import { type DurableAnswer, DurableOutbox } from "./outbox.js"
 import {
@@ -60,10 +60,18 @@ import {
   type SceneAdmission,
   validateBotSessionState,
 } from "./state.js"
-import { jsonValue, type NativeTool } from "./tools.js"
+import type { NativeTool } from "./tools.js"
+
+type MediaFiles = Pick<GeneratedMediaFiles, "prune" | "read" | "remove">
+type AuthorizeInput = (
+  conversationId: number,
+  requestId: string,
+  content: unknown,
+  target?: string,
+) => Promise<void>
 
 /** Transport adapter only: Harness owns every model turn and tool task. */
-export class DurableSession implements SessionHandle {
+export class DurableSession<M extends Models = ModelRuntime> implements SessionHandle {
   readonly #listeners = new Map<AgentSessionEventListener, SubmissionId | undefined>()
   readonly #outbox: DurableOutbox
   #conversation: Conversation
@@ -79,7 +87,7 @@ export class DurableSession implements SessionHandle {
   #epoch = 0
   #lastEntries: readonly EntryRecord[] = []
   sessionId = ""
-  readonly #children = new Set<DurableSession>()
+  readonly #children = new Set<DurableSession<M>>()
   readonly #admission = new Semaphore(4)
   readonly #resumedAdmissions = new Map<number, () => void>()
   readonly #unsentAdmissions = new Map<string, Promise<() => void>>()
@@ -92,39 +100,39 @@ export class DurableSession implements SessionHandle {
     readonly cwd: string,
     readonly model: Model<Api>,
     readonly thinkingLevel: ModelThinkingLevel,
-    readonly modelRuntime: ModelRuntime,
+    readonly modelRuntime: M,
     readonly registry: Registry,
     readonly systemPrompt: string,
     readonly nativeTools: NativeTool[],
     private readonly logger: Logger,
     private readonly cleanup: () => Promise<void>,
+    private readonly files: MediaFiles,
     private readonly inspection?: DurableInspectionReader,
     private readonly chatId?: number,
     private readonly authorizeMedia: () => void | Promise<void> = () => {
       throw new Error("Image delivery is unavailable")
     },
-    private readonly owner?: DurableSession,
+    private readonly authorizeInput?: AuthorizeInput,
+    private readonly owner?: DurableSession<M>,
   ) {
     this.#conversation = conversation
-    this.#outbox = new DurableOutbox(
-      harness,
-      new GeneratedMediaFiles(path.dirname(sessionFile)),
-      async (pending) => {
-        const root = this.rootOwner
-        const reserved = root.#unsentAdmissions.get(pending.requestId)
-        root.#unsentAdmissions.delete(pending.requestId)
-        return reserved ?? root.#admission.acquire()
-      },
-    )
+    this.#outbox = new DurableOutbox(harness, files, async (pending) => {
+      const root = this.rootOwner
+      const reserved = root.#unsentAdmissions.get(pending.requestId)
+      root.#unsentAdmissions.delete(pending.requestId)
+      return reserved ?? root.#admission.acquire()
+    })
   }
 
-  static async open(options: {
+  static async open<M extends Models = ModelRuntime>(options: {
+    files: MediaFiles
+    authorizeInput?: AuthorizeInput
     harness: Harness
     sessionFile: string
     cwd: string
     model: Model<Api>
     thinkingLevel: ModelThinkingLevel
-    modelRuntime: ModelRuntime
+    modelRuntime: M
     registry: Registry
     systemPrompt: string
     nativeTools: NativeTool[]
@@ -134,7 +142,7 @@ export class DurableSession implements SessionHandle {
     inspection?: DurableInspectionReader
     authorizeMedia?: () => void | Promise<void>
     chatId?: number
-  }): Promise<DurableSession> {
+  }): Promise<DurableSession<M>> {
     const root = await options.harness.root(context)
     const saved = validateBotSessionState(
       await root.commit(async (tx) => ({ ...(await tx.doc(BotSessionDoc)) }), context),
@@ -182,9 +190,11 @@ export class DurableSession implements SessionHandle {
       options.nativeTools,
       options.logger,
       options.cleanup ?? (() => Promise.resolve()),
+      options.files,
       options.inspection,
       options.chatId,
       options.authorizeMedia,
+      options.authorizeInput,
     )
     session.sessionId = saved.sessionId
     // Restored agent settings never override the applied policy.
@@ -244,7 +254,7 @@ export class DurableSession implements SessionHandle {
     return this.entries.flatMap((entry) => entry.model ?? [])
   }
 
-  private get rootOwner(): DurableSession {
+  private get rootOwner(): DurableSession<M> {
     return this.owner ?? this
   }
 
@@ -300,6 +310,7 @@ export class DurableSession implements SessionHandle {
   async prompt(
     text: string,
     options: {
+      requestId?: string
       images?: ImageContent[]
       onAccepted?: () => void
       waitForTurn?: () => Promise<void>
@@ -310,7 +321,7 @@ export class DurableSession implements SessionHandle {
   ): Promise<SessionAnswer> {
     if (this.closing) return { text: "", settlement: { status: "unanswered", reason: "aborted" } }
     const epoch = this.rootOwner.#epoch
-    const requestId = randomUUID()
+    const requestId = options.requestId ?? randomUUID()
     const content = options.images?.length
       ? [{ type: "text" as const, text }, ...options.images]
       : text
@@ -334,6 +345,7 @@ export class DurableSession implements SessionHandle {
     try {
       if (epoch !== this.rootOwner.#epoch || this.closing)
         return { text: "", settlement: { status: "unanswered", reason: "aborted" } }
+      await this.authorizeInput?.(this.conversationId, requestId, content)
       const hasOlderInput = await owner.#outbox.admitPendingConversation(
         this.#conversation.id,
         () => epoch !== owner.#epoch || this.closing,
@@ -385,7 +397,7 @@ export class DurableSession implements SessionHandle {
     messageId: number,
     prompt: string,
     delivery: ResponseDelivery,
-    { images = [], onAccepted, onEvent, sceneActor, projectAdmission }: SteerOptions,
+    { requestId, images = [], onAccepted, onEvent, sceneActor, projectAdmission }: SteerOptions,
   ): Promise<SessionAnswer | undefined> {
     const epoch = this.#epoch
     const target = (await this.harness.snapshot(OutboxDoc, context))?.pending.find(
@@ -399,7 +411,7 @@ export class DurableSession implements SessionHandle {
     if (!session) return undefined
     const content = images.length ? [{ type: "text" as const, text: prompt }, ...images] : prompt
     const pending: PendingResponse = {
-      requestId: randomUUID(),
+      requestId: requestId ?? randomUUID(),
       conversationId: target.conversationId,
       content: jsonValue(content),
       delivery: jsonValue(delivery),
@@ -422,6 +434,7 @@ export class DurableSession implements SessionHandle {
         : {}),
     }
     this.resumePendingAdmissions()
+    await this.authorizeInput?.(target.conversationId, pending.requestId, content, target.requestId)
     const id = await this.#outbox.admitSteer(
       target,
       pending,
@@ -492,13 +505,13 @@ export class DurableSession implements SessionHandle {
     if (this.#prompting > 0) await new Promise<void>((resolve) => this.#promptWaiters.add(resolve))
   }
 
-  async steer(text: string, images: ImageContent[] = []): Promise<"queued"> {
-    await this.queue(text, images, "steer")
+  async steer(text: string, images: ImageContent[] = [], requestId?: string): Promise<"queued"> {
+    await this.queue(text, images, "steer", requestId)
     return "queued"
   }
 
-  async followUp(text: string, images: ImageContent[] = []): Promise<"queued"> {
-    await this.queue(text, images, "followUp")
+  async followUp(text: string, images: ImageContent[] = [], requestId?: string): Promise<"queued"> {
+    await this.queue(text, images, "followUp", requestId)
     return "queued"
   }
 
@@ -740,7 +753,23 @@ export class DurableSession implements SessionHandle {
     return owner.attachChild(conversation)
   }
 
-  private async attachChild(conversation: Conversation): Promise<DurableSession> {
+  async resumeConversation(id: number): Promise<SessionHandle> {
+    const owner = this.rootOwner
+    const saved = await this.harness.snapshot(BotSessionDoc, context)
+    if (!saved || owner.closing || id === saved.mainConversation || id === saved.activeConversation)
+      throw new Error("Cannot resume a root conversation as a child")
+    const conversation = await this.harness.conversation(id as ConversationId, context)
+    const purpose = await this.harness.snapshot(
+      ConversationPurposeDoc,
+      id as ConversationId,
+      context,
+    )
+    if (!conversation || !purpose || purpose.purpose === "main")
+      throw new Error("Child conversation is missing")
+    return owner.attachChild(conversation)
+  }
+
+  private async attachChild(conversation: Conversation): Promise<DurableSession<M>> {
     const owner = this.rootOwner
     const existing = [...owner.#children].find(
       (child) => child.#conversation.id === conversation.id,
@@ -761,9 +790,11 @@ export class DurableSession implements SessionHandle {
       this.nativeTools,
       this.logger,
       async () => {},
+      this.files,
       undefined,
       this.chatId,
       this.authorizeMedia,
+      this.authorizeInput,
       owner,
     )
     child.sessionId = owner.sessionId
@@ -871,17 +902,23 @@ export class DurableSession implements SessionHandle {
     this.#unsentAdmissions.clear()
   }
 
-  private async queue(text: string, images: ImageContent[], whenBusy: "steer" | "followUp") {
+  private async queue(
+    text: string,
+    images: ImageContent[],
+    whenBusy: "steer" | "followUp",
+    requestId: string = randomUUID(),
+  ) {
     if (this.#closing) return
     const epoch = this.#epoch
-    const requestId = randomUUID()
+    const content = images.length ? [{ type: "text" as const, text }, ...images] : text
+    await this.authorizeInput?.(this.conversationId, requestId, content)
     await this.#outbox.relateInput(this.#conversation.id, requestId)
     if (epoch !== this.#epoch || this.#closing) return
     const submission = await this.#conversation.submit(
       {
         type: "input",
         requestId,
-        content: images.length ? [{ type: "text", text }, ...images] : text,
+        content,
         whenBusy,
       },
       context,

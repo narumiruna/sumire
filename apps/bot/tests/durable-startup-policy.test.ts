@@ -217,7 +217,7 @@ describe("durable startup admission", () => {
     const { fixture, effect } = await setup()
     const first = await fixture.createSession(123)
     const original = DurableSession.open
-    let openingSession: DurableSession | undefined
+    let openingSession: DurableSession<import("@earendil-works/pi-ai").Models> | undefined
     let release = () => {}
     const gate = new Promise<void>((resolve) => {
       release = resolve
