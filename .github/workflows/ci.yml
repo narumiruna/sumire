@@ -29,6 +29,7 @@ on:
       - "packages/github-notifications/**"
       - "packages/three-projects/**"
       - "biome.json"
+      - "apps/agent-worker/**"
   pull_request:
     branches:
       - main
@@ -56,6 +57,7 @@ on:
       - "packages/github-notifications/**"
       - "packages/three-projects/**"
       - "biome.json"
+      - "apps/agent-worker/**"
 
 permissions:
   contents: read
@@ -102,6 +104,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - suite: agent-worker
+            workspace: apps/agent-worker
+            args: ""
+            audio: false
           - suite: bot-1
             workspace: apps/bot
             args: --shard=1/2
@@ -137,6 +143,9 @@ jobs:
         run: npm run build:packages
       - name: Test without rebuilding dependencies
         run: npm --ignore-scripts run test --workspace ${{ matrix.workspace }} -- ${{ matrix.args }}
+      - name: Verify workerd recovery in Docker Compose
+        if: matrix.suite == 'agent-worker'
+        run: npm run smoke --workspace apps/agent-worker
 
   # Keep the existing required-check name; a failed/cancelled matrix must not pass it.
   typescript:

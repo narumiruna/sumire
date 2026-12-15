@@ -17,6 +17,7 @@ FROM node:26-bookworm-slim AS dependencies
 WORKDIR /build
 
 COPY package.json package-lock.json ./
+COPY apps/agent-worker/package.json apps/agent-worker/package.json
 COPY apps/bot/package.json apps/bot/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/issues/package.json packages/issues/package.json

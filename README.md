@@ -11,6 +11,7 @@ Monorepo for the Sumire Telegram AI bot and shared URL-loading packages.
 | [`packages/policy`](packages/policy/README.md) | Shared policy schemas and authorization rules. |
 | [`apps/web`](docs/webui.md) | Passkey-authenticated Radix administration frontend, served by the bot. |
 | [`apps/bot`](apps/bot/README.md) | Primary TypeScript bot built on Pi Durable and used by CI/CD. |
+| [`apps/agent-worker`](docs/workerd.md) | Isolated workerd proof of concept for Pi Durable chat sessions. Not part of the bot deployment. |
 | [`packages/login`](packages/login/README.md) | Pi OAuth login client and extension. |
 | [`packages/imagegen`](packages/imagegen/README.md) | Experimental bounded Codex image generation client with bot-owned Telegram delivery. |
 | [`packages/progress`](packages/progress/README.md) | Pi package for branch-aware structured progress state. |
@@ -73,6 +74,8 @@ docker compose --progress plain build sumire
 Keep the same Docker builder to reuse local cache. Do not use `--no-cache` or prune the cache unless you intend a clean build. GitHub Actions layer caching does not preserve cache-mount contents. A fresh runner can still need downloads after dependency inputs change.
 
 Keep the old `whisper-cache` volume for rollback. ONNX cannot reuse its Python weights. See [local audio operation and verification](apps/bot/README.md#local-audio-transcription) for first-use downloads, native platform requirements, and rollout checks.
+
+Run `npm run smoke --workspace apps/agent-worker` after `npm ci` to test a separate Node.js and workerd deployment with synthetic chats. See the [workerd experiment and migration plan](docs/workerd.md) for prerequisites and limits.
 
 See the [TypeScript app README](apps/bot/README.md) for local development, configuration, and behavior. Before upgrading existing durable conversations, read the [native Pi Durable upgrade and recovery procedure](docs/pi-durable-native-upgrade.md).
 
