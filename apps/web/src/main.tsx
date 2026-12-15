@@ -66,6 +66,7 @@ import { EditorSection } from "./sections.js"
 import { PasskeyScreen, SessionScreen } from "./session-screen.js"
 import { Skills } from "./skills.js"
 import { PageHeader, Panel, Prose, SettingsSection } from "./surfaces.js"
+import { TelegramTransport } from "./telegram-transport.js"
 import { ThreeScenes } from "./three-scenes.js"
 import { ToolPermissions } from "./tool-permissions.js"
 
@@ -424,6 +425,7 @@ function App() {
             page !== "Durable" &&
             page !== "Issues" &&
             page !== "3D scenes" &&
+            page !== "Telegram" &&
             page !== "Schedule" && (
               <Button
                 variant="ghost"
@@ -469,7 +471,7 @@ function App() {
           />
         )}
         {!(
-          page === "Durable" &&
+          (page === "Durable" || page === "Telegram") &&
           !pending &&
           !busy &&
           snapshot.status === "applied" &&
@@ -912,6 +914,15 @@ function App() {
               onSessionExpired={expireInspectorSession}
             />
           </EditorSection>
+          {page === "Telegram" && (
+            <EditorSection active aria-label={t("nav.telegram")}>
+              <TelegramTransport
+                key={session.csrf}
+                csrf={session.csrf}
+                onExpired={expireInspectorSession}
+              />
+            </EditorSection>
+          )}
           {page === "Secrets & variables" && (
             <EditorSection active aria-label={t("app.secrets")}>
               <RuntimeConfig

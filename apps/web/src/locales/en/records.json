@@ -280,6 +280,7 @@
   "audit.migrated": "Migrated",
   "audit.chatModelChanged": "Chat model changed",
   "audit.chatAccessApproved": "Chat access approved",
+  "audit.telegramModeChange": "Telegram mode change",
   "audit.adminSignedIn": "Administrator signed in",
   "audit.adminSignedOut": "Administrator signed out",
   "audit.passkeyRegistered": "Administrator passkey registered",

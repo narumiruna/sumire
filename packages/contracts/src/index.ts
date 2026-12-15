@@ -39,6 +39,15 @@ export type {
   ScheduleState,
 } from "./schedules.js"
 
+export type TelegramMode = "polling" | "webhook"
+
+export interface TelegramTransportStatus {
+  mode: TelegramMode
+  active: TelegramMode | null
+  webhookUrl: string | null
+  switching: boolean
+}
+
 export type Snapshot = {
   revision: number
   applied: number

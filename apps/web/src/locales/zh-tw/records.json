@@ -280,6 +280,7 @@
   "audit.migrated": "已移轉",
   "audit.chatModelChanged": "已變更聊天模型",
   "audit.chatAccessApproved": "已核准聊天存取權",
+  "audit.telegramModeChange": "變更 Telegram 接收模式",
   "audit.adminSignedIn": "管理員已登入",
   "audit.adminSignedOut": "管理員已登出",
   "audit.passkeyRegistered": "已註冊管理員通行金鑰",

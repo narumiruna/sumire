@@ -61,6 +61,15 @@ export class AdminStore {
       CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, applied INTEGER NOT NULL, status TEXT NOT NULL, policy TEXT NOT NULL, epoch INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, actor TEXT NOT NULL, time INTEGER NOT NULL, operation TEXT NOT NULL, revision INTEGER NOT NULL, outcome TEXT NOT NULL, target TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS chats (id INTEGER PRIMARY KEY, type TEXT NOT NULL, name TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS telegram_transport (
+        bot_id INTEGER PRIMARY KEY, mode TEXT NOT NULL CHECK(mode IN ('polling','webhook'))
+      );
+      CREATE TABLE IF NOT EXISTS telegram_updates (
+        id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL, update_id INTEGER NOT NULL,
+        received INTEGER NOT NULL, payload TEXT, UNIQUE(bot_id, update_id)
+      );
+      CREATE INDEX IF NOT EXISTS telegram_pending ON telegram_updates(bot_id, id) WHERE payload IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS telegram_receipts ON telegram_updates(received) WHERE payload IS NULL;
       CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, csrf TEXT NOT NULL, actor TEXT NOT NULL, created INTEGER NOT NULL, touched INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS passkeys (actor TEXT PRIMARY KEY, id TEXT NOT NULL UNIQUE, public_key BLOB NOT NULL, counter INTEGER NOT NULL, user_handle TEXT NOT NULL, device_type TEXT NOT NULL, backed_up INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS passkey_setup (actor TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, origin TEXT NOT NULL, created INTEGER NOT NULL);

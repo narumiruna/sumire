@@ -16,6 +16,7 @@ import { IssueAnalysisRuntime } from "../src/issues/runtime.js"
 import { TestAdminStore as AdminStore } from "./helpers/admin-store.js"
 import { legacyPolicy } from "./helpers/legacy-policy.js"
 import { createPasskeyFixture } from "./helpers/passkey-fixture.js"
+import { testTransport, update } from "./helpers/telegram-transport.js"
 
 let directory: string
 let store: AdminStore
@@ -23,6 +24,7 @@ let server: ReturnType<typeof createAdminServer>
 let value: string
 let csrf: string
 let runtime: ModelRuntime
+let telegram: ReturnType<typeof testTransport>
 const skills = vi.fn(() => [{ name: "fixture-skill", description: "Use the fixture skill." }])
 const toolAvailability = vi.fn(async () => ({
   generate_image: { available: false, reason: "Requires compatible openai-codex OAuth." },
@@ -103,6 +105,7 @@ beforeEach(async () => {
     getModels: () => [],
     getModel: () => undefined,
   } as unknown as ModelRuntime
+  telegram = testTransport(store)
   server = createAdminServer(
     {
       origin: "https://admin.example.test",
@@ -118,15 +121,69 @@ beforeEach(async () => {
       tools: () => ["read"],
       toolAvailability,
       skills,
+      telegram: telegram.transport,
     },
   )
   await server.start()
 })
 afterEach(async () => {
+  await telegram.transport.stop()
   await server.stop()
   store.close()
   rmSync(directory, { recursive: true, force: true })
   vi.clearAllMocks()
+})
+
+it("protects transport changes separately from the secret-authenticated Telegram receiver", async () => {
+  await telegram.transport.start()
+  const api = "/api/telegram/transport"
+  const path = "/telegram/webhook"
+  const change = { mode: "webhook", expectedMode: "polling" }
+  expect((await call(api)).status).toBe(401)
+  expect((await call(api, "PUT", change, { ...auth(), "x-csrf-token": "wrong" })).status).toBe(403)
+  expect((await call(api, "PUT", change, { ...auth(), origin: "https://other.test" })).status).toBe(
+    403,
+  )
+  expect((await call(api, "PUT", { ...change, url: "https://other.test" }, auth())).status).toBe(
+    400,
+  )
+  expect((await call(api, "PUT", { ...change, mode: "invalid" }, auth())).status).toBe(400)
+  const initial = await call(api, "GET", undefined, auth())
+  expect(JSON.parse(initial.body)).toMatchObject({ active: "polling", mode: "polling" })
+  expect((await call(path, "POST", update(1), auth())).status).toBe(404)
+  expect(telegram.register).not.toHaveBeenCalled()
+  const saved = await call(api, "PUT", change, auth())
+  expect(saved.status).toBe(200)
+  expect(JSON.parse(saved.body)).toEqual({
+    mode: "webhook",
+    active: "webhook",
+    switching: false,
+    webhookUrl: `https://admin.example.test${path}`,
+  })
+  expect((await call(api, "PUT", change, auth())).status).toBe(409)
+  const secret = telegram.secret() ?? ""
+  expect(secret.length).toBeGreaterThan(32)
+  expect(saved.body).not.toContain(secret)
+  expect(JSON.stringify(store.listAudit(0))).not.toContain(secret)
+  const header = "x-telegram-bot-api-secret-token"
+  const headers = { [header]: secret, "content-type": "application/json" }
+  expect((await call(path, "GET", undefined, headers)).status).toBe(405)
+  expect((await call(path, "POST", update(1), auth())).status).toBe(403)
+  expect((await call(path, "POST", update(1), { ...headers, host: "other.test" })).status).toBe(400)
+  expect(
+    (await call(path, "POST", "not json", { ...headers, [header]: "x".repeat(secret.length) }))
+      .status,
+  ).toBe(403)
+  expect((await call(path, "POST", update(1), { [header]: secret })).status).toBe(415)
+  expect((await call(path, "POST", { update_id: 1, message: {} }, headers)).status).toBe(400)
+  expect((await call(path, "POST", "x".repeat(1_048_577), headers, true)).status).toBe(413)
+  expect(telegram.handle).not.toHaveBeenCalled()
+  expect((await call(path, "POST", update(1), headers)).status).toBe(200)
+  expect((await call(path, "POST", update(1), headers)).status).toBe(200)
+  await vi.waitFor(() => expect(telegram.handle).toHaveBeenCalledExactlyOnceWith(update(1)))
+  const back = await call(api, "PUT", { mode: "polling", expectedMode: "webhook" }, auth())
+  expect(JSON.parse(back.body)).toMatchObject({ active: "polling", mode: "polling" })
+  expect((await call(path, "POST", update(2), headers)).status).toBe(404)
 })
 
 it("waits for the issue worker even when another shutdown task rejects", async () => {

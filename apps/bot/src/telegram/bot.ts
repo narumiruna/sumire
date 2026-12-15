@@ -1,4 +1,3 @@
-import type { RunnerHandle } from "@grammyjs/runner"
 import type { PublicUrlLoader } from "@narumitw/sumire-pi-url-reader"
 import type { RuntimeConfigReader } from "@narumitw/sumire-runtime-config"
 import { AudioTranscriptionError } from "@narumitw/sumire-url-reader/audio"
@@ -74,7 +73,6 @@ import {
   type TelegramMessageLike,
 } from "./messages.js"
 import { registerOAuthCallbackGuard } from "./oauth-callbacks.js"
-import { runTelegramPolling } from "./polling.js"
 import {
   createProgressStatusEditor,
   renderActivityStatus,
@@ -87,9 +85,11 @@ import {
   registerThreeProjectCallbacks,
   threeProjectAdmission,
 } from "./three-projects.js"
+import { TelegramTransport } from "./transport.js"
 
 export interface TelegramAgentBot {
   bot: Bot
+  transport: TelegramTransport
   start(): Promise<void>
   stop(): Promise<void>
 }
@@ -214,7 +214,14 @@ export function createTelegramAgentBot(
     number,
     { generation: number; reason: "reset" | "cancel" }
   >()
-  let runner: RunnerHandle | undefined
+  const transport = new TelegramTransport(
+    bot,
+    dependencies.control,
+    logger,
+    settings.admin.origin,
+    settings.botChannelImageInputEnabled && settings.botImageInputEnabled,
+  )
+  let started = false
   let stopping = false
   let stopPromise: Promise<void> | undefined
   let activeScheduleChatId: number | undefined
@@ -1884,6 +1891,7 @@ export function createTelegramAgentBot(
 
   return {
     bot,
+    transport,
     async start() {
       await bot.init()
       try {
@@ -1918,14 +1926,15 @@ export function createTelegramAgentBot(
         )
       if (stopping) return
       schedules.start()
-      const polling = runTelegramPolling(
-        bot,
-        logger,
-        settings.botChannelImageInputEnabled && settings.botImageInputEnabled,
+      await transport.start()
+      if (stopping) return
+      started = true
+      await notifyAdmin(
+        transport.status().active
+          ? "Sumire bot 已啟動。"
+          : "Sumire 無法啟用 Webhook。請至 WebUI 的 Telegram 頁面重試或切換至 Polling。",
       )
-      runner = polling
-      await notifyAdmin("Sumire bot 已啟動。")
-      await polling.task()
+      await transport.wait()
     },
     async stop() {
       if (stopPromise) return stopPromise
@@ -1934,14 +1943,11 @@ export function createTelegramAgentBot(
       for (const controllers of activeAudioLoads.values()) {
         for (const controller of controllers) controller.abort()
       }
-      const polling = runner
-      if (!polling) return
-      stopPromise = (async () => {
-        // Stop accepting updates before notification I/O; drain both before disposal.
-        const stopped = polling.stop()
-        await Promise.all([stopped, notifyAdmin("Sumire bot 即將關閉。")])
-        runner = undefined
-      })()
+      // Stop accepting updates before notification I/O; drain both before disposal.
+      stopPromise = Promise.all([
+        transport.stop(),
+        started ? notifyAdmin("Sumire bot 即將關閉。") : undefined,
+      ]).then(() => {})
       return stopPromise
     },
   }

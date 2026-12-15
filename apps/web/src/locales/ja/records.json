@@ -280,6 +280,7 @@
   "audit.migrated": "移行済み",
   "audit.chatModelChanged": "チャットモデル変更",
   "audit.chatAccessApproved": "チャットアクセス承認",
+  "audit.telegramModeChange": "Telegram の受信モード変更",
   "audit.adminSignedIn": "管理者ログイン",
   "audit.adminSignedOut": "管理者ログアウト",
   "audit.passkeyRegistered": "管理者パスキー登録",

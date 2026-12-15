@@ -76,6 +76,7 @@ describe("audit views", () => {
       "settings.shared-policy": "Migration to shared bot settings",
       "chat.model.update": "Chat model changed",
       "chat.access.approve": "Chat access approved",
+      "telegram.transport.change": "Telegram mode change",
       "admin.login": "Administrator signed in",
       "admin.logout": "Administrator signed out",
       "admin.passkey.register": "Administrator passkey registered",

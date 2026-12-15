@@ -69,6 +69,7 @@
   "nav.providers": "プロバイダーとモデル",
   "nav.secrets": "シークレットと変数",
   "nav.github": "GitHub メンション",
+  "nav.telegram": "Telegram",
   "nav.audit": "監査ログ",
   "nav.pendingAccess": "チャットアクセス — 承認する Telegram ID",
   "nav.pendingGithub": "GitHub メンション — 追加する GitHub ユーザー名",

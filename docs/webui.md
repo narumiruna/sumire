@@ -38,6 +38,7 @@ Body and input text use 16 px at the default browser size. Navigation and primar
 - **MCP servers** uses compact rows and separate connection details. **Test & discover** is one explicit operation. Configured enabled state, a connection observation, published names, and execution permission are separate facts. Editing remains a masked patch; closing retains the draft.
 - **Secrets & variables** puts tabs, search, Add, and saved rows before optional GitHub connection details. Create, replace, keep unchanged, and delete are separate actions. GitHub mentions opens the same on-demand connection panel and shared credential store.
 - **GitHub mentions** shows the saved author policy and local blockers before the editor. Expand **Status details** for credential state, prior account verification, and application revisions. Draft author changes do not repair saved state. Worker and delivery health are not measured by the connection metadata endpoint.
+- **Telegram** selects [Polling or Webhook](#telegram-update-delivery) for all Telegram chats. It shows the saved mode and the active receiver.
 - **Schedule** adds tasks with a literal user message, allowed destination chat, future time, and optional fixed repeat interval. Task cards support revision-checked pause/resume and confirmed deletion; scheduled replies use the existing Pi Durable registry/outbox. Browser-local time and UTC offsets are explicit. See [scheduling semantics and recovery limits](schedules.md).
 - **Audit log** retains exact server filters and grouped records. Actor, time, target, result, and revision are available; historical field diffs were not recorded. It is separate from conversation/tool content.
 
@@ -135,6 +136,17 @@ For a reverse proxy in another container, use a private Docker network and the `
 The backend does not trust `Forwarded` or `X-Forwarded-*` headers. It uses the exact configured origin, or the default localhost origin, and checks the Host header. It sends HSTS only for an HTTPS origin. Rate limits use the socket peer, so a proxy shares the login budget across users. This is suitable for the single-administrator service. Configure matching body and request limits at the ingress. `/healthz` is a liveness check, not proof of valid providers or applied settings.
 
 Cookies are host-only, Secure, HttpOnly, and SameSite=Strict. Administrator sessions expire after seven idle days or 30 days total. Authenticated API requests reset the idle timeout but do not extend the total lifetime. Mutations require the session's CSRF token and the exact Origin. Logout revokes the server-side session and cancels provider login interactions owned by it.
+
+## Telegram update delivery
+
+**Polling** is the default for new and upgraded installations. Sumire requests updates from Telegram. It needs no public endpoint. Setting `SUMIRE_ORIGIN` alone does not enable Webhook.
+
+1. For **Webhook**, configure [HTTPS ingress](#https-deployment) with a publicly reachable `SUMIRE_ORIGIN` on port 443, 80, 88 or 8443. All four ports require HTTPS. Changing the origin requires recreating the service. Check passkey access for the new hostname before switching.
+2. Forward `POST /telegram/webhook` to the same private backend. Preserve the original `Host`, JSON body (up to 1 MiB), and `X-Telegram-Bot-Api-Secret-Token` header. Do not log the header or request body. Allow Telegram through any proxy login challenge **only on this route**. Sumire generates a new secret on each registration. Never put a bot token in the URL.
+3. Open **Telegram**, select **Webhook** or **Polling**, then choose **Apply mode**. This changes the receiver immediately and saves the mode for this bot in `.telegramagent/admin.sqlite`. It does not save policy drafts or restart the bot. Only one receiver may use a bot token. Starting Polling removes the token's webhook; neither mode drops pending Telegram updates.
+4. Check **Active** and send `/id` in an allowed chat. Registration success does not prove that Telegram can reach the proxy. On failure, choose **Reload status**. Sumire tries to restore the last saved mode after a failed switch. If **Active** says **Not running**, fix the configuration and apply the mode again, or select **Polling**. Switch back to Polling before removing HTTPS or rolling back to a polling-only release.
+
+The administrator API uses `GET /api/telegram/transport` and `PUT /api/telegram/transport`. A write requires the signed-in session, Origin and CSRF checks and a JSON body such as `{"mode":"webhook","expectedMode":"polling"}`. Stale or concurrent writes return 409. The API does not accept a custom webhook URL or return the secret.
 
 ## First-start import
 

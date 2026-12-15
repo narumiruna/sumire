@@ -69,6 +69,7 @@
   "nav.providers": "Providers & models",
   "nav.secrets": "Secrets & variables",
   "nav.github": "GitHub mentions",
+  "nav.telegram": "Telegram",
   "nav.audit": "Audit log",
   "nav.pendingAccess": "Chat access — Telegram ID to approve",
   "nav.pendingGithub": "GitHub mentions — GitHub username to add",
