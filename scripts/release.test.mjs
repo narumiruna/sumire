@@ -73,6 +73,19 @@ test("archive verification detects changes, including WAL bytes", async (t) => {
   assert.notEqual(await checksum(file), before)
 })
 
+test("the workerd migration branch can deploy only by manual dispatch", () => {
+  const workflow = readFileSync(".github/workflows/deploy.yml", "utf8")
+  const guard = workflow.match(/^ {4}if: >-\n((?: {6}.+\n)+)/m)?.[1]
+  assert.equal(
+    guard?.trim().replace(/\s+/g, " "),
+    [
+      "startsWith(github.ref, 'refs/tags/@narumitw/sumire@') ||",
+      "(github.event_name == 'workflow_dispatch' &&",
+      "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/narumi/feat/workerd-agent-runtime'))",
+    ].join(" "),
+  )
+})
+
 test("deployment backs up the previous checkout before replacing mounts or building", () => {
   const workflow = readFileSync(".github/workflows/deploy.yml", "utf8")
   const phases = [

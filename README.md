@@ -172,7 +172,7 @@ Configure the `PAT_TOKEN` repository secret for the [release workflow](.github/w
 
 ### Deployment
 
-The [Deploy workflow](.github/workflows/deploy.yml) runs when a `@narumitw/sumire@*` tag is pushed, for example `@narumitw/sumire@0.17.0`. Pushes to `main` and tags for other workspaces do not trigger deployment. Manual runs through `workflow_dispatch` are limited to `main` or a Sumire release tag.
+The [Deploy workflow](.github/workflows/deploy.yml) runs when a `@narumitw/sumire@*` tag is pushed, for example `@narumitw/sumire@0.17.0`. Branch pushes and tags for other workspaces do not trigger deployment. Manual runs through `workflow_dispatch` accept `main`, a Sumire release tag, or the migration branch `narumi/feat/workerd-agent-runtime`. The migration branch uses the same production runner and data. It is not a preview environment.
 
 A trigger does **not** authorize a deployment. The dedicated self-hosted runner requires Node.js 26+, Docker Compose, a private backup directory outside the checkout and a one-use [operator approval](docs/pi-durable-native-upgrade.md#maintenance-approval). The workflow stages the new tools separately. It stops the old owners and verifies a matching image and volume backup before replacing the checkout or building either service. A failed rollout requires operator review, never automatic rollback.
 

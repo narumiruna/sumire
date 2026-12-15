@@ -17,7 +17,11 @@ jobs:
   deploy:
     name: deploy-bot
     runs-on: self-hosted
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/@narumitw/sumire@')
+    if: >-
+      startsWith(github.ref, 'refs/tags/@narumitw/sumire@') ||
+      (github.event_name == 'workflow_dispatch' &&
+        (github.ref == 'refs/heads/main' ||
+         github.ref == 'refs/heads/narumi/feat/workerd-agent-runtime'))
 
     steps:
       # Do not clean the live checkout or change its bind mounts before the backup.
