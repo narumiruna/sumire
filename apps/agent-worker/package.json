@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
     "build:dependencies": "npm run build --workspace @narumitw/sumire-progress",
     "prebuild": "npm run build:dependencies",
