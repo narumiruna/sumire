@@ -27,6 +27,7 @@ import type { Logger } from "../logging.js"
 import type { SceneStore } from "../scenes/store.js"
 import { scheduleCreation, scheduleDeletion, scheduleMutation } from "../schedules/schema.js"
 import { ScheduleStore } from "../schedules/store.js"
+import { type TelegramTransport, telegramWebhookPath } from "../telegram/transport.js"
 import type { ThreeProjectStore } from "../three-projects/store.js"
 import { accessTokenPattern, ChatAccess } from "./access.js"
 import { auditFilters } from "./audit-query.js"
@@ -66,6 +67,7 @@ interface AdminServices {
   mcp: McpAdmin
   runtime?: RuntimeConfigAdmin
   github?: GitHubAuth
+  telegram?: Pick<TelegramTransport, "status" | "change" | "receive">
   analysis?: IssueAnalysisRuntime
   logger?: Logger
   scenes?: SceneStore
@@ -257,6 +259,17 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
     if (stopping) throw new AdminError(503, "Server is stopping")
     if (url.origin !== config.origin || req.headers.host !== new URL(config.origin).host)
       throw new AdminError(400, "Invalid host")
+    if (url.pathname === telegramWebhookPath) {
+      if (!services.telegram || req.url !== telegramWebhookPath)
+        throw new AdminError(404, "Not found")
+      if (method !== "POST") throw new AdminError(405, "Method not allowed")
+      limited(`telegram:${req.socket.remoteAddress}`, 3600)
+      await services.telegram.receive(req.headers["x-telegram-bot-api-secret-token"], () =>
+        body(req, 1_048_576),
+      )
+      reply(res, 200, { ok: true })
+      return
+    }
     if (isPublicScene && method !== "GET") {
       res.setHeader("allow", "GET")
       throw new AdminError(405, "Method not allowed")
@@ -461,6 +474,20 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
       if (req.headers.origin !== config.origin || req.headers["x-csrf-token"] !== session.csrf)
         throw new AdminError(403, "Request verification failed")
       limited(`write:${owner}`, 60)
+    }
+    if (url.pathname === "/api/telegram/transport") {
+      if (!services.telegram) throw new AdminError(503, "Telegram transport unavailable")
+      if (url.search) throw new AdminError(400, "Unexpected query parameters")
+      if (method === "GET") reply(res, 200, services.telegram.status())
+      else if (method === "PUT") {
+        const transport = z.enum(["polling", "webhook"])
+        const { mode, expectedMode } = z
+          .strictObject({ mode: transport, expectedMode: transport })
+          .parse(await body(req, 1024))
+        assertCurrentSession()
+        reply(res, 200, await services.telegram.change(mode, expectedMode, session.actor))
+      } else throw new AdminError(405, "Method not allowed")
+      return
     }
     if (isAdminThreeScenePath(url.pathname)) {
       const scenes = services.scenes

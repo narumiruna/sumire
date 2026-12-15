@@ -6,7 +6,7 @@ import {
   ResetIcon,
 } from "@radix-ui/react-icons"
 import { Button, Callout, Flex, Heading, Text, TextField } from "@radix-ui/themes"
-import { useEffect, useState } from "react"
+import { useContext, useEffect, useState } from "react"
 import {
   Activity,
   type AuditEntry,
@@ -16,7 +16,7 @@ import {
 } from "./activity.js"
 import { ApiError, request } from "./api.js"
 import { type MessageKey, t } from "./i18n.js"
-import { SectionSelect as Select } from "./sections.js"
+import { SectionActive, SectionSelect as Select } from "./sections.js"
 import { Prose } from "./surfaces.js"
 
 class AuditFilterError extends Error {
@@ -58,6 +58,7 @@ export function AuditHistory({
   revision: number
   run(action: () => Promise<void>): Promise<void>
 }) {
+  const active = useContext(SectionActive)
   const [draft, setDraft] = useState(empty)
   const [custom, setCustom] = useState({ operation: false, outcome: false })
   const [query, setQuery] = useState({ filters: empty, offset: 0 })
@@ -65,9 +66,10 @@ export function AuditHistory({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<MessageKey>()
   const [retry, setRetry] = useState(0)
-  // Saved revisions and explicit retry requests must refresh this independent read-only query.
+  // Independent changes such as Telegram mode switches do not advance the policy revision.
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision and retry are refresh triggers.
   useEffect(() => {
+    if (!active) return
     let stopped = false
     setLoading(true)
     setError(undefined)
@@ -92,7 +94,7 @@ export function AuditHistory({
     return () => {
       stopped = true
     }
-  }, [query, revision, retry, run])
+  }, [active, query, revision, retry, run])
   return (
     <Flex direction="column" gap="3" className="settings-stack">
       <details className="audit-filter-disclosure">

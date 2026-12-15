@@ -1,23 +1,35 @@
 import { type RunnerHandle, run } from "@grammyjs/runner"
 import { type Bot, type BotError, GrammyError, HttpError } from "grammy"
 
+import type { Update } from "grammy/types"
 import type { Logger } from "../logging.js"
+import type { TelegramInbox } from "./inbox.js"
 
 const retryIntervalMs = 5_000
 const warningIntervalMs = 60_000
+
+export function allowedUpdates(channelImagesEnabled: boolean) {
+  return channelImagesEnabled
+    ? (["message", "callback_query", "channel_post"] as const)
+    : (["message", "callback_query"] as const)
+}
 
 export function runTelegramPolling(
   bot: Bot,
   logger: Logger,
   channelImagesEnabled = false,
+  inbox?: TelegramInbox,
 ): RunnerHandle {
   let failures = 0
   let lastWarningAt = 0
+  const duplicates = new WeakSet<Update>()
 
   return run(
     {
       init: () => bot.init(),
-      handleUpdate: bot.handleUpdate.bind(bot),
+      async handleUpdate(update: Update) {
+        if (!duplicates.has(update)) await bot.handleUpdate(update)
+      },
       errorHandler: (error: BotError) => bot.errorHandler(error),
       api: {
         async getUpdates(args, signal) {
@@ -25,7 +37,11 @@ export function runTelegramPolling(
           if (signal.aborted) throw new Error("Telegram polling stopped")
           try {
             const updates = await bot.api.getUpdates(args, signal)
-            if (failures > 0 && !signal.aborted) {
+            if (signal.aborted) throw new Error("Telegram polling stopped")
+            // Keep duplicates in the batch so the runner acknowledges their offsets too.
+            if (inbox && updates.length)
+              for (const update of inbox.recordPollBatch(updates)) duplicates.add(update)
+            if (failures > 0) {
               logger.info("Telegram polling recovered", {
                 "event.name": "telegram.polling.recovered",
                 failures,
@@ -61,9 +77,7 @@ export function runTelegramPolling(
     {
       runner: {
         fetch: {
-          allowed_updates: channelImagesEnabled
-            ? ["message", "callback_query", "channel_post"]
-            : ["message", "callback_query"],
+          allowed_updates: allowedUpdates(channelImagesEnabled),
         },
         // Avoid the runner's raw console output, which can expose bot tokens.
         silent: true,

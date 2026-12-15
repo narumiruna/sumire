@@ -85,6 +85,7 @@ export const operationNames = (): Record<string, string> => ({
   "settings.shared-policy": t("audit.sharedPolicy"),
   "chat.model.update": t("audit.chatModelChanged"),
   "chat.access.approve": t("audit.chatAccessApproved"),
+  "telegram.transport.change": t("audit.telegramModeChange"),
   "admin.login": t("audit.adminSignedIn"),
   "admin.logout": t("audit.adminSignedOut"),
   "admin.passkey.register": t("audit.passkeyRegistered"),

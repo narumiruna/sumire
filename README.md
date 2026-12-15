@@ -53,6 +53,8 @@ Production coding tools, including CodeMode calls, use disposable Gondolin micro
 
 See [WebUI setup, passkey login, permissions, and recovery](docs/webui.md). The backend defaults to loopback port `17465`, selected after checking `listenr`. Use `docker compose up -d --build`, then send `/admin` to get the local passkey setup URL. For remote access, set `SUMIRE_ORIGIN` and use an existing HTTPS reverse proxy. By default, `compose.yaml` publishes only loopback port `17465`, not port 443.
 
+Telegram uses **Polling** by default, even with `SUMIRE_ORIGIN` set. To use a public HTTPS endpoint, open [**Telegram**](docs/webui.md#telegram-update-delivery), select **Webhook**, and choose **Apply mode**. You can switch back without restarting Sumire.
+
 Set the bot model and thinking level once in **Providers & models**. Review **Tool permissions** (including MCP servers) and **Skills** before approving access. All approved, unpaused Telegram chats use these settings. Sessions, histories, workspaces, and MCP connections stay separate. The bot does not choose a model from credentials or old sessions.
 
 Use **Chats** to approve, pause, resume, or revoke access by Telegram ID. Alternatively, send `/allow` in a private chat or group to request access. The administrator opens the returned link, signs in with a Passkey, and explicitly approves the displayed chat. Confirming a paused chat resumes it. Localhost links must open on the Sumire host. The database controls chat access; environment allowlists do not grant access.

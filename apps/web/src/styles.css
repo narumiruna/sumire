@@ -498,6 +498,32 @@ pre {
   align-items: center;
   gap: 8px;
 }
+.telegram-status {
+  text-wrap: balance;
+}
+.telegram-modes {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+.telegram-modes .check {
+  align-items: flex-start;
+  min-height: 48px;
+  margin: 0;
+  padding-block: 8px;
+}
+.telegram-modes input {
+  flex: none;
+  margin: 4px 0 0;
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--forest);
+}
+.telegram-modes .check > span {
+  display: grid;
+  min-width: 0;
+}
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));

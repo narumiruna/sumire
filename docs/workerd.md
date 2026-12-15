@@ -1,6 +1,6 @@
 # workerd chat experiment and migration plan
 
-The experiment runs one Pi Durable `Harness` per synthetic Telegram chat in self-hosted [workerd](https://github.com/cloudflare/workerd). Use it to check whether a chat can resume work after its process dies, without another incoming message. The production bot still uses Node.js, polling and its existing SQLite files. The experiment does not start the bot, copy its data or change its configuration.
+The experiment runs one Pi Durable `Harness` per synthetic Telegram chat in self-hosted [workerd](https://github.com/cloudflare/workerd). Use it to check whether a chat can resume work after its process dies, without another incoming message. The production bot still uses Node.js, Telegram polling by default or an optional webhook, and its existing SQLite files. The experiment does not start the bot, copy its data or change its configuration.
 
 ## Run the experiment
 
@@ -52,7 +52,7 @@ The runner removes its own containers, volume and temporary files on normal comp
 
 Do not point a production bot at this fixture. A separate migration needs all of the following:
 
-1. **Transport and policy.** Keep Telegram polling, addressing, permissions, model selection and delivery in the bot. Replace the fixture client with an authenticated adapter. Recheck the current chat, tool and credential policy at execution, including after recovery. Keep Gondolin, stdio MCP, Chromium and native media processes on the host.
+1. **Transport and policy.** Keep Telegram update delivery, addressing, permissions, model selection and delivery in the bot. Replace the fixture client with an authenticated adapter. Recheck the current chat, tool and credential policy at execution, including after recovery. Keep Gondolin, stdio MCP, Chromium and native media processes on the host.
 2. **Session parity.** Verify main, reply and article routing, context, streaming, cancellation, scheduled work, CodeMode, attachments and pending delivery acknowledgements against the existing [bot contracts](../apps/bot/src/agent/durable/README.md). Test failures before and after external side effects. Never automatically repeat interrupted unsafe operations.
 3. **Data and rollback.** On staging, drain work and deliveries, back up consistent state and rehearse a per-chat migration with only one writer. Compare history, checkpoints and pending work. Rehearse restoring the matching image and backup before accepting new effects. Reconcile any later deliveries or mutations before rollback. Do not mount existing `session.sqlite` files as Durable Object storage.
 4. **Operator acceptance.** Validate Telegram delivery and actual model credentials on staging. Measure latency, memory, disk use and recovery under load before deciding whether to switch. The probe does not establish production readiness or performance improvements.

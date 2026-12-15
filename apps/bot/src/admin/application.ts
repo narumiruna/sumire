@@ -6,6 +6,7 @@ import type { ChatSessionRegistry } from "../agent/session-registry.js"
 import { IssueAnalysisRuntime } from "../issues/runtime.js"
 import type { Logger } from "../logging.js"
 import type { SceneStore } from "../scenes/store.js"
+import type { TelegramTransport } from "../telegram/transport.js"
 import type { ThreeProjectStore } from "../three-projects/store.js"
 import type { AdminConfig } from "./auth.js"
 import type { GitHubAuth } from "./github-auth.js"
@@ -56,6 +57,7 @@ interface AdminControl {
   mcp: McpAdmin
   runtime?: RuntimeConfigAdmin
   github?: GitHubAuth
+  telegram?: TelegramTransport
   logger?: Logger
   scenes?: SceneStore
   projects?: { store: ThreeProjectStore }
@@ -136,6 +138,7 @@ async function startOwnedAdmin(
     ...(control.runtime ? { runtime: control.runtime } : {}),
     ...(control.github ? { github: control.github } : {}),
     logger: control.logger,
+    telegram: control.telegram,
     scenes: control.scenes,
     projectStore: control.projects?.store,
     providers,

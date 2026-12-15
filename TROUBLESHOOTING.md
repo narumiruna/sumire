@@ -145,6 +145,12 @@ Count only `three.worker.summary` logs for worker attempts. For step counts use 
 
 Stop new writes on incorrect bindings, lost isolation, leaked data, incomplete screenshots or cleanup failures. Close affected public routes before reverting to code that cannot enforce current visibility. Restore a compatible bot, WebUI, guest images and schema together. The new scene database uses schema version 2; older binaries can refuse to open it. Preserve receipts, drafts, releases and Durable state. Do not replay tools or republish on recovery. Validate offline success, cancellation and existing public visibility before reopening ingress.
 
+## Telegram webhook failures
+
+Open **Telegram → Reload status** in the WebUI. If registration failed (`telegram.webhook.failed`) or a switch could not restore the old receiver (`telegram.transport.restore_failed`), correct [the HTTPS configuration](docs/webui.md#telegram-update-delivery) and apply the mode again. To restore service without ingress, select **Polling** and **Apply mode**.
+
+If **Webhook** is active but messages do not arrive, check public DNS, TLS and the proxy route for `POST /telegram/webhook`. Check status codes only. A 403 can mean the proxy stripped the secret header. A 404 can mean the receiver is inactive. A 503 can mean the inbox is full or intake is switching. For `telegram.inbox.failed`, check free disk space and access to the state volume. Never print request headers, bodies or bot tokens.
+
 ## Telegram polling failures
 
 | Symptom | Interpretation and next check |

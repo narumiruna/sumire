@@ -98,9 +98,6 @@ export async function startApplication(): Promise<void> {
         },
       )
       sessions = registry
-      adminServer = await startAdmin(settings.admin, control, piFactory, registry)
-      if (!piFactory.modelRuntime) throw new Error("Shared model runtime is unavailable")
-      github = startGithubMentionWorker(settings, logger, control, piFactory.modelRuntime)
       const telegram = createTelegramAgentBot(settings, registry, logger, {
         ...(documentConverter ? { documentConverter } : {}),
         channelImages,
@@ -110,6 +107,14 @@ export async function startApplication(): Promise<void> {
         runtime,
         recoverChats: () => piFactory.listChats(),
       })
+      adminServer = await startAdmin(
+        settings.admin,
+        { ...control, telegram: telegram.transport },
+        piFactory,
+        registry,
+      )
+      if (!piFactory.modelRuntime) throw new Error("Shared model runtime is unavailable")
+      github = startGithubMentionWorker(settings, logger, control, piFactory.modelRuntime)
 
       let closing: Promise<void> | undefined
       const drainRuntime = () =>

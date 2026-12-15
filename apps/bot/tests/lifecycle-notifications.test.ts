@@ -117,7 +117,7 @@ it("bounds lifecycle notifications to five seconds", async () => {
     expect(stop).toHaveBeenCalledOnce()
     await vi.advanceTimersByTimeAsync(5_000)
     await stopping
-    expect(timeout.mock.calls).toEqual([[5_000], [5_000]])
+    expect(timeout.mock.calls).toEqual([[10_000], [5_000], [5_000]])
     expect(logger.warn).toHaveBeenCalledTimes(2)
     expect(stop).toHaveBeenCalledOnce()
   } finally {
