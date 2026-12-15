@@ -1,5 +1,7 @@
 import { Buffer } from "node:buffer"
 import { randomUUID } from "node:crypto"
+import type { AgentSessionEventListener } from "@earendil-works/pi-coding-agent"
+import { PROGRESS_TOOL_NAME } from "@narumitw/sumire-progress"
 import { AdminError } from "../../admin/error.js"
 import type { SessionHandle } from "../session-registry.js"
 import {
@@ -142,6 +144,25 @@ export function createSessionHandler(owner: Owner) {
         detach()
       }
     }
+    // The registry needs activity and progress, not transcript entries. A single
+    // supported image can exceed the frame limit in a message or tool result.
+    const sendEvent: AgentSessionEventListener = (event) => {
+      switch (event.type) {
+        case "agent_start":
+        case "turn_start":
+          return send({ type: "event", event })
+        case "tool_execution_start":
+          return send({ type: "event", event: { ...event, args: undefined } })
+        case "tool_execution_end":
+          return send({
+            type: "event",
+            event:
+              event.toolName === PROGRESS_TOOL_NAME && !event.isError
+                ? event
+                : { ...event, result: undefined },
+          })
+      }
+    }
     const gate = (
       frame: { type: "wait" } | Omit<Extract<SessionFrame, { type: "deliver" }>, "id">,
     ) =>
@@ -184,7 +205,7 @@ export function createSessionHandler(owner: Owner) {
         }
         case "prompt": {
           const observe = () => {
-            unsubscribe = handle.subscribe((event) => send({ type: "event", event }))
+            unsubscribe = handle.subscribe(sendEvent)
           }
           // Don't duplicate the preceding prompt's events while the admission
           // gate is still waiting on that prompt's final checkpoint capture.
@@ -212,7 +233,7 @@ export function createSessionHandler(owner: Owner) {
             sceneActor: call.sceneActor,
             projectAdmission: call.projectAdmission,
             onAccepted: () => send({ type: "accepted" }),
-            onEvent: (event) => send({ type: "event", event }),
+            onEvent: sendEvent,
           })
         case "appendPassiveContext": {
           if (!call.observe)

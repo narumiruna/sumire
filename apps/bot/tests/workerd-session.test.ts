@@ -138,6 +138,70 @@ describe("workerd session bridge", () => {
     }
   })
 
+  it.each(["prompt", "steerPending"] as const)(
+    "keeps %s connected when the input image exceeds the event frame limit",
+    async (method) => {
+      const owner = fixture()
+      const image = {
+        type: "image" as const,
+        mimeType: "image/jpeg",
+        data: Buffer.alloc(8_000_000).toString("base64"),
+      }
+      const observe = vi.fn()
+      const message = { role: "user" as const, content: [image], timestamp: 1 }
+      const steerPending: NonNullable<SessionHandle["steerPending"]> = async (
+        _id,
+        _text,
+        _delivery,
+        options,
+      ) => {
+        expect(options.images).toEqual([image])
+        options.onEvent?.({ type: "message_end", message })
+        options.onEvent?.({ type: "turn_start" })
+        return answer
+      }
+      owner.prompt.mockImplementation(async (_text, options) => {
+        expect(options?.images).toEqual([image])
+        owner.emit({ type: "message_end", message })
+        owner.emit({ type: "turn_start" })
+        return answer
+      })
+      const remote = await createRemoteSession(bridge({ ...owner, steerPending }).post)
+      const images = [image]
+      remote.subscribe(observe)
+      const result =
+        method === "prompt"
+          ? remote.prompt("photo", { images, delivery })
+          : remote.steerPending?.(15, "correction", delivery, { images, onEvent: observe })
+      await expect(result).resolves.toEqual(answer)
+      expect(observe).toHaveBeenCalledExactlyOnceWith({ type: "turn_start" })
+      expect(owner.abort).not.toHaveBeenCalled()
+    },
+  )
+
+  it("keeps tool activity without echoing tool arguments or image results", async () => {
+    const owner = fixture()
+    const remote = await createRemoteSession(bridge(owner).post)
+    const observe = vi.fn()
+    remote.subscribe(observe)
+    const tool = { toolCallId: "read", toolName: "read_image" }
+    owner.prompt.mockImplementation(async () => {
+      owner.emit({ type: "tool_execution_start", ...tool, args: { id: "attachment" } })
+      owner.emit({
+        type: "tool_execution_end",
+        ...tool,
+        isError: false,
+        result: { content: [{ type: "image", mimeType: "image/png", data: "YQ==" }] },
+      })
+      return answer
+    })
+    await expect(remote.prompt("read")).resolves.toEqual(answer)
+    expect(observe.mock.calls).toEqual([
+      [{ type: "tool_execution_start", ...tool }],
+      [{ type: "tool_execution_end", ...tool, isError: false }],
+    ])
+  })
+
   it("propagates failed app gates and allows concurrent recovery deliveries with reentrant acknowledgements", async () => {
     const owner = fixture()
     const post = vi.fn(bridge(owner).post)

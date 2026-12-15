@@ -365,7 +365,13 @@ async function interrupt(revoke: boolean) {
 async function routing() {
   const original = sessions.get(group)?.sessionId
   assert.ok(original)
-  await submit(group, 80, "article-answer", { routing: "article" })
+  // The encoded input exceeds one session event frame. Only the provider needs it.
+  const data = Buffer.alloc(settings.botImageMaxBytes).toString("base64")
+  await submit(group, 80, "article-answer", {
+    routing: "article",
+    images: [{ type: "image", data, mimeType: "image/png" }],
+  })
+  assert.ok(prompts.at(-1)?.includes(data), "The provider did not receive the full image")
   assert.doesNotMatch(prompts.at(-1) ?? "", /seed-answer|main-only|branch-only/)
   const inspected = await registry.inspectDurable(
     group,
