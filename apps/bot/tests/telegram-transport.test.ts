@@ -198,6 +198,44 @@ it("acknowledges durably before middleware, limits concurrency and asks Telegram
   }
 })
 
+it("waits for all active webhook handlers on shutdown but leaves queued updates for restart", async () => {
+  const store = approvedStore([])
+  const { transport, secret, handle, logger } = testTransport(store)
+  await transport.start()
+  await transport.change("webhook", "polling", "7")
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const events: string[] = []
+  handle
+    .mockImplementationOnce(async () => {
+      await pending
+      events.push("delivery recorded")
+    })
+    .mockRejectedValueOnce(new Error("handler failed"))
+  await transport.receive(secret(), async () => update(1))
+  await transport.receive(secret(), async () => update(2))
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  expect(handle).toHaveBeenCalledTimes(2)
+  expect(logger.error).toHaveBeenCalledOnce()
+  await transport.receive(secret(), async () => update(3))
+  const lifetime = transport.wait().then(() => events.push("ended"))
+  const stopping = transport.stop().then(() => events.push("stopped"))
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(events).toEqual([])
+  } finally {
+    release()
+    await Promise.all([stopping, lifetime])
+  }
+  expect(events[0]).toBe("delivery recorded")
+  expect(handle).toHaveBeenCalledTimes(2)
+  expect(
+    store.db.prepare("SELECT update_id FROM telegram_updates WHERE payload IS NOT NULL").all(),
+  ).toEqual([{ update_id: 3 }])
+})
+
 it("propagates fatal runner errors to the application even after a switch", async () => {
   const { transport, poll } = testTransport(approvedStore([]))
   await transport.start()

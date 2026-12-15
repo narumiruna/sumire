@@ -189,12 +189,13 @@ export class TelegramTransport {
   async stop() {
     this.#stopping = true
     this.#secret = undefined
-    this.#inbox.stop()
+    const drained = this.#inbox.stop()
     const runner = this.#runner
     this.#runner = undefined
     try {
       await Promise.all([this.#transition?.catch(() => {}), runner?.stop()])
     } finally {
+      await drained
       this.#finish()
     }
   }

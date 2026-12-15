@@ -15,7 +15,7 @@ const retention = 25 * 60 * 60_000
 
 /** A receipt covers both transports: Telegram can resend the last poll batch after a switch. */
 export class TelegramInbox {
-  #running = 0
+  readonly #running = new Set<Promise<void>>()
   #stopped = false
   #scheduled = false
 
@@ -91,9 +91,8 @@ export class TelegramInbox {
     this.#scheduled = true
     setImmediate(() => {
       this.#scheduled = false
-      if (this.#stopped) return
       try {
-        while (this.#running < 16) {
+        while (!this.#stopped && this.#running.size < 16) {
           const next = this.db
             .prepare(`SELECT id, payload FROM telegram_updates
             WHERE bot_id=? AND payload IS NOT NULL ORDER BY id LIMIT 1`)
@@ -104,10 +103,17 @@ export class TelegramInbox {
           this.db
             .prepare("UPDATE telegram_updates SET payload=NULL, received=? WHERE id=?")
             .run(Date.now(), Number(next.id))
-          this.#running++
-          void this.dispatch(update).catch(() => {
-            this.logger.error("Telegram update failed", { "event.name": "telegram.update.failed" })
-          })
+          const task = this.dispatch(update)
+            .catch(() => {
+              this.logger.error("Telegram update failed", {
+                "event.name": "telegram.update.failed",
+              })
+            })
+            .finally(() => {
+              this.#running.delete(task)
+              this.resume()
+            })
+          this.#running.add(task)
         }
       } catch {
         this.logger.error("Could not read the Telegram inbox", {
@@ -123,13 +129,11 @@ export class TelegramInbox {
     } catch (error) {
       if (!(error instanceof BotError)) throw error
       await this.bot.errorHandler(error)
-    } finally {
-      this.#running--
-      this.resume()
     }
   }
 
-  stop() {
+  async stop() {
     this.#stopped = true
+    await Promise.allSettled(this.#running)
   }
 }
