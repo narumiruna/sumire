@@ -161,7 +161,7 @@ The first full run found three dependent failures: private related-media collect
 
 These results predate the session-routing implementation. They are not its release gates.
 
-Run from the repository root with Node.js 26 or newer:
+Run from the repository root with Node.js 26.15.1 or newer:
 
 ```sh
 npm test --workspace @narumitw/sumire -- tests/pi-session-factory.test.ts tests/session-registry.test.ts tests/durable-runtime.test.ts tests/durable-delivery.test.ts tests/durable-startup-policy.test.ts tests/durable-inspection-lifecycle.test.ts tests/native-codemode-runtime.test.ts

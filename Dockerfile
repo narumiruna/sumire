@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Match the libcurl release pinned by impers 0.1.6; verify each platform's archive.
-FROM node:26-bookworm-slim AS curl-impersonate
+FROM node:26.15.1-bookworm-slim AS curl-impersonate
 
 ARG TARGETARCH
 RUN rm -f /etc/apt/apt.conf.d/docker-clean
@@ -12,7 +12,7 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
 RUN --mount=type=bind,source=scripts/install-curl-impersonate.sh,target=/tmp/install-curl-impersonate.sh \
     sh /tmp/install-curl-impersonate.sh
 
-FROM node:26-bookworm-slim AS dependencies
+FROM node:26.15.1-bookworm-slim AS dependencies
 
 WORKDIR /build
 
@@ -143,7 +143,7 @@ RUN --mount=type=cache,target=/root/.npm \
     npm prune --omit=dev --workspace @narumitw/sumire --include-workspace-root=false --no-audit --no-fund
 
 # Assemble the same application tree for CI import checks and the final image.
-FROM node:26-bookworm-slim AS runtime-application
+FROM node:26.15.1-bookworm-slim AS runtime-application
 
 WORKDIR /app
 ENV NODE_ENV=production
@@ -170,7 +170,7 @@ RUN case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1
 COPY apps/bot/resources/gondolin/normalize-kernel.mjs apps/bot/resources/gondolin/
 RUN node apps/bot/resources/gondolin/normalize-kernel.mjs /gondolin-guest
 
-FROM node:26-bookworm-slim AS audio-dependencies
+FROM node:26.15.1-bookworm-slim AS audio-dependencies
 
 ARG TARGETARCH
 # Docker's default apt hook deletes downloaded packages, defeating the cache mount.
@@ -192,7 +192,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 # Use the npm-ci installation, including its locked browser revisions and headless shell.
 RUN node node_modules/playwright/cli.js install chromium
 
-FROM node:26-bookworm-slim AS runtime-dependencies
+FROM node:26.15.1-bookworm-slim AS runtime-dependencies
 
 ARG TARGETARCH
 RUN rm -f /etc/apt/apt.conf.d/docker-clean
@@ -209,7 +209,7 @@ RUN --mount=type=bind,from=dependencies,source=/build/node_modules,target=/build
     node /build/node_modules/playwright/cli.js install-deps chromium
 
 # Vite must use the Alpine/musl bindings of the versions from the root npm lock.
-FROM node:26-alpine3.23 AS three-build-dependencies
+FROM node:26.15.1-alpine3.24 AS three-build-dependencies
 WORKDIR /three-build
 COPY package-lock.json /sumire-lock.json
 COPY packages/three-projects/resources/build-dependency-lock.mjs /lock.mjs

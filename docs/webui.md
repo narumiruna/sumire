@@ -536,7 +536,7 @@ Older upgrades can also affect administrator login. Schema v2 retired Telegram l
 
 ## Development and verification
 
-Use Node.js 26 or newer from the repository root:
+Use Node.js 26.15.1 or newer from the repository root:
 
 ```sh
 npm ci

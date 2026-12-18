@@ -45,7 +45,7 @@ Available now:
 
 ## Requirements
 
-- Node.js 26 or newer
+- Node.js 26.15.1 or newer
 - Linux x86_64 with glibc for the production AnyDoc native adapter
 - Telegram bot token
 - For model requests: a bot model selected in the WebUI and provider credentials configured there or already available to Pi
