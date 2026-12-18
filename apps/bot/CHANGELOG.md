@@ -1,5 +1,25 @@
 # @narumitw/sumire
 
+## 0.26.0
+
+### Minor Changes
+
+- 30f59e9: Enable Three.js projects in approved Telegram groups and supergroups. Group members can see previews, but only the creator can update, publish, or withdraw a project in its original chat and topic. Replies to linked follow-ups retain the same project URL. Review existing `build_three_project` grants before upgrading because they now include approved groups.
+- 19379c0: Open a public Live Canvas before drawing in Telegram chats with all four scene tools enabled. Anyone with the link can watch updates without signing in. Creators can withdraw the canvas separately from the full interactive project, which still requires explicit publication approval. Improve offline preview capture and add diagnostics for delivery, rendering, cleanup and publication.
+- 41094b0: Use `SUMIRE_ORIGIN` for the WebUI, JSON scene links, and interactive Three.js project subdomains. Before deploying, rename `ADMIN_ORIGIN` to `SUMIRE_ORIGIN`. The separate `THREE_PROJECTS_BASE_DOMAIN` setting is no longer used. Configure wildcard DNS and TLS under the Sumire hostname before publishing projects.
+- 14eb054: Switch Telegram between default long polling and an authenticated HTTPS webhook in the WebUI without restarting Sumire. Save the mode per bot, queue webhook updates before acknowledging them, and suppress duplicate deliveries across mode changes.
+
+### Patch Changes
+
+- 059c686: Refresh the admin sign-in and passkey registration screens with a responsive garden illustration. Place first-time setup instructions below the sign-in button and move the language selector to the upper right.
+- 7460352: Extend the sign-in page's garden theme to the admin workspace, Issues MCP consent page, and public 3D viewer controls. Keep scene content and access decisions unchanged.
+- 463c9ee: Use the ivory flower on a deep green background for the admin favicon, navigation, sign-in, and passkey registration screens.
+- 520cd8c: Keep the original 3D scene available when its creator replies to a later answer or an interrupted progress message in the same Telegram reply chain.
+- 673e8a6: Upgrade the Node.js runtime to 26.15.1 to fix CVE-2026-143945 in `JSON.parse()`. Local development now requires Node.js 26.15.1 or newer.
+- 781e39f: Update the WebSocket, selector parsing, and file matching dependencies to fix security advisories without downgrading Pi. Match the bundled libcurl-impersonate library to impers 0.1.6 and refresh the Polymarket tool catalog for SDK 0.23.0.
+- 09068d0: Queue separate questions in private chats and send corrections to the task whose progress message you reply to. Deliver late corrections separately without duplicating a shared answer.
+- e4dd9fc: Reduce repeated rendering during Three.js previews and report the stage of a timeout. Creators can retry a failed first build by replying to its answer in the same chat and topic. Publishing still requires confirmation.
+
 ## 0.25.0
 
 ### Minor Changes
