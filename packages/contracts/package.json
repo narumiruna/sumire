@@ -5,7 +5,7 @@
   "description": "Shared Sumire management API data contracts",
   "type": "module",
   "engines": {
-    "node": ">=26"
+    "node": ">=26.15.1"
   },
   "exports": {
     ".": {

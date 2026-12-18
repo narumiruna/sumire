@@ -31,9 +31,7 @@ describe("container application packaging", () => {
     )
     const build = dockerfile.split("FROM dependencies AS build\n")[1]?.split("\nFROM ")[0]
     expect(build).toContain("COPY --from=compiled-packages /packages /build/packages")
-    const application = dockerfile
-      .split("FROM node:26-bookworm-slim AS runtime-application\n")[1]
-      ?.split("\nFROM ")[0]
+    const application = dockerfile.split(" AS runtime-application\n")[1]?.split("\nFROM ")[0]
     expect(application).toContain("COPY --from=compiled-packages /packages /app/packages")
     const admin = dockerfile.split("FROM dependencies AS admin-build\n")[1]?.split("\nFROM ")[0]
     expect(admin?.match(/^COPY --from=.+$/gm)).toEqual([
@@ -45,9 +43,7 @@ describe("container application packaging", () => {
 
   it("checks a complete production application and copies that artifact into the final image", async () => {
     const dockerfile = await readFile(dockerfileUrl, "utf8")
-    const application = dockerfile
-      .split("FROM node:26-bookworm-slim AS runtime-application\n")[1]
-      ?.split("\nFROM ")[0]
+    const application = dockerfile.split(" AS runtime-application\n")[1]?.split("\nFROM ")[0]
     expect(application).toBeDefined()
     for (const directory of ["node_modules", "apps/bot", "packages"])
       expect(application).toContain(
@@ -86,9 +82,7 @@ describe("container application packaging", () => {
 
   it("installs GitHub CLI in the runtime and checks tools offline as the bot user", async () => {
     const dockerfile = await readFile(dockerfileUrl, "utf8")
-    const dependencies = dockerfile
-      .split("FROM node:26-bookworm-slim AS runtime-dependencies\n")[1]
-      ?.split("\nFROM ")[0]
+    const dependencies = dockerfile.split(" AS runtime-dependencies\n")[1]?.split("\nFROM ")[0]
     expect(dependencies).toMatch(/apt-get install[^\n]*\bgh\b/)
 
     const runtime = dockerfile.split("FROM runtime-dependencies AS runtime\n")[1]
@@ -100,9 +94,7 @@ describe("container application packaging", () => {
 
   it("installs YouTube JavaScript dependencies and checks them offline as the bot user", async () => {
     const dockerfile = await readFile(dockerfileUrl, "utf8")
-    const audio = dockerfile
-      .split("FROM node:26-bookworm-slim AS audio-dependencies\n")[1]
-      ?.split("\nFROM ")[0]
+    const audio = dockerfile.split(" AS audio-dependencies\n")[1]?.split("\nFROM ")[0]
     expect(audio).toContain('"yt-dlp[default,deno]==')
 
     const runtimeUser = dockerfile.split("\nUSER app\n")[1]
@@ -123,9 +115,7 @@ describe("container application packaging", () => {
     const dockerfile = await readFile(dockerfileUrl, "utf8")
     expect(dockerfile).not.toMatch(/pip install[^\n]*(?:torch|openai-whisper)/)
     expect(dockerfile).toContain('"yt-dlp[default,deno]==2026.8.19"')
-    const dependencies = dockerfile
-      .split("FROM node:26-bookworm-slim AS runtime-dependencies\n")[1]
-      ?.split("\nFROM ")[0]
+    const dependencies = dockerfile.split(" AS runtime-dependencies\n")[1]?.split("\nFROM ")[0]
     expect(dependencies).toMatch(/apt-get install[^\n]*\bpython3\b[^\n]*\bffmpeg\b/)
     const compose = await readFile(new URL("../../../compose.yaml", import.meta.url), "utf8")
     expect(compose).toContain("- transformers-cache:/app/.cache/transformers")

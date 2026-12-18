@@ -4,7 +4,7 @@ The experiment runs one Pi Durable `Harness` per synthetic Telegram chat in self
 
 ## Run the experiment
 
-Use Node.js 26 or newer and Docker with Compose, Linux containers and a local engine that can mount the system temporary directory. From the repository root:
+Use Node.js 26.15.1 or newer and Docker with Compose, Linux containers and a local engine that can mount the system temporary directory. From the repository root:
 
 ```sh
 npm ci

@@ -15,7 +15,7 @@ Monorepo for the Sumire Telegram AI bot and shared URL-loading packages.
 | [`packages/login`](packages/login/README.md) | Pi OAuth login client and extension. |
 | [`packages/imagegen`](packages/imagegen/README.md) | Experimental bounded Codex image generation client with bot-owned Telegram delivery. |
 | [`packages/progress`](packages/progress/README.md) | Pi package for branch-aware structured progress state. |
-| [`packages/pi-polymarket`](packages/pi-polymarket/README.md) | Pi tools for official Polymarket client queries and host-authorized trading. Requires Node.js 26 or newer. |
+| [`packages/pi-polymarket`](packages/pi-polymarket/README.md) | Pi tools for official Polymarket client queries and host-authorized trading. Requires Node.js 26.15.1 or newer. |
 | [`packages/url-reader`](packages/url-reader/README.md) | Source-aware URL reading library and CLI. |
 | [`packages/pi-url-reader`](packages/pi-url-reader/README.md) | Pi URL-reading tool and bundled skill, backed by `url-reader`. |
 
@@ -85,7 +85,7 @@ The [former implementation plans](https://github.com/narumiruna/sumire/tree/e116
 
 ## Node workspaces
 
-Use Node.js 26 or newer for local commands. CI, release workflows, and Docker images use Node.js 26.
+Use Node.js 26.15.1 or newer for local commands. CI and release workflows use Node.js 26.x starting at 26.15.1. Docker images use Node.js 26.15.1. Earlier 26.x releases are vulnerable to [CVE-2026-143945](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability).
 
 The root `package.json` manages the `apps/*` and `packages/*` npm workspaces. Use the root `package-lock.json` for all workspaces; CI rejects workspace lockfiles and a root `npm-shrinkwrap.json`. GitHub CI, container publishing, and deployment target `apps/bot`.
 

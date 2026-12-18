@@ -5,7 +5,7 @@
   "description": "Shared Sumire policy schemas and pure authorization rules",
   "type": "module",
   "engines": {
-    "node": ">=26"
+    "node": ">=26.15.1"
   },
   "exports": {
     ".": {

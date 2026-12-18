@@ -5,9 +5,10 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 const root = fileURLToPath(new URL("../../..", import.meta.url))
+const minimumVersion = "26.15.1"
 
 describe("Node.js runtime baseline", () => {
-  it("requires Node.js 26 in the root and every workspace", async () => {
+  it("requires a patched Node.js version in the root and every workspace", async () => {
     const manifests = ["package.json"]
     for (const parent of ["apps", "packages"]) {
       const entries = await readdir(path.join(root, parent), { withFileTypes: true })
@@ -23,23 +24,31 @@ describe("Node.js runtime baseline", () => {
     }
     for (const manifest of manifests) {
       const json = JSON.parse(await readFile(path.join(root, manifest), "utf8"))
-      expect(json.engines.node, manifest).toBe(">=26")
+      expect(json.engines.node, manifest).toBe(`>=${minimumVersion}`)
     }
-    expect(Number(process.versions.node.split(".")[0])).toBeGreaterThanOrEqual(26)
+    const comparison = process.versions.node.localeCompare(minimumVersion, "en", { numeric: true })
+    expect(comparison).toBeGreaterThanOrEqual(0)
   })
 
-  it("uses Node.js 26 in CI and release workflows", async () => {
-    for (const file of ["ci.yml", "publish.yml"]) {
+  it("requires patched Node.js 26 releases in every workflow", async () => {
+    for (const file of ["ci.yml", "e2e.yml", "publish.yml"]) {
       const workflow = await readFile(path.join(root, ".github/workflows", file), "utf8")
-      expect(workflow).toMatch(/node-version: 26\b/)
+      const setups = workflow.match(/uses: actions\/setup-node@/g) ?? []
+      expect(setups.length, file).toBeGreaterThan(0)
+      expect(workflow.match(/node-version: \S+/g), file).toEqual(
+        setups.map(() => `node-version: ^${minimumVersion}`),
+      )
     }
   })
 
-  it("uses Node.js 26 for every Node-based Docker stage", async () => {
+  it("uses the patched Node.js images for Docker builds and the agent host", async () => {
     const dockerfile = await readFile(path.join(root, "Dockerfile"), "utf8")
     const images = [...dockerfile.matchAll(/^FROM (node:\S+)/gm)].map((match) => match[1])
     expect(images).toHaveLength(6)
-    expect(images.filter((image) => image === "node:26-bookworm-slim")).toHaveLength(5)
-    expect(images.filter((image) => image === "node:26-alpine3.23")).toHaveLength(1)
+    const debian = `node:${minimumVersion}-bookworm-slim`
+    expect(images.filter((image) => image === debian)).toHaveLength(5)
+    expect(images).toContain(`node:${minimumVersion}-alpine3.24`)
+    const compose = await readFile(path.join(root, "apps/agent-worker/compose.yaml"), "utf8")
+    expect(compose).toContain(`image: ${debian}@sha256:`)
   })
 })

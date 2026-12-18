@@ -35,7 +35,7 @@ Failed or cancelled scripts do not commit store writes. Completed tool side effe
 
 ## Local verification
 
-Run from the repository root with Node.js 26 or newer. Use disposable storage; do not point tests at runtime volumes.
+Run from the repository root with Node.js 26.15.1 or newer. Use disposable storage; do not point tests at runtime volumes.
 
 1. Install serially with `npm ci`. Do not install dependencies while tests run.
 2. Run the focused contracts and recovery tests:
