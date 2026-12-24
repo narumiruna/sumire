@@ -9,7 +9,7 @@ The bot snapshots only `index.html`, `src/`, and optional `public/` from the sel
 
 - **QEMU:** The bot image includes two local Gondolin images. Each phase gets a fresh offline guest and a read-only input mount. The guest is destroyed before the next phase.
 - **Native:** The `three-native` Compose profile runs `three-worker` without external networking, bot credentials, workspace mounts or publication storage. The only shared mount between the bot and worker is the socket volume, read-only in the bot at `/run/sumire-three`. Bounded snapshots and results pass over that Unix socket. No Docker API access is needed. If the worker is unavailable, builds fail instead of executing in the bot.
-- The native service has a read-only root, a 256 MiB temporary filesystem, a quota of two CPUs, a 1536 MiB memory limit and a 256-task limit. Each phase starts with a fresh directory and PID namespace. Disconnecting cancels the process tree. The next phase waits for cleanup. The Docker host must permit unprivileged user namespaces under the supplied seccomp profile. Chromium sandboxing also needs `SYS_CHROOT` in the bounding set. Do not disable the sandbox to work around a launch failure. This is container isolation, not a new VM per phase.
+- The native service has a read-only root, a 256 MiB temporary filesystem, a quota of two CPUs, a 1536 MiB memory limit and a 256-task limit. Each phase starts with a fresh directory and PID namespace. Disconnecting cancels the process tree. The next phase waits for cleanup. The Docker host must permit unprivileged user namespaces under the supplied seccomp profile. The worker drops all default Docker capabilities except `SYS_CHROOT`. Chromium's namespace sandbox needs it in the bounding set. The worker runs as a non-root user with no effective capabilities. Do not disable the sandbox to work around a launch failure. This is container isolation, not a new VM per phase.
 
 ## Frame checks
 
@@ -45,7 +45,11 @@ docker build --target runtime-native -t sumire:check-three-client .
   set -eu
   socket=$(docker volume create)
   worker=$(docker run -d --rm --init --network none --read-only \
-    --cap-drop ALL --cap-add SYS_CHROOT --security-opt no-new-privileges:true \
+    --cap-drop AUDIT_WRITE --cap-drop CHOWN --cap-drop DAC_OVERRIDE \
+    --cap-drop FOWNER --cap-drop FSETID --cap-drop KILL \
+    --cap-drop MKNOD --cap-drop NET_BIND_SERVICE --cap-drop NET_RAW \
+    --cap-drop SETFCAP --cap-drop SETGID --cap-drop SETPCAP --cap-drop SETUID \
+    --security-opt no-new-privileges:true \
     --security-opt seccomp=./apps/bot/resources/chromium/seccomp-profile.json \
     --cpus 2 --memory 1536m --pids-limit 256 --tmpfs /tmp:rw,nosuid,nodev,size=256m \
     -v "$socket:/run/sumire-three" sumire:check-three-worker)

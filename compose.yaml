@@ -51,8 +51,21 @@ services:
       target: three-native-worker
     image: sumire:three-native-worker
     read_only: true
-    cap_drop: [ALL]
-    cap_add: [SYS_CHROOT]
+    # Drop all Docker defaults except SYS_CHROOT, needed by the Chromium namespace sandbox.
+    cap_drop:
+      - AUDIT_WRITE
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - FSETID
+      - KILL
+      - MKNOD
+      - NET_BIND_SERVICE
+      - NET_RAW
+      - SETFCAP
+      - SETGID
+      - SETPCAP
+      - SETUID
     security_opt:
       - no-new-privileges:true
       - seccomp=./apps/bot/resources/chromium/seccomp-profile.json

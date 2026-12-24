@@ -35,6 +35,23 @@ it("recreates the container with the current policy and waits for health before 
   expect(worker).toContain("profiles: [three-native]")
   expect(worker).toContain("network_mode: none")
   expect(worker).toContain("read_only: true")
+  expect(worker).toContain("no-new-privileges:true")
+  expect(worker).toContain("seccomp=./apps/bot/resources/chromium/seccomp-profile.json")
+  expect(worker?.match(/^ {6}- [A-Z_]+$/gm)?.map((line) => line.trim().slice(2))).toEqual([
+    "AUDIT_WRITE",
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "FOWNER",
+    "FSETID",
+    "KILL",
+    "MKNOD",
+    "NET_BIND_SERVICE",
+    "NET_RAW",
+    "SETFCAP",
+    "SETGID",
+    "SETPCAP",
+    "SETUID",
+  ])
   expect(worker).toContain("mem_limit: 1536m")
   expect(worker).toContain("cpus: 2")
   expect(worker).toContain("pids_limit: 256")
