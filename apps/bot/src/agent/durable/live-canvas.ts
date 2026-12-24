@@ -126,7 +126,7 @@ export function liveCanvas(
         binding.sceneId = id
         if (!request.sceneIds?.includes(id))
           request.sceneIds = [...(request.sceneIds ?? []), id].slice(0, 2)
-        return current
+        return { id, url: threeSceneUrl(origin, id), revision: current.revision }
       }, context)
       log("receipt", record ? "delivered" : "cancelled")
       return record

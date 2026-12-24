@@ -6,6 +6,7 @@ import { expect, it, vi } from "vitest"
 import {
   buildProjectTool,
   openCanvasTool,
+  readProjectTool,
   threejsSkillsPath,
   unpublishSceneTool,
 } from "../src/index.js"
@@ -13,8 +14,9 @@ import {
 const api = { callId: "fixture" } as ToolExecutionApi
 const limits = { sourceBytes: 128 * 1024 * 1024, files: 384 }
 
-it("registers only the three model-driven, non-replayable operations", async () => {
-  const open = vi.fn(async () => "delivered" as const)
+it("registers the three model-driven, non-replayable mutations", async () => {
+  const canvas = { canvasId: "scene", url: "https://example.org/three/scene", canvasRevision: 1 }
+  const open = vi.fn(async () => canvas)
   const build = vi.fn(async () => ({ revision: 1 }))
   const unpublish = vi.fn(async () => ({ id: "scene", url: "https://example.org/three/scene" }))
   const tools = [
@@ -36,7 +38,12 @@ it("registers only the three model-driven, non-replayable operations", async () 
     })
     expect((await tool.execute({ owner: "untrusted" }, api, context)).isError).toBe(true)
   }
-  expect((await tools[0].execute({}, api, context)).isError).toBeFalsy()
+  const opened = await tools[0].execute({}, api, context)
+  expect(opened.isError).toBeFalsy()
+  expect(opened.details).toEqual({ ...canvas, delivered: true, status: "published" })
+  expect(opened.output?.[0]).toMatchObject({
+    text: expect.stringContaining(JSON.stringify(opened.details)),
+  })
   expect(open).toHaveBeenCalledExactlyOnceWith(api, context)
   const result = await tools[1].execute({ path: "scene" }, api, context)
   expect(JSON.stringify(result.output)).toContain("published on the original public canvas")
@@ -50,6 +57,41 @@ it("registers only the three model-driven, non-replayable operations", async () 
   const withdrawal = await tools[2].execute({}, api, context)
   expect(JSON.stringify(withdrawal.output)).toContain("unpublished")
   expect(unpublish).toHaveBeenCalledExactlyOnceWith(undefined, api, context)
+})
+
+it("returns model-visible project data and rejects target overrides before calling the host", async () => {
+  const details = {
+    canvasId: "scene",
+    revision: 4,
+    stage: "final",
+    projectPath: "demo",
+    tree: "source",
+    file: { path: "index.html", content: "<main>Scene</main>" },
+  } as const
+  const read = vi.fn(async () => details)
+  const tool = readProjectTool(read)
+  expect(tool).toMatchObject({
+    name: "threejs_read_project",
+    callers: ["model"],
+    executionMode: "sequential",
+    replay: "safe",
+    parameters: { additionalProperties: false },
+  })
+  for (const args of [
+    { canvasId: "b" },
+    { url: "https://example.org" },
+    { revision: 0 },
+    { offset: -1 },
+    { path: "" },
+    { tree: "workspace" },
+  ])
+    expect((await tool.execute(args, api, context)).isError).toBe(true)
+  expect(read).not.toHaveBeenCalled()
+  const input = { tree: "source", revision: 4, path: "index.html" }
+  const result = await tool.execute(input, api, context)
+  expect(read).toHaveBeenCalledExactlyOnceWith(input, api, context)
+  expect(result.details).toEqual(details)
+  expect(result.output).toEqual([{ type: "text", text: JSON.stringify(details) }])
 })
 
 it("distinguishes live delivery from a local build or standalone preview", () => {

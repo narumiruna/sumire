@@ -359,6 +359,12 @@ Before upgrading, [stop writes and back up project state](#project-recovery). Re
 3. In **Tool permissions → Three.js scenes**, grant `threejs_open_canvas`, `threejs_build_project` and `threejs_unpublish_scene` only if every approved user may publish immediately. This includes files in `public/` even if the project never requests them. Article runs, schedules and CodeMode cannot invoke these tools.
 4. In [**Skills**](#skills), select `create-threejs-project` for on-demand creation and editing guidance. Review file access separately: Pi uses the `read` tool to load the instructions. Its permission is `read` on QEMU and `native_read` on native. Grant native access only to [trusted chats](#trust-boundary). Use **Review and save changes** and confirm **Save changes**. The skill neither grants nor revokes publication rights.
 
+**Optional project reads:** Enable `threejs_read_project` separately in **Tool permissions → Three.js scenes**. It is off by default. Only the creator in the original chat and topic can read a project on a public canvas through this tool. A pasted URL does not select a project. Reads do not require a publication grant or grant workspace access.
+
+When enabled, new live builds save the original `index.html`, code under `src/` and the relative project path in the private project database. Snapshots include unused code but not assets. Code must be UTF-8 text without NUL bytes and total at most 1 MiB. If no snapshot is available, including for older releases, the tool can still inspect the published files. It does not restore workspace files.
+
+The bot keeps snapshots for the active release and the preceding final. Withdrawing a canvas stops new reads without deleting the data. Disabling the tool stops new reads and snapshot capture. Content already sent to the model can remain in chat history. Only enable the tool if the model may see this code.
+
 **Upgrade:** At startup, the bot moves existing permissions to the `threejs_` names. Disabled tools stay disabled.
 
 If you used the old JSON tools, the bot removes their create, read and update grants. It grants `threejs_open_canvas` on first discovery only if the previous policy allowed all four scene tools and project builds. Partial grants do not enable live publication. Check the group after upgrading, especially if you used the JSON tools alone. Keep withdrawal enabled for existing links. New works require the worker; existing drawings do not.

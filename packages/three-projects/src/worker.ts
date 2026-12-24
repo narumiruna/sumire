@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer"
 import { constants } from "node:fs"
 import { lstat, mkdir, mkdtemp, open, opendir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -11,6 +12,7 @@ import {
   type ProjectArtifact,
   type ProjectFile,
   type ProjectPreviewImages,
+  type ProjectSource,
 } from "./types.js"
 import {
   checkExit,
@@ -57,6 +59,26 @@ export function projectComponents(input: string): string[] {
     throw new ThreeProjectWorkerError("source")
   }
   return parts
+}
+
+// Keep only editable text from the exact build input, never public assets or generated files.
+export function projectSource(
+  projectPath: string,
+  input: ProjectFile[],
+): ProjectSource | undefined {
+  const files: ProjectSource["files"] = []
+  let total = 0
+  for (const { path, bytes } of input) {
+    if (
+      path !== "index.html" &&
+      !(path.startsWith("src/") && sourceTypes.has(extname(path).toLowerCase()))
+    )
+      continue
+    total += bytes.length
+    if (total > 1024 * 1024 || !isUtf8(bytes) || bytes.includes(0)) return
+    files.push({ path, content: bytes.toString("utf8") })
+  }
+  return { projectPath, files }
 }
 
 async function snapshot(
@@ -224,11 +246,14 @@ export class ThreeProjectWorker {
     projectPath: string,
     signal: AbortSignal,
     onStage?: ReportStage,
+    includeSource = false,
   ): Promise<ProjectArtifact> {
     return this.#run(signal, onStage, async (signal, report) => {
+      let editable: ProjectSource | undefined
       const files = await this.#phase(limits.buildMs, signal, report, async (signal) => {
         report.start("source")
         const source = await snapshot(workspace, projectPath, signal)
+        if (includeSource) editable = projectSource(projectPath, source)
         report.start(this.backend === "native" ? "build_native" : "build_vm")
         return this.#withWorker("build", source, signal, report, async (run) => {
           report.start("build")
@@ -238,7 +263,11 @@ export class ThreeProjectWorker {
           return files
         })
       })
-      return { files, ...(await this.#render(files, signal, report, "build")) }
+      return {
+        files,
+        ...(editable && { source: editable }),
+        ...(await this.#render(files, signal, report, "build")),
+      }
     })
   }
 

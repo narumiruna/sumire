@@ -34,6 +34,12 @@ export interface ProjectPreviewImages {
   browserVersion: string
 }
 
+export type ProjectSource = {
+  projectPath: string
+  files: { path: string; content: string }[]
+}
+
 export interface ProjectArtifact extends ProjectPreviewImages {
+  source?: ProjectSource
   files: ProjectFile[]
 }

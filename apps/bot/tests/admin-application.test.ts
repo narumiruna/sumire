@@ -47,6 +47,8 @@ it("preserves observed metadata across repeated actual administration startup", 
   const file = path.join(path.dirname(fixture.settings.botSessionLogDir), "admin.sqlite")
   let store = new AdminStore(file, new Set([42]), 42)
   const policy = fixture.factory.control.snapshot().policy
+  // Simulate an existing installation with live publication but no project read grant.
+  policy.tools = policy.tools.filter((name) => name !== "threejs_read_project")
   policy.models = ["openai/gpt-6.1-sol"]
   policy.model = "openai/gpt-6.1-sol"
   policy.thinking = "off"
@@ -132,7 +134,9 @@ it("preserves observed metadata across repeated actual administration startup", 
           "threejs_open_canvas",
           "threejs_build_project",
           "threejs_unpublish_scene",
+          "threejs_read_project",
         ]
+        expect(store.snapshot().policy.tools).not.toContain("threejs_read_project")
         expect(inventory).toMatchObject({
           skills: factory.skills,
           builtInTools: expect.arrayContaining([...publicPolymarketToolNames, ...canvasTools]),

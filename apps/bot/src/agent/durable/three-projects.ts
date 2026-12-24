@@ -1,4 +1,9 @@
-import { buildProjectTool, checkpointLimit, workerErrorMessages } from "@narumitw/sumire-pi-threejs"
+import {
+  buildProjectTool,
+  checkpointLimit,
+  readProjectTool,
+  workerErrorMessages,
+} from "@narumitw/sumire-pi-threejs"
 import { type ProjectArtifact, threeProjectLimits } from "@narumitw/sumire-three-projects/types"
 import {
   projectComponents,
@@ -11,6 +16,7 @@ import type { ThreeProjectStore } from "../../three-projects/store.js"
 import { traceProjectWorker } from "../../three-projects/telemetry.js"
 import {
   liveCanvasToolNames,
+  readProjectToolName,
   threeProjectToolName,
   validProjectOwner,
 } from "../../three-projects/types.js"
@@ -23,6 +29,48 @@ function failure(error: string) {
   return { error }
 }
 
+export function createReadProjectTool(
+  store: ThreeProjectStore,
+  scenes: SceneStore,
+  chatId: number,
+  authorize: (tool: string) => void,
+) {
+  return readProjectTool(async (input, api, context) => {
+    return api.commit(async (tx) => {
+      const pending = await livePendingRequest(tx, api)
+      const admission = pending?.projectAdmission
+      const actor = pending?.sceneAdmission
+      if (
+        !admission ||
+        !actor ||
+        pending.openingCanvas ||
+        pending.projectPublication ||
+        actor.userId !== admission.userId ||
+        actor.topicId !== (admission.topicId ?? null)
+      )
+        return
+      const owner = { userId: admission.userId, topicId: admission.topicId, chatId }
+      if (!validProjectOwner(owner)) return
+      const sceneOwner = { ...owner, topicId: actor.topicId }
+      context.abortSignal?.throwIfAborted()
+      authorize(readProjectToolName)
+      try {
+        const bound = admission.projectId
+          ? store.canvasForProject(owner, admission.projectId)
+          : admission.replyToBotMessageId !== undefined
+            ? scenes.canvasByMessage(sceneOwner, admission.replyToBotMessageId)
+            : undefined
+        if (pending.canvasId && bound && pending.canvasId !== bound) return
+        const canvasId = pending.canvasId ?? bound
+        if (!canvasId) return
+        return store.readCanvasProject(sceneOwner, canvasId, scenes, input)
+      } catch {
+        return { error: "The current project files could not be verified." }
+      }
+    }, context)
+  })
+}
+
 export function createThreeProjectTool(
   store: ThreeProjectStore,
   worker: Pick<ThreeProjectWorker, "build" | "preview">,
@@ -32,6 +80,7 @@ export function createThreeProjectTool(
   logger: Logger,
   openCanvas?: OpenCanvas,
   scenes?: SceneStore,
+  canReadSource?: () => boolean,
 ) {
   return buildProjectTool(Boolean(openCanvas), threeProjectLimits, async (input, api, context) => {
     let mode = "new"
@@ -289,11 +338,12 @@ export function createThreeProjectTool(
       }
       event("admission", "accepted")
       step = "worker"
+      const includeSource = Boolean(live && canReadSource?.())
       let artifact: ProjectArtifact | undefined
       try {
         artifact = await traceProjectWorker(logger, api.callId, signal, async (report) =>
           projectPath
-            ? worker.build(workspace, projectPath, signal, report)
+            ? worker.build(workspace, projectPath, signal, report, includeSource)
             : previous && {
                 files: previous,
                 ...(await worker.preview(previous, signal, report)),
@@ -349,6 +399,11 @@ export function createThreeProjectTool(
             scenes,
             () => check(true),
             stage,
+            includeSource && canReadSource?.()
+              ? usePrevious
+                ? "previous"
+                : artifact.source
+              : undefined,
           )
           const publication = recordPublication(pending, release)
           completeProjectBinding(pending, release.projectId, retry)

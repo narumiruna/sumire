@@ -33,6 +33,8 @@ import type { ThreeProjectStore } from "../three-projects/store.js"
 import {
   liveCanvasToolNames,
   openCanvasToolName,
+  readProjectToolName,
+  threejsToolNames,
   threeProjectToolName,
   unpublishSceneToolName,
 } from "../three-projects/types.js"
@@ -56,7 +58,7 @@ import { migrateCodemodeStores } from "./durable/migration.js"
 import { createProgressExtension } from "./durable/progress.js"
 import { DurableSession } from "./durable/session.js"
 import { BotSessionDoc } from "./durable/state.js"
-import { createThreeProjectTool } from "./durable/three-projects.js"
+import { createReadProjectTool, createThreeProjectTool } from "./durable/three-projects.js"
 import { createOpenCanvasTool, createUnpublishSceneTool } from "./durable/three-scenes.js"
 import { adaptTool, collectTools, isCodemodeCallable, nativeCodingTools } from "./durable/tools.js"
 import {
@@ -169,7 +171,7 @@ export async function createPiSessionFactory(
 
   const builtInToolGroups = {
     polymarket: publicPolymarketToolNames,
-    "three-scenes": liveCanvasToolNames,
+    "three-scenes": threejsToolNames,
   }
   const toolNames = [
     ...codingPermissions,
@@ -190,7 +192,7 @@ export async function createPiSessionFactory(
       ...chatAttachmentToolNames,
       "read_variable",
       "publish_markdown_to_morsel",
-      ...liveCanvasToolNames,
+      ...threejsToolNames,
     ],
     false,
   )
@@ -234,11 +236,18 @@ export async function createPiSessionFactory(
             ? "Three.js project publishing is configured for authorized private chats and groups."
             : "Requires an HTTPS SUMIRE_ORIGIN with a DNS hostname and a configured project worker.",
         },
+        [readProjectToolName]: {
+          available: Boolean(sceneStore && projects),
+          reason:
+            sceneStore && projects
+              ? "Save private source snapshots for new live builds and let creators read their current canvas project."
+              : "Requires an HTTPS SUMIRE_ORIGIN, a scene store and a configured Three.js project worker.",
+        },
         [openCanvasToolName]: {
           available: Boolean(sceneStore && control.sendCanvas && projects),
           reason:
             sceneStore && control.sendCanvas && projects
-              ? "With all three tools enabled, 3D works and bundled assets are public by default without separate confirmation, even in private chats."
+              ? "With open, build and unpublish enabled, 3D works and bundled assets are public by default without separate confirmation, even in private chats."
               : "Requires an HTTPS SUMIRE_ORIGIN, Telegram canvas delivery and a configured Three.js project worker.",
         },
         [unpublishSceneToolName]: {
@@ -413,6 +422,9 @@ export async function createPiSessionFactory(
           : undefined
       const sceneTools = [
         ...(openCanvas ? [createOpenCanvasTool(openCanvas)] : []),
+        ...(projects && sceneStore && allowsTool(readProjectToolName)
+          ? [createReadProjectTool(projects.store, sceneStore, chatId, authorize)]
+          : []),
         ...(sceneStore && allowsTool(unpublishSceneToolName)
           ? [createUnpublishSceneTool(sceneStore, settings.admin.origin, chatId, authorize, logger)]
           : []),
@@ -429,6 +441,7 @@ export async function createPiSessionFactory(
                 logger,
                 openCanvas,
                 sceneStore,
+                () => allowsTool(readProjectToolName),
               ),
             ]
           : []

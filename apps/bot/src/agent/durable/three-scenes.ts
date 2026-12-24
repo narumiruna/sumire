@@ -37,7 +37,10 @@ function shareId(origin: string, link: string) {
 export function createOpenCanvasTool(open: OpenCanvas) {
   return openCanvasTool(async (api, context) => {
     try {
-      return (await open(api, context)) ? "delivered" : "unavailable"
+      const canvas = await open(api, context)
+      return canvas
+        ? { canvasId: canvas.id, url: canvas.url, canvasRevision: canvas.revision }
+        : "unavailable"
     } catch (error) {
       if (!(error instanceof SceneStoreError)) throw error
       return error.code === "quota" ? "quota" : "unavailable"

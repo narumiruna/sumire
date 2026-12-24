@@ -41,7 +41,11 @@ import { ScheduleStore } from "../schedules/store.js"
 import { ScheduleWorker } from "../schedules/worker.js"
 import { assertThreeProjectAccess } from "../three-projects/access.js"
 import type { ThreeProjectStore } from "../three-projects/store.js"
-import { type ProjectOwner, threeProjectToolName } from "../three-projects/types.js"
+import {
+  type ProjectOwner,
+  readProjectToolName,
+  threeProjectToolName,
+} from "../three-projects/types.js"
 import { createBotUrlLoader } from "../url-loader.js"
 import { singleUrlFingerprint, traceUrlLoad } from "../url-telemetry.js"
 import { type AbortButton, registerAbortButtons } from "./abort-button.js"
@@ -1309,7 +1313,8 @@ export function createTelegramAgentBot(
       projects &&
       message &&
       routing !== "article" &&
-      dependencies.control.allowsTool(chatId, threeProjectToolName)
+      (dependencies.control.allowsTool(chatId, threeProjectToolName) ||
+        dependencies.control.allowsTool(chatId, readProjectToolName))
         ? threeProjectAdmission(message, context.me.id, projects)
         : undefined
     const replyOptions = {

@@ -157,6 +157,89 @@ describe("Three.js project storage", () => {
     expect(store.canvasReceipt(owner, "second", canvas, "final")).toBeUndefined()
   })
 
+  it("falls back to verified published text, never arbitrary files, binary assets or another revision", () => {
+    const canvas = deliveredCanvas()
+    const first = publishLive(canvas, undefined, "old", "final")
+    const read = (input = {}) => store.readCanvasProject(actor, canvas, scenes, input)
+    expect(read()).toMatchObject({
+      tree: "published",
+      revision: 1,
+      stage: "final",
+      projectPath: null,
+      files: [{ path: "index.html" }, { path: "assets/model.glb" }],
+    })
+    expect(read({ path: "index.html" })).toMatchObject({ file: { content: "<h1>old</h1>" } })
+    for (const input of [
+      { path: "../state.json" },
+      { path: "assets/model.glb" },
+      { tree: "source" },
+      { revision: 2 },
+    ])
+      expect(read(input)).toHaveProperty("error")
+    expect(store.readCanvasProject({ ...actor, userId: 321 }, canvas, scenes, {})).toBeUndefined()
+    writeFileSync(
+      join(store.publicPath, first.projectId, "revisions", "1", "files", "index.html"),
+      "<h1>new</h1>",
+    )
+    expect(() => read({ path: "index.html" })).toThrow(/integrity/u)
+  })
+
+  it("retains private source only for current and rollback revisions and paginates without splitting UTF-8", () => {
+    const canvas = deliveredCanvas()
+    const content = `${"a".repeat(16383)}光`
+    const source = {
+      projectPath: "demo",
+      files: [
+        { path: "index.html", content },
+        ...Array.from({ length: 32 }, (_, i) => ({
+          path: `src/${i}.js`,
+          content: "// source only",
+        })),
+      ],
+    }
+    const publish = (
+      target: ProjectTarget | undefined,
+      label: string,
+      stage: "checkpoint" | "final",
+    ) =>
+      store.publishCanvas(
+        owner,
+        target,
+        label,
+        fixture(label),
+        canvas,
+        scenes,
+        authorize,
+        stage,
+        source,
+      )
+    const first = publish(undefined, "A", "final")
+    const checkpoint = publish(first, "B", "checkpoint")
+    publish(checkpoint, "C", "final")
+    restart()
+    const read = (input = {}) => store.readCanvasProject(actor, canvas, scenes, input)
+    expect(read()).toMatchObject({ tree: "source", revision: 3, nextOffset: 32 })
+    expect(read({ offset: 32 })).toMatchObject({ files: [{ path: "src/31.js" }] })
+    expect(read({ path: "index.html" })).toMatchObject({
+      file: { content: "a".repeat(16383) },
+      nextOffset: 16383,
+    })
+    expect(read({ path: "index.html", offset: 16383 })).toMatchObject({ file: { content: "光" } })
+    expect(read({ path: "index.html", offset: 16384 })).toHaveProperty("error")
+    expect(read({ tree: "published", path: "src/0.js" })).toHaveProperty("error")
+    const db = new DatabaseSync(options.database, { readOnly: true })
+    try {
+      expect(
+        db
+          .prepare("SELECT state FROM project_sources ORDER BY state")
+          .all()
+          .map((row) => JSON.parse(String(row.state)).revision),
+      ).toEqual([1, 3])
+    } finally {
+      db.close()
+    }
+  })
+
   it("keeps a checkpoint-only project bound without making checkpoints rollback targets", () => {
     const canvas = deliveredCanvas()
     const first = publishLive(canvas, undefined, "request:checkpoint:1", "checkpoint")
