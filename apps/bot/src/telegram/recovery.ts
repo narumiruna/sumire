@@ -65,7 +65,7 @@ export async function recoverTelegramResponses(
                 return delivered
               }
               try {
-                const topicId = answer.projectPreview?.topicId ?? answer.projectRetryTopicId
+                const topicId = answer.projectPreview?.topicId ?? answer.projectTopicId
                 const recoveryContext = new Context(
                   {
                     update_id: 0,

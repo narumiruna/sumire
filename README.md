@@ -1,6 +1,6 @@
 # Sumire
 
-Monorepo for the Sumire Telegram AI bot and shared URL-loading packages.
+Monorepo for the Sumire Telegram AI bot, its WebUI and shared packages.
 
 ## Projects
 
@@ -17,6 +17,8 @@ Monorepo for the Sumire Telegram AI bot and shared URL-loading packages.
 | [`packages/progress`](packages/progress/README.md) | Pi package for branch-aware structured progress state. |
 | [`packages/pi-gondolin`](packages/pi-gondolin/README.md) | Optional Pi coding tools and guest resources for the QEMU backend. |
 | [`packages/pi-polymarket`](packages/pi-polymarket/README.md) | Pi tools for official Polymarket client queries and host-authorized trading. Requires Node.js 26.15.1 or newer. |
+| [`packages/pi-threejs`](packages/pi-threejs/README.md) | Private Pi Durable tool factories and the `create-threejs-project` skill. |
+| [`packages/three-projects`](packages/three-projects/README.md) | Isolated Three.js builds, render checks and project display. |
 | [`packages/url-reader`](packages/url-reader/README.md) | Source-aware URL reading library and CLI. |
 | [`packages/pi-url-reader`](packages/pi-url-reader/README.md) | Pi URL-reading tool and bundled skill, backed by `url-reader`. |
 
@@ -60,7 +62,7 @@ Set the bot model and thinking level once in **Providers & models**. Review **To
 
 Use **Chats** to approve, pause, resume, or revoke access by Telegram ID. Alternatively, send `/allow` in a private chat or group to request access. The administrator opens the returned link, signs in with a Passkey, and explicitly approves the displayed chat. Confirming a paused chat resumes it. Localhost links must open on the Sumire host. The database controls chat access; environment allowlists do not grant access.
 
-All new 3D works, including simple shapes, use [Three.js projects](docs/webui.md#threejs-project-publishing). Live projects publish automatically on the original public canvas at `/three/<id>` after a successful build and render checks. Existing JSON drawings remain viewable but cannot be edited. The canvas uses the same HTTPS `SUMIRE_ORIGIN` as the WebUI. No wildcard DNS or second site is required for live canvases.
+All new 3D works, including simple shapes, use [Three.js projects](docs/webui.md#threejs-project-publishing). On a public [Live Canvas](apps/bot/README.md#share-a-3d-scene) at `/three/<id>`, Sumire can publish the final version directly or attempt up to two intermediate versions (checkpoints) per request. Each verified version and all bundled assets are public immediately. Checkpoints trigger no extra Telegram notifications. Existing JSON drawings remain viewable but cannot be edited. The canvas uses the same HTTPS `SUMIRE_ORIGIN` as the WebUI. No wildcard DNS or second site is required for live canvases.
 
 For coding agents, see [Issues MCP setup](docs/issues-mcp.md) to read feedback and screenshots, or manage issues with OAuth write access.
 

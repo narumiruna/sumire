@@ -192,7 +192,7 @@ it("serves automatic releases until replacement or withdrawal and rechecks visib
   const { id } = scenes.openCanvas(owner, "live")
   scenes.claimCanvas(owner, id)
   scenes.bindCanvas(owner, id, 43)
-  const publish = (version: string) =>
+  const publish = (version: string, stage: "checkpoint" | "final" = "final") =>
     projectStore.publishCanvas(
       owner,
       projectStore.targetForCanvas(owner, id),
@@ -209,6 +209,7 @@ it("serves automatic releases until replacement or withdrawal and rechecks visib
       id,
       scenes,
       () => {},
+      stage,
     )
   const root = `/three/${id}/project`
   const first = publish("one")
@@ -218,19 +219,29 @@ it("serves automatic releases until replacement or withdrawal and rechecks visib
     body: "",
     headers: { "content-length": "7" },
   })
-  publish("two")
+  publish("two", "checkpoint")
   expect((await call(`${root}/1/texture.png`)).status).toBe(404)
   expect(await call(`${root}/2/index.html`)).toMatchObject({ status: 200, body: "two" })
+  const final = publish("three")
+  expect(
+    projectStore
+      .previous(owner, final)
+      ?.find((file) => file.path === "index.html")
+      ?.bytes.toString(),
+  ).toBe("one")
+  expect((await call(`${root}/1/index.html`)).status).toBe(404)
+  expect((await call(`${root}/2/texture.png`)).status).toBe(404)
+  expect(await call(`${root}/3/index.html`)).toMatchObject({ status: 200, body: "three" })
   const file = path.join(
     projectStore.publicPath,
     first.projectId,
     "revisions",
-    "2",
+    "3",
     "files",
     "texture.png",
   )
   writeFileSync(file, "changed")
-  expect((await call(`${root}/2/texture.png`)).status).toBe(404)
+  expect((await call(`${root}/3/texture.png`)).status).toBe(404)
   const current = scenes.publicCanvas.bind(scenes)
   const lookup = vi
     .spyOn(scenes, "publicCanvas")
@@ -239,7 +250,7 @@ it("serves automatic releases until replacement or withdrawal and rechecks visib
       scenes.unpublish(owner, id, "withdraw-during-read")
       return current(canvasId)
     })
-  expect(await call(`${root}/2/index.html`)).toMatchObject({ status: 404, body: "" })
+  expect(await call(`${root}/3/index.html`)).toMatchObject({ status: 404, body: "" })
   expect(lookup).toHaveBeenCalledTimes(2)
 })
 

@@ -551,6 +551,7 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
     const calls: string[] = []
     requests.set(page, calls)
     await page.route(`${url}/project/*/index.html`, async (route) => {
+      calls.push(route.request().url().slice(url.length))
       expect(await route.request().headerValue("referer")).toBeNull()
       const prefix = new URL(".", route.request().url()).href
       await route.fulfill({
@@ -623,6 +624,34 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
       await expect(page.getByRole("button")).toHaveCount(0)
       await expect(page.locator("a")).toHaveCount(0)
       await expect(page.locator("canvas")).not.toHaveAttribute("data-engine")
+    }
+
+    await mobile.route(`${url}/live`, (route) => route.abort("internetdisconnected"))
+    projectRevision = 2
+    const checkpoint = desktop.frameLocator("iframe").getByRole("heading")
+    await expect(checkpoint).toHaveText("Build 2")
+    await expect(mobile.locator("#updates-paused")).toBeVisible()
+    await expect(mobile.locator("iframe")).toHaveCount(0)
+
+    // A failed final build leaves the second checkpoint published. Do not reload its frame.
+    await desktop.waitForResponse(`${url}/live`)
+    await expect(checkpoint).toHaveText("Build 2")
+
+    projectRevision = 3
+    await mobile.unroute(`${url}/live`)
+    for (const page of viewers) {
+      const frame = page.locator("iframe")
+      await expect(frame.contentFrame().getByRole("heading")).toHaveText("Build 3", {
+        timeout: 10_000,
+      })
+      await expect(frame).toHaveAttribute("sandbox", "allow-scripts")
+      await expect(page).toHaveURL(url)
+      await expect(page.locator("#updates-paused")).toBeHidden()
+      const builds = page === mobile ? [1, 3] : [1, 2, 3]
+      expect(requests.get(page)?.filter((path) => path !== "/live")).toEqual([
+        "/data",
+        ...builds.map((build) => `/project/${build}/index.html`),
+      ])
     }
 
     projectRevision = undefined

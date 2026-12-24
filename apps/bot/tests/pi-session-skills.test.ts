@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { threejsSkillsPath } from "@narumitw/sumire-pi-threejs"
 import { afterEach, expect, it, vi } from "vitest"
 import { createPolicyApplier } from "../src/admin/application.js"
 import { McpAdmin } from "../src/admin/mcp.js"
@@ -16,8 +17,8 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-async function setup(enabled = new Set<string>()) {
-  const fixture = await createPiFixture()
+async function setup(enabled = new Set<string>(), vmBackend: "native" | "qemu" = "qemu") {
+  const fixture = await createPiFixture({ vmBackend })
   cleanups.push(() => fixture.cleanup())
   for (const name of ["alpha", "beta"]) {
     const directory = path.join(fixture.settings.botSkillsDir, name)
@@ -176,6 +177,32 @@ it.each([256, 257])("keeps startup available with a %i-character skill name", as
     expect(JSON.stringify(warn.mock.calls)).not.toContain(longName)
   }
 })
+
+it.each(["native", "qemu"] as const)(
+  "offers only the approved Three.js skill metadata on %s without granting publication",
+  async (backend) => {
+    const name = "create-threejs-project"
+    const { fixture, factory, create, save } = await setup(new Set([name]), backend)
+    expect(factory.skills?.map((skill) => skill.name)).toEqual([name])
+    save((policy) => {
+      policy.skills = [name]
+      policy.tools = [backend === "native" ? "native_read" : "read"]
+    })
+    const session = await create(123)
+    const file = path.join(backend === "native" ? threejsSkillsPath : "/skills", name, "SKILL.md")
+    expect(session.systemPrompt).toContain(file)
+    expect(session.systemPrompt).not.toContain("## Choose the target")
+    expect(session.getActiveToolNames()).toEqual(["read"])
+    if (backend === "native") {
+      const read = await fixture.call(session, "read", { path: file })
+      expect(JSON.stringify(read.content)).toContain("## Choose the target")
+    }
+    save((policy) => {
+      policy.skills = []
+    })
+    expect((await create(42)).systemPrompt).not.toContain(file)
+  },
+)
 
 it("shares skill selections across isolated guests without granting tools", async () => {
   const { fixture, factory, create, save } = await setup()

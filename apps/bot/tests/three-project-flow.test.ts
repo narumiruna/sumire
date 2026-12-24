@@ -378,6 +378,30 @@ async function setup(
 
 const blankCanvas = { revision: 1, status: "published", spec: { objects: [] } }
 
+it("keeps the original canvas across scripted public requests and does not publish a code-only answer", async () => {
+  const f = await setup(privateChat, undefined, true)
+  const admission = { userId: user.id, liveCanvas: true as const }
+  const submit = (text: string, sourceMessageId: number, replyToBotMessageId?: number) =>
+    f.registry.submit(privateChat.id, text, {
+      routing: "main",
+      delivery: { mode: "default", sourceMessageId },
+      sceneActor: { userId: user.id, topicId: null, hasReply: !!replyToBotMessageId },
+      projectAdmission: { ...admission, replyToBotMessageId },
+    })
+  f.pi.enqueueAnswer("Here is the Three.js code sample.")
+  await submit("只給我 Three.js 範例碼", 1000)
+  expect(f.canvas.sent).not.toHaveBeenCalled()
+  expect(f.worker.build).not.toHaveBeenCalled()
+  f.pi.enqueue(openCanvasToolName, {}, false)
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  await submit("公開建立 3D 神社", 1001)
+  const { id, button } = f.canvasReceipt()
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  await submit("替原畫布加燈", 1002, button.id)
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+  expect(f.store.activeCanvasRelease(f.actor, id)?.revision).toBe(2)
+})
+
 it("requires a project even for a simple house and rejects scene arguments before delivery", async () => {
   const f = await setup(forum, 42, true)
   f.pi.enqueue(openCanvasToolName, { scene: house })
@@ -396,8 +420,11 @@ it("requires a project even for a simple house and rejects scene arguments befor
   const open = request?.tools.find((tool) => tool.function.name === "threejs_open_canvas")
   expect(open?.function.parameters.properties).toEqual({})
   expect(open?.function.parameters.additionalProperties).toBe(false)
-  expect(JSON.stringify(request?.messages)).toContain(
+  expect(JSON.stringify(request?.tools)).toContain(
     "Use a Three.js project for every 3D work, even a single shape",
+  )
+  expect(JSON.stringify(request?.messages)).not.toContain(
+    "Use a Three.js project for every 3D work",
   )
   expect(f.scenes.list({}).items).toHaveLength(0)
   expect(f.canvas.sent).not.toHaveBeenCalled()
@@ -446,7 +473,10 @@ it.each([privateChat, group, forum])(
       expect(bind).not.toHaveBeenCalled()
       expect(f.worker.build).not.toHaveBeenCalled()
       expect(f.pi.requests).toHaveLength(1)
-      expect(JSON.stringify(f.pi.requests[0]?.messages)).toContain("FIRST call threejs_open_canvas")
+      expect(JSON.stringify(f.pi.requests[0]?.tools)).toContain(
+        "call threejs_open_canvas with {} first",
+      )
+      expect(JSON.stringify(f.pi.requests[0]?.tools)).toContain("ALL bundled files")
     } finally {
       accept()
     }
@@ -1116,6 +1146,362 @@ it.each(["current", "withdrawn", "stale"])(
   },
 )
 
+const milestone = { path: "demo", stage: "checkpoint" }
+
+it("publishes two milestones and one final on the original canvas and rolls back only to the previous final", async () => {
+  const f = await setup(forum, 42, true)
+  const reply = await f.publish()
+  const { button, id } = f.canvasReceipt()
+  const first = f.store.activeCanvasRelease(f.actor, id)
+  const before = f.messages.length
+  const changes = ["composition", "details", "finished"]
+  const original = f.worker.build.getMockImplementation()
+  if (!original) throw new Error("Missing build")
+  f.worker.build.mockImplementation(async () => {
+    f.source.text = changes.shift() ?? "unexpected"
+    return original()
+  })
+  const publish = vi.spyOn(f.store, "publishCanvas")
+  for (const args of [
+    milestone,
+    milestone,
+    milestone,
+    { path: "demo", stage: "final" },
+    { path: "demo" },
+  ])
+    f.pi.enqueue(threeProjectToolName, args, false)
+  f.pi.enqueueAnswer("Finished.")
+  await f.send(reply)
+  expect(publish.mock.results.map((result) => result.value.revision)).toEqual([2, 3, 4])
+  expect(
+    f.messages
+      .slice(before)
+      .filter(({ method }) => method === "sendMessage" || method === "sendRichMessage"),
+  ).toHaveLength(1)
+  expect(f.worker.build).toHaveBeenCalledTimes(4)
+  const messages = JSON.stringify(f.pi.requests.at(-1)?.messages)
+  expect(messages).toContain("remainingCheckpoints")
+  expect(messages).toContain("checkpoint_limit")
+  expect(messages).toContain("finish_project")
+  const last = f.store.activeCanvasRelease(f.actor, id)
+  expect(last).toMatchObject({ projectId: first?.projectId, revision: 4 })
+  expect(last?.manifest).not.toBe(first?.manifest)
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+  expect(f.buttons).toEqual([button])
+  expect(f.messages.some((m) => m.method === "sendPhoto" || m.method === "sendDocument")).toBe(
+    false,
+  )
+  await f.publish(button.id, true)
+  expect(f.store.activeCanvasRelease(f.actor, id)).toMatchObject({ ...first, revision: 5 })
+})
+
+it("creates one project for the first checkpoint and pins its path and canvas until final", async () => {
+  const f = await setup(privateChat, undefined, true)
+  for (const args of [
+    milestone,
+    { path: "other" },
+    { previous: true },
+    { path: "./demo", stage: "final" },
+  ])
+    f.pi.enqueue(threeProjectToolName, args, false)
+  f.pi.enqueueAnswer("")
+  const result = await f.registry.submit(privateChat.id, "Publish", {
+    routing: "main",
+    delivery: { mode: "default", sourceMessageId: 800 },
+    projectAdmission: { userId: user.id, liveCanvas: true },
+    sceneActor: { userId: user.id, topicId: null, hasReply: false },
+  })
+  const { id } = f.canvasReceipt()
+  expect(result).toMatchObject({
+    kind: "completed",
+    projectPreview: { published: { canvasId: id, revision: 2 } },
+  })
+  expect(f.store.activeCanvasRelease(f.actor, id)?.revision).toBe(2)
+  expect(f.worker.build).toHaveBeenCalledTimes(2)
+  expect(f.worker.preview).not.toHaveBeenCalled()
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+})
+
+function liveRequest(registry: ChatSessionRegistry, sourceMessageId: number, reply?: number) {
+  return registry.submit(forum.id, "Build on the live canvas", {
+    routing: reply ? "reply" : "main",
+    replyToMessageId: reply,
+    sceneActor: { userId: user.id, topicId: 42, hasReply: !!reply },
+    projectAdmission: {
+      userId: user.id,
+      topicId: 42,
+      liveCanvas: true,
+      replyToBotMessageId: reply,
+    },
+    delivery: { mode: "default", sourceMessageId, statusMessageId: sourceMessageId + 1 },
+  })
+}
+
+it("charges failed milestones, not malformed inputs, and allows a corrected final after exhaustion", async () => {
+  const f = await setup(forum, 42, true)
+  f.worker.build
+    .mockRejectedValueOnce(new ThreeProjectWorkerError("timeout"))
+    .mockRejectedValueOnce(new ThreeProjectWorkerError("build"))
+    .mockRejectedValueOnce(new ThreeProjectWorkerError("preview"))
+  for (const args of [
+    { ...milestone, path: "../bad" },
+    milestone,
+    milestone,
+    milestone,
+    { path: "demo" },
+    { path: "demo" },
+  ])
+    f.pi.enqueue(threeProjectToolName, args, false)
+  f.pi.enqueueAnswer("")
+  const result = await liveRequest(f.registry, 5001)
+  const models = JSON.stringify(f.pi.requests.at(-1)?.messages)
+  expect(models).toContain("checkpoint_limit")
+  expect(models).toContain("did not render")
+  expect(f.worker.build).toHaveBeenCalledTimes(4)
+  expect(result).toMatchObject({ projectPreview: { published: { revision: 1 } } })
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+})
+
+it("keeps a checkpoint visible after a failed final, without a completion receipt, and binds the reply", async () => {
+  const f = await setup(forum, 42, true)
+  const build = f.worker.build.getMockImplementation()
+  if (!build) throw new Error("Missing worker")
+  f.worker.build
+    .mockImplementationOnce(build)
+    .mockRejectedValueOnce(new ThreeProjectWorkerError("preview"))
+  f.pi.enqueue(threeProjectToolName, milestone, false)
+  f.pi.enqueue(threeProjectToolName, { path: "demo" }, false)
+  f.pi.enqueueAnswer("The final failed.")
+  await f.send()
+  const { id } = f.canvasReceipt()
+  const first = f.store.activeCanvasRelease(f.actor, id)
+  expect(first?.revision).toBe(1)
+  expect(f.messages.map((m) => m.text)).not.toContain("作品已發布到原畫布。")
+  await f.publish(f.latest("The final failed."))
+  expect(f.store.activeCanvasRelease(f.actor, id)).toMatchObject({
+    projectId: first?.projectId,
+    revision: 2,
+  })
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+})
+
+it.each(["cancel", "reset"] as const)(
+  "does not publish a late final or remove the checkpoint on %s",
+  async (action) => {
+    const f = await setup(forum, 42, true)
+    const build = f.worker.build.getMockImplementation()
+    if (!build) throw new Error("Missing worker")
+    f.worker.build
+      .mockImplementationOnce(build)
+      .mockImplementationOnce(async (_, _path, signal) => {
+        if (!signal) throw new Error("Expected signal")
+        await once(signal, "abort")
+        return build()
+      })
+    f.pi.enqueue(threeProjectToolName, milestone, false)
+    f.pi.enqueue(threeProjectToolName, { path: "demo" }, false)
+    const pending = liveRequest(f.registry, 5010).catch(() => undefined)
+    await vi.waitFor(() => expect(f.worker.build).toHaveBeenCalledTimes(2))
+    const { id, button } = f.canvasReceipt()
+    const checkpoint = f.store.activeCanvasRelease(f.actor, id)
+    expect(checkpoint?.revision).toBe(1)
+    await f.registry[action](forum.id)
+    await pending
+    expect(f.store.activeCanvasRelease(f.actor, id)).toEqual(checkpoint)
+    expect(f.scenes.publicCanvas(id)).toBeDefined()
+    f.pi.enqueue(threeProjectToolName, { path: "demo" })
+    expect(
+      await liveRequest(f.registry, 5012, action === "cancel" ? 5011 : button.id),
+    ).toMatchObject({
+      projectPreview: { projectId: checkpoint?.projectId, published: { revision: 2 } },
+    })
+  },
+)
+
+it("resolves a live retry to its first checkpoint even when an older fork finishes later", async () => {
+  const f = await setup(forum, 42, true)
+  const failure = await f.failBuild()
+  const { id } = f.canvasReceipt()
+  const build = f.worker.build.getMockImplementation()
+  if (!build) throw new Error("Missing worker")
+  let finish!: () => void
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  f.worker.build.mockImplementationOnce(async () => {
+    await gate
+    return build()
+  })
+  f.pi.enqueue(threeProjectToolName, { path: "demo" }, false)
+  const stale = liveRequest(f.registry, 5020, failure)
+  try {
+    await vi.waitFor(() => expect(f.worker.build).toHaveBeenCalledTimes(2))
+    f.pi.enqueue(threeProjectToolName, milestone)
+    const first = await liveRequest(f.registry, 5022, failure)
+    expect(first).not.toHaveProperty("projectPreview")
+    expect(f.store.activeCanvasRelease(f.actor, id)?.revision).toBe(1)
+  } finally {
+    f.pi.enqueueAnswer()
+    finish()
+  }
+  expect(await stale).not.toHaveProperty("projectPreview")
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  expect(await liveRequest(f.registry, 5024, failure)).toMatchObject({
+    projectPreview: { published: { canvasId: id, revision: 2 } },
+  })
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+})
+
+it.each(["checkpoint", "final"] as const)(
+  "recovers a committed %s after the public switch but before the durable receipt",
+  async (stage) => {
+    const f = await setup(forum, 42, true)
+    const publish = f.store.publishCanvas.bind(f.store)
+    vi.spyOn(f.store, "publishCanvas").mockImplementationOnce((...args) => {
+      publish(...args)
+      throw new Error("Synthetic interruption after publication")
+    })
+    // The process stops before it can read the receipt in this turn.
+    vi.spyOn(f.store, "canvasReceipt").mockImplementationOnce(() => {
+      throw new Error("Interrupted")
+    })
+    f.pi.enqueue(threeProjectToolName, { path: "demo", stage }, false)
+    f.pi.enqueueAnswer("")
+    await liveRequest(f.registry, 5030)
+    const { id } = f.canvasReceipt()
+    const first = f.store.activeCanvasRelease(f.actor, id)
+    expect(first?.revision).toBe(1)
+    const registry = await f.reopen()
+    const deliver = vi.fn(async () => true)
+    await registry.recover([forum.id], deliver)
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledOnce())
+    const delivered = JSON.stringify(deliver.mock.calls)
+    expect(delivered.includes("作品已發布到原畫布。")).toBe(stage === "final")
+    expect(delivered.includes("projectPreview")).toBe(stage === "final")
+    expect(f.worker.build).toHaveBeenCalledOnce()
+    expect(f.store.publishCanvas).toHaveBeenCalledOnce()
+    expect(f.store.activeCanvasRelease(f.actor, id)).toEqual(first)
+  },
+)
+
+it("does not admit a checkpoint for an old standalone request even when live tools are now enabled", async () => {
+  const f = await setup(forum, 42, true)
+  f.pi.enqueue(threeProjectToolName, milestone)
+  const result = await f.registry.submit(forum.id, "Build", {
+    routing: "main",
+    projectAdmission: { userId: user.id, topicId: 42 },
+    delivery: { mode: "default", sourceMessageId: 5050 },
+  })
+  expect(result).not.toHaveProperty("projectPreview")
+  expect(f.worker.build).not.toHaveBeenCalled()
+  expect(f.canvas.sent).not.toHaveBeenCalled()
+})
+
+it("does not rebase a lost checkpoint receipt over a newer public edit", async () => {
+  const f = await setup(forum, 42, true)
+  const reply = await f.publish()
+  const { id } = f.canvasReceipt()
+  const publish = f.store.publishCanvas.bind(f.store)
+  vi.spyOn(f.store, "publishCanvas").mockImplementationOnce((...args) => {
+    const checkpoint = publish(...args)
+    const [owner, , , artifact, canvas, scenes, authorize] = args
+    publish(owner, checkpoint, "newer-reply", artifact, canvas, scenes, authorize)
+    throw new Error("Lost acknowledgement of the earlier checkpoint")
+  })
+  f.pi.enqueue(threeProjectToolName, milestone, false)
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  await f.send(reply)
+  expect(f.store.activeCanvasRelease(f.actor, id)?.revision).toBe(3)
+  expect(f.worker.build).toHaveBeenCalledTimes(2)
+})
+
+it.each(["checkpoint", "final"] as const)(
+  "binds a committed %s before normal Telegram acknowledgement even when the store response is lost",
+  async (stage) => {
+    const f = await setup(forum, 42, true)
+    const publish = f.store.publishCanvas.bind(f.store)
+    vi.spyOn(f.store, "publishCanvas").mockImplementationOnce((...args) => {
+      publish(...args)
+      throw new Error("Lost store response")
+    })
+    f.pi.enqueue(threeProjectToolName, { path: "demo", stage }, false)
+    f.pi.enqueueAnswer("The canvas changed.")
+    await f.send()
+    const { id } = f.canvasReceipt()
+    const first = f.store.activeCanvasRelease(f.actor, id)
+    expect(first?.revision).toBe(1)
+    await f.publish(f.latest("The canvas changed."))
+    expect(f.store.activeCanvasRelease(f.actor, id)).toMatchObject({
+      projectId: first?.projectId,
+      revision: 2,
+    })
+    expect(f.canvas.sent).toHaveBeenCalledOnce()
+  },
+)
+
+it("resolves an earlier failed-build reply after a direct canvas checkpoint", async () => {
+  const f = await setup(forum, 42, true)
+  const failure = await f.failBuild()
+  const { id, button } = f.canvasReceipt()
+  f.pi.enqueue(threeProjectToolName, milestone)
+  await f.send(button.id)
+  const first = f.store.activeCanvasRelease(f.actor, id)
+  expect(first?.revision).toBe(1)
+  await f.publish(failure)
+  expect(f.store.activeCanvasRelease(f.actor, id)).toMatchObject({
+    projectId: first?.projectId,
+    revision: 2,
+  })
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+})
+
+it("pins the successful checkpoint revision instead of rebasing a final onto a newer reply", async () => {
+  const f = await setup(forum, 42, true)
+  const publish = f.store.publishCanvas.bind(f.store)
+  vi.spyOn(f.store, "publishCanvas").mockImplementationOnce((...args) => {
+    const checkpoint = publish(...args)
+    const [owner, , , artifact, canvas, scenes, authorize] = args
+    publish(owner, checkpoint, "other-reply", artifact, canvas, scenes, authorize)
+    return checkpoint
+  })
+  f.pi.enqueue(threeProjectToolName, milestone, false)
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  expect(await liveRequest(f.registry, 5070)).not.toHaveProperty("projectPreview")
+  expect(f.worker.build).toHaveBeenCalledOnce()
+  expect(f.store.activeCanvasRelease(f.actor, f.canvasReceipt().id)?.revision).toBe(2)
+})
+
+it("recovers an interrupted checkpoint in the same topic without reporting or replaying a final", async () => {
+  const f = await setup(forum, 42, true)
+  f.pi.enqueue(threeProjectToolName, milestone, false)
+  f.pi.enqueueFailure()
+  expect(await liveRequest(f.registry, 5080)).toMatchObject({ kind: "no_response" })
+  const { id } = f.canvasReceipt()
+  const registry = await f.reopen()
+  const delivery = createTelegramDelivery(
+    {
+      isConfigured: false,
+      publish: async () => {
+        throw new Error("Unexpected post")
+      },
+    },
+    f.pi.logger,
+  )
+  await recoverTelegramResponses(f.bot, registry, delivery, [forum.id], f.pi.logger, {
+    store: f.store,
+    scenes: f.scenes,
+    authorize: (owner) => assertThreeProjectAccess(f.control, owner),
+  })
+  await vi.waitFor(() => expect(f.messages.some((m) => m.id === 5081)).toBe(true))
+  expect(f.messages.map((m) => m.text)).not.toContain("作品已發布到原畫布。")
+  expect(f.worker.build).toHaveBeenCalledOnce()
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  expect(await liveRequest(registry, 5082, 5081)).toMatchObject({
+    projectPreview: { published: { canvasId: id, revision: 2 } },
+  })
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+})
+
 it("does not let a stale reply build overwrite a newer live edit", async () => {
   const f = await setup(forum, 42, true)
   const reply = await f.publish()
@@ -1237,8 +1623,8 @@ it.each(["worker", ...liveCanvasToolNames])(
           : [threeProjectToolName],
       )
     }
-    expect(JSON.stringify(f.pi.requests[0]?.messages)).not.toContain(
-      "FIRST call threejs_open_canvas",
+    expect(JSON.stringify(f.pi.requests[0]?.tools)).not.toContain(
+      "call threejs_open_canvas with {} first",
     )
     expect(f.canvas.sent).not.toHaveBeenCalled()
     expect(f.scenes.list({}).items).toHaveLength(0)

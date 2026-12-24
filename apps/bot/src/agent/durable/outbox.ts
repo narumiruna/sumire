@@ -32,7 +32,7 @@ export type DurableAnswer = {
   requestId?: string
   media?: GeneratedMedia[]
   projectPreview?: ProjectPreviewReceipt
-  projectRetryTopicId?: number
+  projectTopicId?: number
   textMessageIds?: number[]
 }
 export const NO_RESPONSE_TEXT = "模型沒有回覆內容，請稍後再試。"
@@ -236,8 +236,9 @@ export class DurableOutbox {
       requestId,
       ...(entry ? { entryId: checkpointId(entry) } : {}),
       ...(entry && pending?.projectPreview ? { projectPreview: pending.projectPreview } : {}),
-      ...(pending?.projectBuildFailed && pending.projectAdmission?.topicId !== undefined
-        ? { projectRetryTopicId: pending.projectAdmission.topicId }
+      ...((pending?.projectBuildFailed || pending?.projectCheckpoint) &&
+      pending.projectAdmission?.topicId !== undefined
+        ? { projectTopicId: pending.projectAdmission.topicId }
         : {}),
       ...(pending?.media?.length
         ? { media: pending.media, textMessageIds: pending.textMessageIds ?? [] }

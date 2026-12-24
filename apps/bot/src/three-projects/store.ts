@@ -61,12 +61,14 @@ type DraftRow = {
   token: string | null
   expires_at: number | null
 }
+type PublicationStage = "checkpoint" | "final"
 type OperationRow = {
   token: string
   project_id: string
   kind: "publish" | "withdraw"
   canvas_id: string | null
   live_request: string | null
+  stage: PublicationStage
   message_id: number
   expected: string | null
   next: string
@@ -168,6 +170,10 @@ export class ThreeProjectStore {
           this.#db.exec("ALTER TABLE operations ADD COLUMN canvas_id TEXT")
         if (!this.#get("SELECT 1 FROM pragma_table_info('operations') WHERE name='live_request'"))
           this.#db.exec("ALTER TABLE operations ADD COLUMN live_request TEXT")
+        if (!this.#get("SELECT 1 FROM pragma_table_info('operations') WHERE name='stage'"))
+          this.#db.exec(
+            "ALTER TABLE operations ADD COLUMN stage TEXT NOT NULL DEFAULT 'final' CHECK (stage IN ('checkpoint', 'final'))",
+          )
         this.#db.exec("CREATE INDEX IF NOT EXISTS release_canvas ON operations(canvas_id)")
       })
     } catch (error) {
@@ -235,10 +241,9 @@ export class ThreeProjectStore {
     return this.target(owner, matches[0]?.id)
   }
 
-  /** Resolve a single committed release. The caller also checks the canvas is still public. */
-  activeCanvasRelease(owner: SceneOwner, canvasId: string) {
-    const project = this.#get<{ id: string; state: string }>(
-      `SELECT p.id,p.state FROM operations o JOIN projects p ON p.id=o.project_id AND p.state=o.next
+  #activeCanvasOperation(owner: SceneOwner, canvasId: string): OperationRow | undefined {
+    const op = this.#get<OperationRow>(
+      `SELECT o.* FROM operations o JOIN projects p ON p.id=o.project_id AND p.state=o.next AND p.latest=o.next
        WHERE o.canvas_id=? AND o.kind='publish' AND o.done=1
        AND p.user_id=? AND p.chat_id=? AND p.topic_id=?
        AND NOT EXISTS (SELECT 1 FROM operations WHERE project_id=p.id AND done=0)
@@ -248,9 +253,30 @@ export class ThreeProjectStore {
       owner.chatId,
       owner.topicId ?? 0,
     )
-    if (!project || readState(this.#projectDir(project.id)) !== project.state) return
-    const { revision, manifest } = parseState(project.state)
-    if (manifest) return { projectId: project.id, revision, manifest }
+    if (op && readState(this.#projectDir(op.project_id)) === op.next) return op
+  }
+
+  /** Resolve a single committed release. The caller also checks the canvas is still public. */
+  activeCanvasRelease(owner: SceneOwner, canvasId: string) {
+    const op = this.#activeCanvasOperation(owner, canvasId)
+    if (!op) return
+    const { revision, manifest } = parseState(op.next)
+    if (manifest) return { projectId: op.project_id, revision, manifest }
+  }
+
+  /** Read only a committed live binding. The caller must check visibility in the scene store. */
+  canvasReceipt(
+    owner: ProjectOwner,
+    requestId: string,
+    canvasId: string,
+    stage: PublicationStage,
+  ): ProjectTarget | undefined {
+    if (!validProjectOwner(owner) || !requestId || !threeSceneIdSchema.safeParse(canvasId).success)
+      return
+    const op = this.#activeCanvasOperation({ ...owner, topicId: owner.topicId ?? null }, canvasId)
+    if (!op || op.live_request !== digest(requestId) || op.stage !== stage) return
+    const { revision, manifest } = parseState(op.next)
+    if (manifest) return { projectId: op.project_id, revision }
   }
 
   /** Publish only fresh worker output, never a draft saved under the preview contract. */
@@ -262,9 +288,15 @@ export class ThreeProjectStore {
     canvasId: string,
     scenes: Pick<SceneStore, "canvasDelivery" | "publicCanvas">,
     authorize: () => void,
+    stage: PublicationStage = "final",
   ) {
     requireOwner(owner)
-    if (!requestId || !threeSceneIdSchema.safeParse(canvasId).success) throw unavailable()
+    if (
+      !requestId ||
+      !threeSceneIdSchema.safeParse(canvasId).success ||
+      (stage !== "checkpoint" && stage !== "final")
+    )
+      throw unavailable()
     const actor = { ...owner, topicId: owner.topicId ?? null }
     const messageId = scenes.canvasDelivery(actor, canvasId)
     if (typeof messageId !== "number") throw unavailable()
@@ -289,11 +321,12 @@ export class ThreeProjectStore {
       if (
         receipt.canvas_id !== canvasId ||
         receipt.message_id !== messageId ||
+        receipt.stage !== stage ||
         (target && target.projectId !== receipt.project_id) ||
-        parseState(receipt.next).manifest !== manifest
+        parseState(receipt.next).manifest !== manifest ||
+        this.#activeCanvasOperation(actor, canvasId)?.token !== receipt.token
       )
         throw unavailable()
-      this.#requireCurrent(receipt)
       return { projectId: receipt.project_id, revision: revision(receipt.next) }
     }
     this.#pruneDrafts()
@@ -312,6 +345,7 @@ export class ThreeProjectStore {
         manifest,
         canvas_id: canvasId,
         live_request: request,
+        stage,
       })
     })
     this.#advance(op, check, artifact.files)
@@ -573,7 +607,8 @@ export class ThreeProjectStore {
       throw new ApprovalError("Three.js project revision changed")
     if (!project.state) return undefined
     // If the latest release was withdrawn, prefer the preceding release for recovery.
-    const state = project.previous ?? (parseState(project.state).manifest ? null : project.latest)
+    const state =
+      project.previous ?? (parseState(project.state).manifest ? null : this.#latestIfFinal(project))
     if (!state) return undefined
     const previous = parseState(state)
     if (!previous.manifest) throw new Error("Missing Three.js artifact digest")
@@ -775,7 +810,13 @@ export class ThreeProjectStore {
     token: string,
     kind: OperationRow["kind"],
     messageId: number,
-    release?: { id?: string; manifest: string; canvas_id: string | null; live_request?: string },
+    release?: {
+      id?: string
+      manifest: string
+      canvas_id: string | null
+      live_request?: string
+      stage?: PublicationStage
+    },
   ): OperationRow {
     if (this.#get("SELECT 1 FROM operations WHERE project_id=? AND done=0", project.id))
       throw new ApprovalError("A Three.js project change is awaiting recovery")
@@ -786,8 +827,8 @@ export class ThreeProjectStore {
     })
     parseState(next)
     this.#run(
-      `INSERT INTO operations (token,project_id,kind,message_id,expected,next,draft_id,withdraw_token,canvas_id,live_request)
-       VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO operations (token,project_id,kind,message_id,expected,next,draft_id,withdraw_token,canvas_id,live_request,stage)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       token,
       project.id,
       kind,
@@ -798,6 +839,7 @@ export class ThreeProjectStore {
       release?.id ? this.#newToken() : null,
       release?.canvas_id ?? null,
       release?.live_request ?? null,
+      release?.stage ?? "final",
     )
     return this.#operation(token)
   }
@@ -879,13 +921,28 @@ export class ThreeProjectStore {
     }
   }
 
+  #latestIfFinal(project: ProjectRow): string | null {
+    if (!project.latest) return null
+    return (
+      this.#get<{ next: string }>(
+        `SELECT next FROM operations WHERE project_id=? AND next=?
+         AND kind='publish' AND done=1 AND stage='final'`,
+        project.id,
+        project.latest,
+      )?.next ?? null
+    )
+  }
+
   #complete(op: OperationRow): void {
-    if (this.#project(op.project_id).state !== op.expected || this.#operation(op.token).done)
+    const project = this.#project(op.project_id)
+    if (project.state !== op.expected || this.#operation(op.token).done)
       throw new Error("Three.js project receipt conflicts with stored revision")
     if (op.kind === "publish") {
+      // Every publication moves the canvas. Only a displaced final becomes a rollback target.
       this.#run(
-        "UPDATE projects SET state=?,previous=latest,latest=? WHERE id=?",
+        "UPDATE projects SET state=?,previous=?,latest=? WHERE id=?",
         op.next,
+        this.#latestIfFinal(project) ?? project.previous,
         op.next,
         op.project_id,
       )
@@ -893,9 +950,11 @@ export class ThreeProjectStore {
       this.#run("UPDATE projects SET state=? WHERE id=?", op.next, op.project_id)
     }
     this.#run("UPDATE operations SET done=1 WHERE token=?", op.token)
+    // A delayed retry fork must not reuse the first live claim to create a second project.
     this.#run(
       `DELETE FROM operations WHERE project_id=? AND done=1 AND rowid NOT IN
-       (SELECT rowid FROM operations WHERE project_id=? AND done=1 ORDER BY rowid DESC LIMIT ?)`,
+       (SELECT rowid FROM operations WHERE project_id=? AND done=1
+        ORDER BY (expected IS NULL AND live_request IS NOT NULL) DESC, rowid DESC LIMIT ?)`,
       op.project_id,
       op.project_id,
       retainedReceipts,
@@ -1029,6 +1088,7 @@ export class ThreeProjectStore {
       "SELECT * FROM operations WHERE project_id=? AND done=0",
       projectId,
     )
+    // The preceding final can outlive its operation receipt. Keep its files by project state.
     const keep = new Set(
       [project.latest, project.previous, pending?.next ?? null].map((state) =>
         String(revision(state)),
