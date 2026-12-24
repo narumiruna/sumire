@@ -8,7 +8,7 @@ interface Release {
 }
 
 interface Viewer {
-  display(scene: ThreeSceneSpec): void
+  display(scene: ThreeSceneSpec, waiting: boolean): void
   setProject(project?: Release): void
   setInterrupted(interrupted: boolean): void
   setActive(active: boolean): void
@@ -122,7 +122,7 @@ export function watchScene(path: string, viewer: Viewer) {
       signal.throwIfAborted()
       const scene = threeSceneSpecSchema.parse(data)
       viewer.setProject(project)
-      viewer.display(scene)
+      viewer.display(scene, latest === 1 && scene.objects.length === 0)
       displayed = latest
     } else viewer.setProject(project)
     viewer.setInterrupted(false)

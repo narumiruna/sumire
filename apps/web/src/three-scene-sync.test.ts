@@ -78,11 +78,12 @@ it("does not opt a fixed scene into polling, including after tab suspension", as
   hide(false)
   await vi.advanceTimersByTimeAsync(60_000)
   expect(fetch).toHaveBeenCalledTimes(1)
-  expect(view.display).toHaveBeenCalledExactlyOnceWith(scene)
+  expect(view.display).toHaveBeenCalledExactlyOnceWith(scene, false)
 })
 
 it("backs off on bad updates, never regresses below an observed revision, then catches up", async () => {
   const { view, fetch } = await start()
+  expect(view.display).toHaveBeenCalledExactlyOnceWith(scene, true)
   fetch
     .mockResolvedValueOnce(status(3))
     .mockResolvedValueOnce(data(2))
@@ -102,7 +103,7 @@ it("backs off on bad updates, never regresses below an observed revision, then c
   await vi.advanceTimersByTimeAsync(8_000)
   expect(view.display).toHaveBeenCalledTimes(1)
   await vi.advanceTimersByTimeAsync(16_000)
-  expect(view.display).toHaveBeenLastCalledWith({ ...scene, title: "Latest" })
+  expect(view.display).toHaveBeenLastCalledWith({ ...scene, title: "Latest" }, false)
   expect(view.setInterrupted).toHaveBeenLastCalledWith(false)
   expect(view.setProject).toHaveBeenLastCalledWith(undefined)
   await vi.advanceTimersByTimeAsync(2_000)

@@ -115,11 +115,11 @@ it("checks the entire patched scene without consuming a revision or receipt on f
   expect(result.spec.objects[0]).toEqual(house.objects[0])
 })
 
-it("keeps the starter, exclusive send claim and Telegram receipt across restarts", () => {
+it("starts a live canvas blank and keeps the send claim and receipt across restarts", () => {
   const opened = scenes.openCanvas(owner, "request")
   const { id } = opened
   expect(opened).toMatchObject({ revision: 1, status: "published" })
-  expect(opened.spec.objects.some((object) => object.spin)).toBe(true)
+  expect(opened.spec).toMatchObject({ description: "", objects: [] })
   expect(scenes.readPublic(id)).toEqual(opened.spec)
   expect(scenes.canvasDelivery(owner, id)).toBeUndefined()
   expect(() => scenes.bindCanvas(owner, id, 25)).toThrow()
@@ -163,6 +163,28 @@ it("keeps the starter, exclusive send claim and Telegram receipt across restarts
   expect(scenes.readPublic(id)).toBeUndefined()
   expect(scenes.publicCanvas(id)).toBeUndefined()
   expect(scenes.list({}).items).toHaveLength(1)
+})
+
+it("treats an unedited legacy canvas as blank without rewriting it or patching its sample objects", () => {
+  const opened = scenes.openCanvas(owner, "open")
+  const { id } = opened
+  scenes.claimCanvas(owner, id)
+  scenes.bindCanvas(owner, id, 25)
+  using db = new DatabaseSync(file)
+  const legacy = JSON.stringify({
+    ...opened.spec,
+    description: "Old sample",
+    objects: house.objects,
+  })
+  db.prepare("UPDATE scenes SET spec=? WHERE id=?").run(legacy, id)
+
+  expect(scenes.openCanvas(owner, "open")).toEqual(opened)
+  expect(scenes.readOwned(owner, id)).toEqual(opened)
+  expect(scenes.readPublicData(id)).toEqual({ spec: opened.spec, liveRevision: 1 })
+  expect(db.prepare("SELECT spec FROM scenes WHERE id=?").get(id)?.spec).toBe(legacy)
+  const first = scenes.patch(owner, id, 1, { addObjects: house.objects }, "draw")
+  expect(first.spec.objects).toEqual(house.objects)
+  expect(scenes.readPublic(id)).toEqual(first.spec)
 })
 
 it("scopes canvas delivery and message lookups to the creator, chat and topic", () => {

@@ -45,7 +45,8 @@ type SummaryRow = {
   created_at: number
   updated_at: number
 }
-type SceneRow = SummaryRow & { spec: string; revision: number }
+type SceneDataRow = { spec: string; revision: number; scene_id: string | null }
+type SceneRow = SummaryRow & SceneDataRow & { message_id: number | null }
 type OwnerKey = [userId: number, chatId: number, topicId: number]
 type SceneOperation = "create" | "update" | "unpublish"
 type Receipt = { key: string; operation: SceneOperation; request: string }
@@ -55,20 +56,10 @@ const sceneLimit = 2000
 const pageSize = 25
 const starter: ThreeSceneSpec = {
   title: "3D Canvas",
-  description: "A blue icosahedron above a circular base.",
+  description: "",
   camera: { position: [4, 3, 6], target: [0, 0, 0] },
-  background: "#edf2fa",
-  objects: [
-    {
-      shape: "icosahedron",
-      position: [0, 0, 0],
-      size: [2, 2, 2],
-      color: "#557bd6",
-      spin: { axis: "y", speed: 0.25 },
-      material: { flatShading: true },
-    },
-    { shape: "cylinder", position: [0, -1.3, 0], size: [3, 0.3, 3], color: "#a5b5ce" },
-  ],
+  background: "#fafbfc",
+  objects: [],
   light: { ambient: 1, directional: 2, position: [5, 9, 4] },
 }
 const ownerSchema = z.strictObject({
@@ -101,10 +92,15 @@ const invocationHash = (key: string) =>
 function invocation(key: string, operation: SceneOperation, ...args: (number | string)[]): Receipt {
   return { key: invocationHash(key), operation, request: hash(JSON.stringify(args)) }
 }
+function sceneSpec(row: SceneDataRow): ThreeSceneSpec {
+  // Live revision 1 is always host-created. Keep legacy starter objects out of the first patch.
+  const unedited = row.scene_id !== null && row.revision === 1
+  return threeSceneSpecSchema.parse(unedited ? starter : JSON.parse(row.spec))
+}
 function record(row: SceneRow): SceneRecord {
   return {
     id: row.id,
-    spec: threeSceneSpecSchema.parse(JSON.parse(row.spec)),
+    spec: sceneSpec(row),
     revision: row.revision,
     status: row.status,
   }
@@ -229,7 +225,8 @@ export class SceneStore {
 
   private owned(owner: OwnerKey, id: string): SceneRow | undefined {
     return this.db
-      .prepare("SELECT * FROM scenes WHERE id=? AND user_id=? AND chat_id=? AND topic_id=?")
+      .prepare(`SELECT scenes.*, scene_id, message_id FROM scenes LEFT JOIN live_canvases ON id=scene_id
+        WHERE id=? AND user_id=? AND chat_id=? AND topic_id=?`)
       .get(id, ...owner) as SceneRow | undefined
   }
 
@@ -404,10 +401,7 @@ export class SceneStore {
     const receipt = invocation(invocationKey, "update", id, expectedRevision, request)
     return this.transaction(() => {
       const row = this.requireOwned(key, id)
-      const canvas = this.db
-        .prepare("SELECT message_id FROM live_canvases WHERE scene_id=?")
-        .get(id)
-      if (canvas && (row.status !== "published" || !canvas.message_id))
+      if (row.scene_id !== null && (row.status !== "published" || !row.message_id))
         throw new SceneStoreError("conflict", "Canvas is withdrawn or not delivered")
       const previous = this.replay(key, receipt)
       if (previous) return previous
@@ -416,7 +410,7 @@ export class SceneStore {
           "conflict",
           "Scene changed; read the latest revision before editing",
         )
-      const value = "scene" in change ? change.scene : applyPatch(record(row).spec, change.patch)
+      const value = "scene" in change ? change.scene : applyPatch(sceneSpec(row), change.patch)
       this.db
         .prepare(`UPDATE scenes SET spec=?, title=?, search_title=?, revision=revision+1,
           updated_at=? WHERE id=?`)
@@ -455,11 +449,11 @@ export class SceneStore {
     const row = this.db
       .prepare(`SELECT spec, revision, scene_id FROM scenes LEFT JOIN live_canvases ON id=scene_id
         WHERE id=? AND status='published'`)
-      .get(id)
+      .get(id) as SceneDataRow | undefined
     if (!row) return undefined
     return {
-      spec: threeSceneSpecSchema.parse(JSON.parse(String(row.spec))),
-      ...(row.scene_id !== null && { liveRevision: Number(row.revision) }),
+      spec: sceneSpec(row),
+      ...(row.scene_id !== null && { liveRevision: row.revision }),
     }
   }
 
