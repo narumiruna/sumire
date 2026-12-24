@@ -32,7 +32,11 @@ import type { ThreeProjectStore } from "../three-projects/store.js"
 import { threeProjectToolName } from "../three-projects/types.js"
 import { createBotUrlLoader } from "../url-loader.js"
 import { traceUrlLoad } from "../url-telemetry.js"
-import { type CodingExecutionFactory, createCodingExecutionFactory } from "./coding-execution.js"
+import {
+  type CodingExecutionFactory,
+  codingWorkspace,
+  createCodingExecutionFactory,
+} from "./coding-execution.js"
 import { chatAttachmentToolNames, createChatAttachmentTools } from "./durable/chat-attachments.js"
 import {
   createDurableCodemode,
@@ -141,7 +145,7 @@ export async function createPiSessionFactory(
   const codingNames = new Set(coding.map((tool) => tool.name))
   const permission = (name: string) => (native && codingNames.has(name) ? `native_${name}` : name)
   const codingPermissions = [...codingNames].map(permission)
-  const projects = native ? undefined : control.projects
+  const { projects } = control
   const attachments = new ChatAttachmentIndex(settings.botSessionLogDir)
   const morselPublisher = createMorselPublisher(settings, control.runtime)
   const sceneStore =
@@ -222,7 +226,7 @@ export async function createPiSessionFactory(
           available: Boolean(projects),
           reason: projects
             ? "Three.js project publishing is configured for authorized private chats and groups."
-            : "Requires BOT_VM_BACKEND=qemu, an HTTPS SUMIRE_ORIGIN with a DNS hostname and isolated workers.",
+            : "Requires an HTTPS SUMIRE_ORIGIN with a DNS hostname and a configured project worker.",
         },
         ...Object.fromEntries(
           threeSceneToolNames.map((name) => [
@@ -417,7 +421,7 @@ export async function createPiSessionFactory(
               createThreeProjectTool(
                 projects.store,
                 projects.worker,
-                path.join(settings.botSessionLogDir, String(chatId), "workspace"),
+                codingWorkspace(settings, chatId),
                 chatId,
                 authorize,
                 logger,

@@ -54,14 +54,15 @@ describe("loadSettings", () => {
     expect(loadSettings({ BOT_VM_BACKEND: backend })).toEqual(loadSettings())
   })
 
-  it("keeps the HTTPS origin but disables VM project workers in native mode", () => {
+  it("configures native projects from the same HTTPS origin as QEMU", () => {
     const settings = loadSettings({
       BOT_VM_BACKEND: " native ",
       SUMIRE_ORIGIN: "https://sumire.example.test",
     })
     expect(settings.vmBackend).toBe("native")
     expect(settings.admin.origin).toBe("https://sumire.example.test")
-    expect(settings.threeProjectsBaseDomain).toBeUndefined()
+    expect(settings.threeProjectsBaseDomain).toBe("sumire.example.test")
+    expect(loadSettings({ BOT_VM_BACKEND: "native" }).threeProjectsBaseDomain).toBeUndefined()
   })
 
   it.each(["libkrun", " libkrun ", "krun", "QEMU", "invalid"])(

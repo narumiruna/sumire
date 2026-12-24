@@ -70,7 +70,7 @@ export async function startApplication(): Promise<void> {
           baseDomain: settings.threeProjectsBaseDomain,
         })
         projectStore.recover((owner) => assertThreeProjectAccess(store, owner))
-        projectWorker = new ThreeProjectWorker()
+        projectWorker = new ThreeProjectWorker({ backend: settings.vmBackend })
       }
       const sendCanvas: SendCanvas = (...args) => telegramCanvas(telegram.bot.api)(...args)
       const control = {

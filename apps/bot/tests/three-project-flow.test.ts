@@ -64,13 +64,18 @@ async function setup(
   chat: typeof privateChat | typeof group | typeof forum,
   topicId?: number,
   live = false,
+  vmBackend: "qemu" | "native" = "qemu",
 ) {
   const owner = { userId: user.id, chatId: chat.id, topicId }
   const topic = (id = topicId) => (id ? { is_topic_message: true, message_thread_id: id } : {})
-  const { admin, threeProjectsBaseDomain } = loadSettings({ BOT_ADMIN_ID: "7", SUMIRE_ORIGIN })
+  const { admin, threeProjectsBaseDomain } = loadSettings({
+    BOT_ADMIN_ID: "7",
+    SUMIRE_ORIGIN,
+    BOT_VM_BACKEND: vmBackend,
+  })
   const displayOrigin = sumireOriginSchema.parse(SUMIRE_ORIGIN)
   if (!threeProjectsBaseDomain || !displayOrigin) throw new Error("Missing project domain")
-  const pi = await createPiFixture({ admin, threeProjectsBaseDomain })
+  const pi = await createPiFixture({ admin, threeProjectsBaseDomain, vmBackend })
   close.push(pi.cleanup)
   const control = new TestAdminStore(
     path.join(pi.root, "projects-admin.sqlite"),
@@ -348,6 +353,24 @@ const details = {
     { shape: "sphere", position: [0, 0.6, 0], size: [1, 1, 1], color: "#4477ff" },
   ],
 }
+
+it.each(["native", "qemu"] as const)(
+  "uses the %s chat workspace and requires creator confirmation",
+  async (backend) => {
+    const f = await setup(privateChat, undefined, false, backend)
+    const confirmation = await f.submit()
+    const directory = backend === "native" ? "native-workspace" : "workspace"
+    expect(f.worker.build.mock.calls[0]?.slice(0, 2)).toEqual([
+      path.join(f.pi.settings.botSessionLogDir, String(privateChat.id), directory),
+      "demo",
+    ])
+    expect(f.buttons.some((b) => b.data.startsWith("three:withdraw:"))).toBe(false)
+    await f.click(confirmation, confirmation.id, other)
+    expect(f.buttons.some((b) => b.data.startsWith("three:withdraw:"))).toBe(false)
+    await f.click(confirmation)
+    expect(f.buttons.some((b) => b.data.startsWith("three:withdraw:"))).toBe(true)
+  },
+)
 
 it.each([privateChat, group, forum])(
   "delivers one public canvas before drawing and links only the confirmed program ($type)",

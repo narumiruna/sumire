@@ -1,13 +1,21 @@
 # Three.js worker packaging
 
-The QEMU bot image contains two local Gondolin images for this worker. The native image omits both. The worker starts a new offline QEMU guest for each phase and destroys it before returning or starting the next phase. It runs one job at a time.
+The bot snapshots only `index.html`, `src/`, and optional `public/` from the selected chat workspace. It admits one job at a time. It validates build artifacts before rendering and checks both returned PNGs. A preview never publishes a project.
 
-1. The build guest gets a read-only copy of `index.html`, `src/`, and optional `public/`. Use external JavaScript or TypeScript modules, CSS, relative assets, and the supplied `three` package and its addons. Put runtime assets such as GLB files and textures in `public/`. The worker does not pass workspace environment variables. The guest does not install packages or load project build configuration. `build-dependency-lock.mjs` selects the Vite and Three.js dependency closure from the root npm lock; other Sumire packages do not enter the guest.
-2. The render guest gets a separate read-only mount of the validated artifact only. It serves those files from guest loopback under `/v/1/` with the display service's Content Security Policy. Each viewport needs a draw to a visible WebGL canvas. The guest returns PNGs, not browser logs or arbitrary files. Chrome Headless Shell and its glibc libraries come from the locked Playwright download; ANGLE uses SwiftShader. The renderer does not promise WebGPU or support for browser workers.
+1. Build: use external JavaScript or TypeScript modules, CSS, relative assets, and the supplied `three` package and its addons. Put GLB files and textures in `public/`. The worker does not install packages or load project build configuration. `build-dependency-lock.mjs` selects Vite and Three.js from the root npm lock.
+2. Render: only the validated artifact enters the render phase. The renderer serves it from loopback under `/v/1/` with the display service's Content Security Policy. Each viewport needs a visible WebGL draw. The locked Playwright Chromium headless shell uses ANGLE with SwiftShader. WebGPU and browser workers are not supported.
 
-The preview checks the current framebuffer on a draw. It skips repeated checks on an offscreen target until the binding can change. After a slow visible draw, it defers recurring animation callbacks in proportion to frame cost. It lets new callbacks and completed resources trigger work. After tracked requests finish, the first settling pass lets queued application callbacks run for one frame. This lets a slow loading screen give way to the next draw. Throttling resumes before the next frame. Static scenes do not need an animation callback. The renderer checks for a stable request set across successive frames. Both the loading screen and the draw after assets load must fit the original 120-second frame budget. The renderer checks page state, pauses animation, captures the PNG and checks again. A changed request set during capture fails the preview. The published files are unchanged. The host accepts only ordered stage markers from the render guest. It does not log browser output or page data. See [Three.js preview failures](../../../TROUBLESHOOTING.md#threejs-preview-failures).
+## Isolation
 
-See the [worker limits](../src/types.ts) for caps, per-phase deadlines, and viewport sizes. Nothing in these guests can approve or publish a project.
+- **QEMU:** The bot image includes two local Gondolin images. Each phase gets a fresh offline guest and a read-only input mount. The guest is destroyed before the next phase.
+- **Native:** The `three-native` Compose profile runs `three-worker` without external networking, bot credentials, workspace mounts or publication storage. The only shared mount between the bot and worker is the socket volume, read-only in the bot at `/run/sumire-three`. Bounded snapshots and results pass over that Unix socket. No Docker API access is needed. If the worker is unavailable, builds fail instead of executing in the bot.
+- The native service has a read-only root, a 256 MiB temporary filesystem, a quota of two CPUs, a 1536 MiB memory limit and a 256-task limit. Each phase starts with a fresh directory and PID namespace. Disconnecting cancels the process tree. The next phase waits for cleanup. The Docker host must permit unprivileged user namespaces under the supplied seccomp profile. Chromium sandboxing also needs `SYS_CHROOT` in the bounding set. Do not disable the sandbox to work around a launch failure. This is container isolation, not a new VM per phase.
+
+## Frame checks
+
+The preview checks the current framebuffer on a draw. It skips repeated checks on an offscreen target until the binding can change. After a slow visible draw, it defers recurring animation callbacks in proportion to frame cost. It lets new callbacks and completed resources trigger work. After tracked requests finish, the first settling pass lets queued application callbacks run for one frame. This lets a slow loading screen give way to the next draw. Throttling resumes before the next frame. Static scenes do not need an animation callback. The renderer checks for a stable request set across successive frames. Both the loading screen and the draw after assets load must fit the original 120-second frame budget. The renderer checks page state, pauses animation, captures the PNG and checks again. A changed request set during capture fails the preview. The published files are unchanged. The host accepts only ordered stage markers from the renderer. It does not log browser output or page data. See [Three.js preview failures](../../../TROUBLESHOOTING.md#threejs-preview-failures).
+
+See the [worker limits](../src/types.ts) for caps, per-phase deadlines, and viewport sizes. Nothing in the workers can approve or publish a project.
 
 ## Build dependencies
 
@@ -24,7 +32,35 @@ CI runs this stage separately from the production application import check.
 
 ## Offline smoke test
 
-From the repo root, build and run the worker fixture on a Linux Docker host with QEMU support. The run uses no Telegram account or production volume. The image build needs access to the package and browser repositories; the fixture does not need network access.
+Run from the repository root with Linux containers. Builds need access to package and browser repositories. Tests use synthetic files, no bot credentials and no production volumes. Use a Docker host that supports the selected backend.
+
+### Native
+
+Build both targets. Run the isolated worker, then run the fixture from the native bot image without starting the bot:
+
+```sh
+docker build --target three-native-worker -t sumire:check-three-worker .
+docker build --target runtime-native -t sumire:check-three-client .
+(
+  set -eu
+  socket=$(docker volume create)
+  worker=$(docker run -d --rm --init --network none --read-only \
+    --cap-drop ALL --cap-add SYS_CHROOT --security-opt no-new-privileges:true \
+    --security-opt seccomp=./apps/bot/resources/chromium/seccomp-profile.json \
+    --cpus 2 --memory 1536m --pids-limit 256 --tmpfs /tmp:rw,nosuid,nodev,size=256m \
+    -v "$socket:/run/sumire-three" sumire:check-three-worker)
+  trap 'docker rm -f "$worker"; docker volume rm "$socket"' EXIT
+  docker exec "$worker" sh -ec 'for n in 1 2 3 4 5; do test ! -S /run/sumire-three/worker.sock || exit 0; sleep 1; done; exit 1'
+  docker run --rm --init --network none --entrypoint node \
+    -v "$socket:/run/sumire-three:ro" sumire:check-three-client \
+    /app/packages/three-projects/scripts/check-three-project-worker.mjs --native --runs=3
+  docker exec "$worker" sh -ec 'test -z "$(ls -A /tmp)"'
+)
+```
+
+The native fixture prints the client container's memory peak. To measure the worker separately on cgroup v2, run `docker exec "$worker" grep . /sys/fs/cgroup/memory.peak` before cleanup. Confirm the worker returns to an empty `/tmp` after the test.
+
+### QEMU
 
 ```sh
 docker build -t sumire:three-worker-check .
@@ -37,7 +73,9 @@ docker run --rm --network none --entrypoint node \
 printf '%s\n' "$evidence"
 ```
 
-The command runs each positive fixture three times, then checks a synchronous single draw, a throttled loop that replaces its loading screen without a network request, invalid source paths, unsupported imports, missing assets, blocked requests, cancellation and a context that never draws. The two positive fixtures use TypeScript, a GLB model, a PNG texture, a custom shader and postprocessing. One animates 5,400 separate meshes. The other displays a magenta loading frame before requesting its model and texture. A screenshot of the loading frame fails.
+### Expected results
+
+Each command runs each positive fixture three times, then checks a synchronous single draw, a throttled loop that replaces its loading screen without a network request, invalid source paths, unsupported imports, missing assets, blocked requests, cancellation and a context that never draws. The two positive fixtures use TypeScript, a GLB model, a PNG texture, a custom shader and postprocessing. One animates 5,400 separate meshes. The other displays a magenta loading frame before requesting its model and texture. A screenshot of the loading frame fails.
 
 Check the exit status and the `PASS` lines, including build, preview and cleanup times. The limits are 60 seconds for the build and 270 seconds for **both** views together. The test decodes desktop (640×420) and mobile (320×480) PNGs, checks the orange center and blue corner, and prints the manifest SHA-256. The evidence directory contains only synthetic builds and images. Do not mount a bot volume, credentials or project data.
 

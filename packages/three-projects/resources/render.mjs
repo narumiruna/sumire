@@ -5,6 +5,9 @@ import { setTimeout } from "node:timers/promises"
 import { chromium } from "playwright-core"
 
 const { files, views, maxBytes, csp } = JSON.parse(process.argv[2])
+const native = process.argv.at(-1) === "--native"
+const artifact = native ? `${process.cwd()}/input` : "/artifact"
+const resultDir = native ? `${process.cwd()}/result` : "/tmp/result"
 const routes = new Map(files.map(([file, mime]) => [`/v/1/${file}`, { file, mime }]))
 const server = createServer((request, response) => {
   const entry = routes.get(request.url)
@@ -20,7 +23,7 @@ const server = createServer((request, response) => {
     response.end()
     return
   }
-  const stream = createReadStream(`/artifact/${entry.file}`)
+  const stream = createReadStream(`${artifact}/${entry.file}`)
   stream.on("error", () => response.destroy())
   response.on("close", () => stream.destroy())
   stream.pipe(response)
@@ -284,6 +287,7 @@ try {
   browser = await chromium.launch({
     headless: true,
     executablePath: "/opt/browser/chrome-headless-shell",
+    chromiumSandbox: native,
     timeout: 40_000,
     args: [
       "--disable-dev-shm-usage",
@@ -292,7 +296,7 @@ try {
       "--js-flags=--jitless",
     ],
   })
-  await mkdir("/tmp/result")
+  await mkdir(resultDir)
   for (const [name, viewport] of Object.entries(views)) {
     view = observe(name)
     view.mark("context")
@@ -435,7 +439,7 @@ try {
         const png = Buffer.from(data, "base64")
         bytes += png.length
         if (bytes > maxBytes) throw new PreviewError(11)
-        await writeFile(`/tmp/result/${name}.png`, png)
+        await writeFile(`${resultDir}/${name}.png`, png)
       } catch (error) {
         throw failure ?? error
       }
@@ -451,7 +455,7 @@ try {
     }
     if (first) break
   }
-  if (!first) await writeFile("/tmp/result/browser-version", browser.version())
+  if (!first) await writeFile(`${resultDir}/browser-version`, browser.version())
 } catch (error) {
   record(error, view)
 } finally {

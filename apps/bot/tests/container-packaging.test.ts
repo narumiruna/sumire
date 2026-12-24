@@ -98,7 +98,7 @@ describe("container application packaging", () => {
     const audio = dockerfile.split(" AS audio-dependencies\n")[1]?.split("\nFROM ")[0]
     expect(audio).toContain('"yt-dlp[default,deno]==')
 
-    const runtimeUser = dockerfile.split("\nUSER app\n")[1]
+    const runtimeUser = dockerfile.split(" AS runtime-base\n")[1]?.split("\nUSER app\n")[1]
     expect(runtimeUser).toContain(
       "RUN --network=none node /app/apps/bot/scripts/check-url-failures.mjs",
     )
@@ -123,7 +123,7 @@ describe("container application packaging", () => {
     expect(compose).toContain("- whisper-cache:/app/.cache/whisper")
     expect(compose).toMatch(/^ {2}transformers-cache:$/m)
     expect(compose).toMatch(/^ {2}whisper-cache:$/m)
-    const runtimeUser = dockerfile.split("\nUSER app\n")[1]
+    const runtimeUser = dockerfile.split(" AS runtime-base\n")[1]?.split("\nUSER app\n")[1]
     expect(runtimeUser).toContain(
       "RUN --network=none node /app/apps/bot/scripts/check-url-failures.mjs",
     )
@@ -147,7 +147,11 @@ describe("container application packaging", () => {
       .split("FROM runtime-dependencies AS runtime-base\n")[1]
       ?.split("\nFROM ")[0]
     const deps = dockerfile.split(" AS runtime-dependencies\n")[1]?.split("\nFROM ")[0]
-    for (const stage of [base, deps]) {
+    const worker = dockerfile.split(" AS three-native-worker\n")[1]?.split("\nFROM ")[0]
+    expect(worker).toContain("USER app\nENTRYPOINT")
+    expect(worker).toContain("native-server.js")
+    expect(worker).not.toContain("--from=runtime-application")
+    for (const stage of [base, deps, worker]) {
       expect(stage).toBeDefined()
       expect(stage).not.toMatch(/qemu|--from=gondolin-image|--from=three-project-images/)
     }

@@ -13,6 +13,7 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     "positive-only": { type: "boolean" },
+    native: { type: "boolean" },
     runs: { type: "string", default: "1" },
     fixture: { type: "string", default: "both" },
   },
@@ -25,7 +26,9 @@ const evidence = positionals[0]
 const positiveOnly = values["positive-only"]
 const workspace = await mkdtemp(join(tmpdir(), "sumire-offline-three-"))
 const project = join(workspace, "project")
-const worker = new ThreeProjectWorker()
+const worker = values.native
+  ? new ThreeProjectWorker({ backend: "native" })
+  : new ThreeProjectWorker()
 const signal = new AbortController().signal
 const start = performance.now()
 const log = (message) => console.log(`${Math.round(performance.now() - start)} ms: ${message}`)
@@ -195,7 +198,7 @@ function trace(label) {
   let first
   const report = (stage, details = { step: stage, protocol: "legacy" }) => {
     const now = performance.now()
-    if (stage === "render_vm") preview = now
+    if (stage === "render_vm" || stage === "render_native") preview = now
     if (closing) cleanupMs += now - last
     closing = !details.code && details.step.endsWith("_close")
     const key = details.viewport ? `${details.viewport}_${details.step}` : details.step
@@ -238,7 +241,12 @@ async function positive(fixture, run) {
   const { report, steps, timing, first } = trace(label)
   let elapsed
   try {
-    const result = await worker.build(workspace, "/workspace/project", signal, report)
+    const result = await worker.build(
+      workspace,
+      values.native ? "project" : "/workspace/project",
+      signal,
+      report,
+    )
     elapsed = timing()
     // The same script can run on the baseline image for a like-for-like comparison.
     const legacy = [
@@ -266,18 +274,18 @@ async function positive(fixture, run) {
         ? legacy
         : [
             "source",
-            "build_vm",
+            values.native ? "build_native" : "build_vm",
             "build",
             "artifact",
-            "build_vm_close",
-            "render_vm",
+            ...(values.native ? [] : ["build_vm_close"]),
+            values.native ? "render_native" : "render_vm",
             "render_start",
             "launch",
             ...viewSteps("desktop"),
             ...viewSteps("mobile"),
             "browser_close",
             "images",
-            "render_vm_close",
+            ...(values.native ? [] : ["render_vm_close"]),
           ],
     )
     assert.deepEqual(result.files.find(({ path }) => path === "triangle.glb")?.bytes, glb)
@@ -414,8 +422,10 @@ async function negative(result) {
   await assert.rejects(worker.build(workspace, "project", signal), missing("build"))
   const controller = new AbortController()
   const reason = new Error("Fixture cancelled")
-  const pending = worker.preview(result.files, controller.signal)
-  const timer = setTimeout(() => controller.abort(reason), 1_000)
+  const pending = worker.preview(result.files, controller.signal, (stage) => {
+    if (values.native && stage === "desktop_frame") controller.abort(reason)
+  })
+  const timer = setTimeout(() => controller.abort(reason), values.native ? 15_000 : 1_000)
   try {
     await assert.rejects(pending, (error) => error === reason)
   } finally {

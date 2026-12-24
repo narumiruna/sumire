@@ -337,7 +337,7 @@ Links have no automatic expiry. The scene and its visibility persist across rest
 
 ## Publish an interactive Three.js project
 
-This feature requires `BOT_VM_BACKEND=qemu`. Native deployments can still use the separate JSON scene viewer.
+With `BOT_VM_BACKEND=native`, run the `three-native` Compose profile for builds and previews. With `qemu`, the bot starts disposable guests instead. Both use the `three-projects` display profile for published programs. The separate JSON scene viewer needs neither profile.
 
 After [project publishing setup](../../docs/webui.md#threejs-project-publishing), ask Sumire in a private chat or mention it in an approved group. For example: “@your_bot build a Three.js solar system with a speed control.” If the four scene tools are enabled, the first public link shows a simplified scene, not the program or its source. The bot posts desktop and mobile program screenshots in that chat. Group members can see them. Only the creator can confirm publication, edit, or withdraw in the original chat and topic.
 

@@ -6,6 +6,8 @@ export type WorkerCode =
 type Viewport = "desktop" | "mobile"
 export type ThreeProjectStage =
   | "source"
+  | "build_native"
+  | "render_native"
   | "build_vm"
   | "build"
   | "artifact"
@@ -55,7 +57,13 @@ export interface WorkerDetails extends Sample {
   remainingMs?: number
   protocol?: "invalid" | "missing" | "v2"
   code?: WorkerCode
-  reason?: keyof typeof failures | "cancelled" | "host_timeout" | "vm_interrupted" | "worker"
+  reason?:
+    | keyof typeof failures
+    | "cancelled"
+    | "host_timeout"
+    | "vm_interrupted"
+    | "native_interrupted"
+    | "worker"
 }
 
 export type ReportStage = (stage: ThreeProjectStage, details?: WorkerDetails) => void
@@ -89,7 +97,14 @@ export class WorkerProgress {
   first?: ThreeProjectWorkerError
   protocol?: WorkerDetails["protocol"]
 
-  constructor(private readonly report?: ReportStage) {}
+  readonly interruption: "native_interrupted" | "vm_interrupted"
+
+  constructor(
+    private readonly report?: ReportStage,
+    backend: "qemu" | "native" = "qemu",
+  ) {
+    this.interruption = backend === "native" ? "native_interrupted" : "vm_interrupted"
+  }
 
   phase(ms: number) {
     this.deadline = performance.now() + ms
@@ -125,7 +140,7 @@ export class WorkerProgress {
       ...this.details,
       ...sample,
       code: fault.code,
-      reason: reason ?? (known ? "worker" : "vm_interrupted"),
+      reason: reason ?? (known ? "worker" : this.interruption),
     }
     this.emit()
   }

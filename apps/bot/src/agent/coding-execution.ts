@@ -22,6 +22,11 @@ export type CodingExecutionFactory = (options: {
   saveAttachment?: SaveChatAttachment
 }>
 
+export function codingWorkspace(settings: Settings, chatId: number) {
+  const name = settings.vmBackend === "native" ? "native-workspace" : "workspace"
+  return path.join(settings.botSessionLogDir, String(chatId), name)
+}
+
 async function ensureDirectory(directory: string) {
   await mkdir(directory, { recursive: true, mode: 0o700 })
   if (!(await lstat(directory)).isDirectory()) throw new Error("Expected a workspace directory")
@@ -33,7 +38,7 @@ export async function createCodingExecutionFactory(
   if (settings.vmBackend === "native") {
     return async ({ chatId, authorize, shellEnvironment, authorizeShell }) => {
       // Never follow a guest's saved paths on the host. This cwd is not a security boundary.
-      const cwd = path.join(settings.botSessionLogDir, String(chatId), "native-workspace")
+      const cwd = codingWorkspace(settings, chatId)
       await ensureDirectory(cwd)
       const env = new NodeExecutionEnv({ cwd })
       return {
@@ -60,7 +65,7 @@ export async function createCodingExecutionFactory(
   const capacity = new SandboxCapacity()
   return async ({ chatId, ...options }) => {
     const sandbox = new GondolinSandbox({
-      workspace: path.join(settings.botSessionLogDir, String(chatId), "workspace"),
+      workspace: codingWorkspace(settings, chatId),
       capacity,
       ...options,
     })
