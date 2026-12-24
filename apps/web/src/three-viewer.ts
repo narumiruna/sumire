@@ -28,6 +28,7 @@ const canvas = element<HTMLCanvasElement>("scene-view")
 const viewport = element("scene-viewport")
 const status = element("status")
 const viewMessage = element("view-message")
+const blank = element("blank-canvas")
 const metadata = element("scene-metadata")
 const info = element("scene-info")
 const infoButton = element<HTMLButtonElement>("scene-info-button")
@@ -73,6 +74,7 @@ if (nativePopover) {
 function showMessage(message: string) {
   hideInfo()
   canvas.hidden = true
+  blank.hidden = true
   infoButton.hidden = true
   viewMessage.prepend(metadata)
   viewMessage.hidden = false
@@ -445,13 +447,19 @@ function loadScene() {
   })
   showMessage("Loading scene…")
   watchScene(scenePath, {
-    display(data) {
-      pending = data
-      showDrawing()
+    display(data, waiting) {
       document.title = `${data.title} | Sumire`
       title.textContent = data.title
       description.textContent = data.description
       description.hidden = !data.description
+      toggle.hidden = waiting
+      blank.hidden = !waiting
+      if (waiting) {
+        viewMessage.hidden = true
+        return
+      }
+      pending = data
+      showDrawing()
     },
     setProject(release) {
       const next = release && `${release.url}v/${release.revision}/canvas.html`

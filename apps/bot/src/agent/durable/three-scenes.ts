@@ -170,7 +170,7 @@ export function createThreeSceneTools(
     return defineTool({
       name: action.name,
       description: opening
-        ? "Call with {} first to open and send a public live canvas before drawing. Use update_three_scene in stages with the returned revision. " +
+        ? "Call with {} first to open and send a blank public live canvas. For drawings, start with patch.addObjects and the returned revision. " +
           action.description
         : action.description,
       parameters: z.toJSONSchema(schema, { target: "draft-7" }),

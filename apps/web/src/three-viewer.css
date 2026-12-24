@@ -47,6 +47,32 @@ canvas:focus-visible {
   outline-offset: -3px;
 }
 
+#blank-canvas {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding-block-start: 42vh;
+  overflow: hidden;
+  text-align: center;
+  color: #56616e;
+  background: #fafbfc;
+  letter-spacing: 0.06em;
+}
+
+#blank-canvas::before {
+  content: "";
+  position: absolute;
+  inset: 0 -20%;
+  --cell: clamp(2rem, 6vh, 4rem);
+  background-image:
+    linear-gradient(#d9dee4 1px, transparent 1px),
+    linear-gradient(90deg, #d9dee4 1px, transparent 1px);
+  background-size: var(--cell) var(--cell);
+  background-position: center;
+  transform: perspective(70vh) rotateX(60deg);
+  mask-image: linear-gradient(transparent 42%, black 90%);
+}
+
 .view-message {
   max-inline-size: min(36rem, calc(100% - var(--view-left) - var(--view-right)));
   max-block-size: calc(100% - var(--view-top) - var(--view-bottom));

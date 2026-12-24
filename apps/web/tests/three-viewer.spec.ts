@@ -475,6 +475,13 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
     color: "#795239",
     spin: { axis: "y", speed: 1 },
   }
+  const blank: ThreeSceneSpec = {
+    title: "3D Canvas",
+    description: "",
+    background: "#fafbfc",
+    camera: { position: [4, 3, 6], target: [0, 0, 0] },
+    objects: [],
+  }
   let stage: ThreeSceneSpec = {
     ...cabin,
     title: "Foundation",
@@ -511,7 +518,7 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
         return route.fulfill({ json: { revision, projectUrl, projectRevision } })
       if (endpoint !== "/data") unexpected.push(endpoint)
       return route.fulfill({
-        json: stage,
+        json: revision === 1 ? blank : stage,
         headers: { "X-Sumire-Live": "1", "X-Sumire-Revision": String(revision) },
       })
     })
@@ -539,8 +546,31 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
 
   try {
     const otherRequests = await Promise.all(viewers.map(visit))
+    for (const page of viewers) {
+      await expect(page.getByRole("status")).toHaveText("正在創作中…")
+      await expect(page.locator("#scene-info-button")).toBeHidden()
+      await expect(page.locator("canvas")).toBeHidden()
+      await expect(page.locator("canvas")).not.toHaveAttribute("data-engine")
+      await page.screenshot({
+        path: testInfo.outputPath(`${page === mobile ? "mobile" : "desktop"}-blank.png`),
+        scale: "css",
+      })
+    }
+
+    projectUrl = published
+    for (const page of viewers) {
+      await expect(page.frameLocator("iframe").getByRole("heading")).toHaveText("Build 1")
+      await expect(page.locator("#blank-canvas")).toBeHidden()
+      await expect(page.locator("#toggle-project")).toBeHidden()
+      await expect(page.locator("canvas")).not.toHaveAttribute("data-engine")
+    }
+
+    projectUrl = undefined
+    revision = 2
     await Promise.all(
       viewers.map(async (page) => {
+        await expect(page.locator("#scene-info-button")).toBeVisible({ timeout: 10_000 })
+        await expect(page.locator("#blank-canvas")).toBeHidden()
         await page.locator("#scene-info-button").click()
         await page.getByRole("button", { name: "Pause animation" }).click()
         await page.keyboard.press("Escape")
@@ -565,7 +595,7 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
     for (const [i, image] of moved.entries()) expect(initial[i]?.equals(image)).toBe(false)
 
     stage = { ...stage, title: "Outline", objects: [base, ...cabin.objects.slice(0, 2)] }
-    revision = 2
+    revision = 3
     const outline = await frames("outline")
     for (const [i, image] of outline.entries()) expect(moved[i]?.equals(image)).toBe(false)
 
@@ -630,7 +660,7 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
       await expect(page.locator("canvas")).toBeVisible()
       await page.getByRole("button", { name: "Show project" }).click()
       await expect(frame.contentFrame().getByRole("heading")).toHaveText("Build 1")
-      expect(requests.get(page)?.filter((x) => x === "/data")).toHaveLength(4)
+      expect(requests.get(page)?.filter((x) => x === "/data")).toHaveLength(5)
     }
     projectRevision = 2
     for (const page of viewers) {

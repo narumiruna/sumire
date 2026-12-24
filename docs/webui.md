@@ -327,6 +327,8 @@ Sign in and open **3D scenes**. Search by title or part of a scene ID, or filter
 
 With the four [scene tools](../apps/bot/README.md#share-a-3d-scene) enabled, a new drawing in an authorized Telegram chat opens a **public Live Canvas** automatically. The creator does not need to confirm or open it. Anyone with the link can watch from outside the chat without signing in. The link grants no editing, retry, publication or withdrawal rights.
 
+The initial canvas shows a light gray grid and **正在創作中…**. This means no drawing or confirmed project is available yet. It does not indicate whether a task is still running. The viewer does not start WebGL for the grid. The first drawing update or confirmed project replaces it automatically.
+
 A live viewer checks for new drawing and project revisions every two seconds while visible. Changes to a drawing preserve your adjusted camera, zoom and pause state. Updates can skip intermediate versions. A connection failure keeps the last drawing but removes the project frame until the viewer verifies the current release again. The viewer retries with a delay of up to 30 seconds. After confirmed withdrawal it clears the scene and stops checking. Older static scenes still load once.
 
 The built-in drawing fills the browser viewport. Published projects can define their own controls. Drag with the right mouse button or two fingers to pan without rotating. To pan with the keyboard, focus the 3D view and press **Shift** + an arrow key. Left-button drag, one-finger drag, and unmodified arrow keys still orbit the scene.
@@ -339,7 +341,7 @@ Use the same HTTPS `SUMIRE_ORIGIN` and proxy for `/three/<id>`, `/three/<id>/dat
 
 ## Three.js project publishing
 
-A project uses HTML, JavaScript or TypeScript, Three.js and bundled assets on a separate HTTPS hostname. Before approval, the public canvas shows the drawing or the last confirmed project. A new draft is never public. After confirmation, `/three/<id>` runs the same approved files in a sandboxed, cross-origin frame. The canvas switches to new releases automatically, even if the drawing has not changed. Select **Show drawing** or **Show project** to switch views, or **Open full project** for a separate tab. Hiding the page removes the frame; it reloads after the next successful check. Withdrawing the program restores the drawing. Withdrawing the canvas stops live sharing. Neither action withdraws the other publication or recalls saved copies.
+A project uses HTML, JavaScript or TypeScript, Three.js and bundled assets on a separate HTTPS hostname. Before approval, the public canvas shows the drawing or the last confirmed project. A new draft is never public. After confirmation, `/three/<id>` runs the same approved files in a sandboxed, cross-origin frame. The canvas switches to new releases automatically, even if the drawing has not changed. Select **Open full project** for a separate tab. If the canvas has a drawing, use **Show drawing** and **Show project** to switch views. Hiding the page removes the frame; it reloads after the next successful check. Withdrawing the program restores the drawing or the blank canvas. Withdrawing the canvas stops live sharing. Neither action withdraws the other publication or recalls saved copies.
 
 ### Enable project publishing
 
