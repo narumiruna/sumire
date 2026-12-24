@@ -48,7 +48,7 @@ The bot keeps Logfire logs and traces when `LOGFIRE_TOKEN` is configured. Set `S
 
 ### Coding sandbox
 
-By default, `read`, `write`, `edit`, and `bash` use disposable Gondolin VMs, including calls through CodeMode. For **trusted chats only**, `BOT_VM_BACKEND=native` builds without QEMU or guest images. Native tools run as the bot user and can access credentials and other chats' data. [Review the risks, rebuild, and grant native permissions separately](docs/gondolin-sandbox.md#vm-backend).
+Local runs and Compose default to `qemu` for `read`, `write`, `edit`, and `bash`, including calls through CodeMode. GitHub Actions deployment defaults to `native` for **trusted chats only**, without QEMU or guest images. Set the repository variable `BOT_VM_BACKEND=qemu` to keep VM isolation. Native tools run as the bot user and can access credentials and other chats' data. [Review the risks, rebuild, and grant native permissions separately](docs/gondolin-sandbox.md#vm-backend).
 
 ### WebUI
 

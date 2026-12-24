@@ -17,6 +17,8 @@ jobs:
   deploy:
     name: deploy-bot
     runs-on: self-hosted
+    env:
+      BOT_VM_BACKEND: ${{ vars.BOT_VM_BACKEND || 'native' }}
 
     steps:
       - name: Checkout repository
@@ -29,7 +31,6 @@ jobs:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
           BOT_ADMIN_ID: ${{ vars.BOT_ADMIN_ID }}
-          BOT_VM_BACKEND: ${{ vars.BOT_VM_BACKEND || 'qemu' }}
           SUMIRE_ORIGIN: ${{ vars.SUMIRE_ORIGIN }}
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
           LOGFIRE_TOKEN: ${{ secrets.LOGFIRE_TOKEN }}
@@ -52,7 +53,6 @@ jobs:
 
       - name: Deploy TypeScript bot with Docker Compose
         env:
-          BOT_VM_BACKEND: ${{ vars.BOT_VM_BACKEND || 'qemu' }}
           SUMIRE_ORIGIN: ${{ vars.SUMIRE_ORIGIN }}
         run: |
           docker compose build sumire

@@ -6,8 +6,8 @@ Both backends expose `read`, `write`, `edit`, and `bash` to Pi. Direct and CodeM
 
 | `BOT_VM_BACKEND` | Execution | WebUI permissions |
 | --- | --- | --- |
-| `qemu` (default, including unset or empty) | Disposable Gondolin VMs | `read`, `write`, `edit`, `bash` |
-| `native` | Pi's Node execution environment, as the bot user | `native_read`, `native_write`, `native_edit`, `native_bash` (off by default) |
+| `qemu` (local default) | Disposable Gondolin VMs | `read`, `write`, `edit`, `bash` |
+| `native` (GitHub Actions deployment default) | Pi's Node execution environment, as the bot user | `native_read`, `native_write`, `native_edit`, `native_bash` (off by default) |
 
 **Native is for trusted users only.** In Docker, native tools run in the bot container. Outside Docker, they run directly on the machine. Anyone who can address the bot in any active chat can use the granted tools. An instruction in an untrusted message, page or file could cause the model to misuse them. Do not enable them if any participant cannot be trusted with bot state, credentials, other chats' files and the bot's network access.
 
@@ -27,7 +27,7 @@ Both backends expose `read`, `write`, `edit`, and `bash` to Pi. Direct and CodeM
    ```
 
    To return to QEMU, set `qemu` and run `docker compose up -d --build --force-recreate --wait sumire`. To restore project display, follow [project setup](webui.md#enable-project-publishing). Do not delete volumes. A restart alone does not reload configuration, and a mismatched image refuses startup.
-3. For GitHub Actions, use the existing repository **variable** `BOT_VM_BACKEND`. No new secret is required. The deployment workflow builds the selected target. It runs the display service only for QEMU with a configured `SUMIRE_ORIGIN`; otherwise it stops that service. Published artifacts remain on the volume.
+3. For GitHub Actions, `deploy.yml` uses `native` when the repository **variable** `BOT_VM_BACKEND` is unset or empty. Set it to `qemu` before deploying to keep VM isolation and project publishing. No new secret is required. The deployment workflow builds the selected target. It runs the display service only for QEMU with a configured `SUMIRE_ORIGIN`; otherwise it stops that service. Published artifacts remain on the volume.
 4. In **Tool permissions**, review the grants for the selected backend and save. For nested calls, also allow `codemode`. On a trusted staging chat, write a temporary file, edit and read it through CodeMode, and check it with Bash. Confirm the expected directory and that a disabled tool is unavailable. For QEMU, also run the [VM checks](#verification-and-rollout-gate) before reopening access.
 
 The remaining sections describe **QEMU only**.

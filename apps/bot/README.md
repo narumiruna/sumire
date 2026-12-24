@@ -708,7 +708,7 @@ The root [`.env.example`](../../.env.example) lists bot credentials and optional
 | --- | --- |
 | `BOT_TOKEN` | Required Telegram bot credential. |
 | `BOT_ADMIN_ID` | Administrator user ID for private `/admin` setup, WebUI access, and admin context. |
-| `BOT_VM_BACKEND` | `qemu` (default) or `native` (trusted users only). [Rebuild and review permissions when switching](../../docs/gondolin-sandbox.md#vm-backend). |
+| `BOT_VM_BACKEND` | `qemu` (local default) or `native` (GitHub Actions deployment default, trusted users only). [Rebuild and review permissions when switching](../../docs/gondolin-sandbox.md#vm-backend). |
 | `SUMIRE_ORIGIN` | Public HTTPS origin for the WebUI, scenes and optional Telegram webhook. Its hostname supplies the base domain for [Three.js projects](../../docs/webui.md#threejs-project-publishing). |
 | `ENCRYPTION_KEY` | Host-only 32-byte encryption key as 64 hex characters; back up separately from state. |
 | `FIRECRAWL_API_KEY` | One-time legacy import source for the managed Firecrawl fallback and MCP credential. |

@@ -10,7 +10,9 @@ it("recreates the container with the current policy and waits for health before 
     "docker compose up -d --no-build --remove-orphans --force-recreate --wait --wait-timeout 180\n          docker image prune -f",
   )
   expect(workflow).toContain("if: always()\n        run: rm -f .env")
-  expect(workflow).toContain(`BOT_VM_BACKEND: \${{ vars.BOT_VM_BACKEND || 'qemu' }}`)
+  expect(workflow.match(/^ +BOT_VM_BACKEND: .+$/gm)).toEqual([
+    `      BOT_VM_BACKEND: \${{ vars.BOT_VM_BACKEND || 'native' }}`,
+  ])
   expect(workflow).toContain(`"BOT_VM_BACKEND=\${BOT_VM_BACKEND}"`)
   expect(workflow).toContain(`SENTRY_DSN: \${{ secrets.SENTRY_DSN }}`)
   expect(workflow).toContain(`"SENTRY_DSN=\${SENTRY_DSN}"`)
