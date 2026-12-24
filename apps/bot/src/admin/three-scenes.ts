@@ -13,11 +13,12 @@ import { AdminError, type AdminStore } from "./store.js"
 export const isPublicThreeScenePath = (pathname: string) =>
   pathname === "/three" || pathname.startsWith("/three/")
 
-export function setPublicThreeSceneHeaders(res: ServerResponse) {
+export function setPublicThreeSceneHeaders(res: ServerResponse, projectDomain?: string) {
   res.setHeader("x-robots-tag", "noindex, nofollow, noarchive")
   res.setHeader(
     "content-security-policy",
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" +
+      (projectDomain ? `; frame-src https://*.${projectDomain}` : ""),
   )
 }
 
@@ -72,21 +73,30 @@ export function canvasSyncStats(logger?: Logger) {
 export function publicThreeScene(
   scenes: SceneStore | undefined,
   url: URL,
-  projects?: Pick<ThreeProjectStore, "publicUrlForCanvas">,
+  projects?: Pick<ThreeProjectStore, "publicReleaseForCanvas">,
 ) {
   const route = /^\/three\/([^/]+)(\/data|\/live)?$/.exec(url.pathname)
   const id = threeSceneIdSchema.safeParse(route?.[1])
   if (!id.success || url.search) throw new AdminError(404, "Not found")
-  if (route?.[2] === "/live") {
-    const canvas = scenes?.publicCanvas(id.data)
+  const canvas = scenes?.publicCanvas(id.data)
+  const endpoint = route?.[2]
+  if (!endpoint && canvas) return { kind: "page" as const, live: true }
+  const release = canvas && projects?.publicReleaseForCanvas(canvas.owner, id.data)
+  if (endpoint === "/live") {
     if (!canvas) throw new AdminError(404, "Not found")
-    const projectUrl = projects?.publicUrlForCanvas(canvas.owner, id.data)
-    return { kind: "live" as const, data: { revision: canvas.revision, projectUrl } }
+    return {
+      kind: "live" as const,
+      data: {
+        revision: canvas.revision,
+        projectUrl: release?.url,
+        projectRevision: release?.revision,
+      },
+    }
   }
   const scene = scenes?.readPublicData(id.data)
   if (!scene) throw new AdminError(404, "Not found")
-  if (route?.[2] === "/data") return { kind: "data" as const, ...scene }
-  return { kind: "page" as const }
+  if (endpoint === "/data") return { kind: "data" as const, ...scene, release }
+  return { kind: "page" as const, live: false }
 }
 
 const project = (row: SceneSummary, origin: string): ThreeSceneAdminRow => ({

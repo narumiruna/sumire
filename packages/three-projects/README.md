@@ -13,6 +13,14 @@ npm test --workspace @narumitw/sumire-three-projects
 
 The tests start a local read-only display server and check that it serves only verified, active revision files. They need no Telegram account or guest images.
 
+## Project budget
+
+`THREE_PROJECT_MAX_MIB` sets a per-project limit in MiB. The source snapshot and the built artifact each get the full budget, not a share of it. The default is 128 MiB each. Each tree can contain up to 384 files. The two preview PNGs still share a separate 4 MiB limit.
+
+Set the value in the root `.env` or the non-secret GitHub Actions variable of the same name. Use a decimal integer from 24 to 512, without signs or leading zeros. Omit the variable to use the default. Invalid values stop startup. The minimum keeps existing 24 MiB releases readable. Do not lower the budget below the largest stored artifact: validation also applies when opening a draft or serving a release.
+
+Recreate `sumire`, `three-projects` and, on native, `three-worker` together so they use the same budget. This is an admission limit, not a Three.js or browser guarantee. Larger projects still need enough host memory, storage, browser resources and time for both previews. See [worker sizing](./resources/README.md#isolation).
+
 ## Documentation
 
 - [Worker packaging and offline WebGL smoke test](./resources/README.md)

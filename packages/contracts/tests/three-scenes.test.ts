@@ -1,6 +1,8 @@
 import { expect, it } from "vitest"
 import {
+  THREE_SCENE_MAX_BYTES,
   THREE_SCENE_MAX_OBJECTS,
+  threeScenePatchSchema,
   threeSceneShapes,
   threeSceneSpecSchema,
   threeSceneUrl,
@@ -48,20 +50,76 @@ it.each([
   expect(threeSceneSpecSchema.safeParse(value).success).toBe(false)
 })
 
-it("rejects too many UTF-8 bytes even when individual fields meet their limits", () => {
-  const digits = [1.2345678901234567, 2.345678901234567, 3.456789012345678]
+it("accepts 2048 objects and more than 68 KiB", () => {
+  const value = { ...spec, objects: Array(2048).fill(box) }
+  expect(Buffer.byteLength(JSON.stringify(value))).toBeGreaterThan(68 * 1024)
+  expect(threeSceneSpecSchema.parse(value).objects).toHaveLength(2048)
+})
+
+it("rejects more than 2 MiB of UTF-8 even within object and mesh budgets", () => {
+  const precise = 1.2345678901234567e-100
+  const item = {
+    ...box,
+    position: Array(3).fill(-precise),
+    size: Array(3).fill(1.2345678901234567),
+    rotation: Array(3).fill(-precise),
+    material: { model: "physical", roughness: precise, metalness: precise, opacity: precise },
+    spin: { axis: "y", speed: precise },
+  }
+  const mesh = {
+    ...item,
+    shape: "mesh",
+    geometry: {
+      positions: Array(2048 * 3).fill(-precise),
+      colors: Array(2048 * 3).fill(precise),
+      indices: Array(4096 * 3).fill(2047),
+    },
+  }
   const value = {
     ...spec,
     description: "屋".repeat(4000),
-    objects: Array(THREE_SCENE_MAX_OBJECTS).fill({
-      ...box,
-      position: digits,
-      size: digits,
-      rotation: digits,
-    }),
+    objects: [...Array(4).fill(mesh), ...Array(1370).fill(item)],
   }
+  expect(THREE_SCENE_MAX_BYTES).toBe(2 * 1024 * 1024)
+  expect(JSON.stringify(value).length).toBeLessThan(THREE_SCENE_MAX_BYTES)
+  expect(Buffer.byteLength(JSON.stringify(value))).toBeGreaterThan(THREE_SCENE_MAX_BYTES)
   const result = threeSceneSpecSchema.safeParse(value)
   expect(result.error?.issues).toMatchObject([{ message: "Scene exceeds the byte limit" }])
+})
+
+it("accepts sparse object and scene changes, removals, resets and complete additions", () => {
+  const patch = {
+    title: "New roof",
+    light: null,
+    editObjects: [{ index: 1, set: { color: "#aabbcc", spin: null } }],
+    removeObjects: [0],
+    addObjects: [box],
+  }
+  expect(threeScenePatchSchema.parse(patch)).toEqual(patch)
+})
+
+it.each([
+  {},
+  { objects: [box] },
+  { script: "code" },
+  { camera: { position: [1, 2, 3] } },
+  { title: null },
+  { addObjects: [] },
+  { addObjects: [{ color: "#aabbcc" }] },
+  { removeObjects: [-1] },
+  { removeObjects: [1.5] },
+  { removeObjects: [THREE_SCENE_MAX_OBJECTS] },
+  { removeObjects: [1, 1] },
+  { editObjects: [{ index: 0, set: {} }] },
+  { editObjects: [{ index: 0, set: { size: null } }] },
+  { editObjects: [{ index: 0, set: { material: { url: "https://example.test" } } }] },
+  { editObjects: [{ index: 0, set: { material: { shader: "code" } } }] },
+  { editObjects: [{ index: 0, set: JSON.parse('{"__proto__":{"x":1}}') }] },
+  { editObjects: [{ index: 0, set: { constructor: { prototype: { x: 1 } } } }] },
+  { editObjects: Array(2).fill({ index: 1, set: { spin: null } }) },
+  { editObjects: [{ index: 1, set: { spin: null } }], removeObjects: [1] },
+])("rejects empty, ambiguous or unsafe scene patch %#", (patch) => {
+  expect(threeScenePatchSchema.safeParse(patch).success).toBe(false)
 })
 
 const triangle = { positions: [-0.5, -0.5, 0, 0.5, -0.5, 0, 0, 0.5, 0], indices: [0, 1, 2] }

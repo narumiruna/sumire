@@ -6,7 +6,7 @@ import { dirname, join } from "node:path"
 import { makeManifest } from "./artifacts.js"
 import { receiveFiles, sendFiles, workerSocket } from "./native-channel.js"
 import { threeProjectLimits as limits, type ProjectFile } from "./types.js"
-import { readResults, type WorkerRole, workerArgs } from "./worker-phase.js"
+import { readResults, readSizedFile, type WorkerRole, workerArgs } from "./worker-phase.js"
 import { ThreeProjectWorkerError } from "./worker-progress.js"
 
 const workerRoot = "/opt/worker"
@@ -67,7 +67,9 @@ async function execute(
       const info = await file.stat()
       if (!info.isFile() || info.nlink !== 1 || info.size > limit)
         throw new ThreeProjectWorkerError("limit")
-      return file.readFile({ signal })
+      const bytes = await readSizedFile(file, info.size, signal)
+      if ((await file.stat()).size !== info.size) throw new ThreeProjectWorkerError("limit")
+      return bytes
     })
     signal.throwIfAborted()
     return { code: 0, files: output }

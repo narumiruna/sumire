@@ -416,18 +416,18 @@ it.each([privateChat, group, forum])(
       f.worker.build.mock.invocationCallOrder[0] ?? 0,
     )
     expect(f.scenes.readOwned(actor, id)).toMatchObject({ spec: details, revision: 3 })
-    expect(f.store.publicUrlForCanvas(actor, id)).toBeUndefined()
+    expect(f.store.publicReleaseForCanvas(actor, id)?.url).toBeUndefined()
     await f.click(confirmation, confirmation.id, other)
-    expect(f.store.publicUrlForCanvas(actor, id)).toBeUndefined()
+    expect(f.store.publicReleaseForCanvas(actor, id)?.url).toBeUndefined()
     await f.click(confirmation)
     const project = f.store.target(f.owner, confirmation.id)
-    expect(f.store.publicUrlForCanvas(actor, id)).toBe(
+    expect(f.store.publicReleaseForCanvas(actor, id)?.url).toBe(
       `https://${project?.projectId}.sumire.example.test/`,
     )
     const withdraw = f.buttons.find(({ data }) => data.startsWith("three:withdraw:"))
     if (!withdraw) throw new Error("Missing project withdrawal")
     await f.click(withdraw)
-    expect(f.store.publicUrlForCanvas(actor, id)).toBeUndefined()
+    expect(f.store.publicReleaseForCanvas(actor, id)?.url).toBeUndefined()
     await f.click(canvas, canvas.id, other)
     await f.click(canvas, canvas.id + 123)
     if (thread) await f.click(canvas, canvas.id, user, thread + 1)
@@ -450,7 +450,7 @@ it("keeps the last public revision on failure and reuses it on a creator retry",
   const id = f.scenes.canvasByMessage(actor, canvas.id)
   if (!id) throw new Error("No live receipt")
   expect(f.scenes.readPublic(id)).toEqual(outline)
-  expect(f.store.publicUrlForCanvas(actor, id)).toBeUndefined()
+  expect(f.store.publicReleaseForCanvas(actor, id)?.url).toBeUndefined()
   f.pi.enqueue("create_three_scene", {}, false)
   f.pi.enqueue("update_three_scene", { scene: details, expectedRevision: 2 }, false)
   const button = await f.submit(failed)
@@ -458,7 +458,7 @@ it("keeps the last public revision on failure and reuses it on a creator retry",
   expect(f.canvas.sent).toHaveBeenCalledOnce()
   expect(f.scenes.list({}).items).toHaveLength(1)
   await f.click(button)
-  expect(f.store.publicUrlForCanvas(actor, id)).toBeTruthy()
+  expect(f.store.publicReleaseForCanvas(actor, id)?.url).toBeTruthy()
 })
 
 it("opens before a direct build and never re-sends after ambiguous Telegram delivery", async () => {
@@ -517,7 +517,7 @@ it("keeps a new drawing separate from the project in the replied preview", async
   f.store.invalidateChat(forum.id)
   const newPreview = await f.submit(first.id)
   await f.click(newPreview)
-  expect(f.store.publicUrlForCanvas(actor, id)).toBeTruthy()
+  expect(f.store.publicReleaseForCanvas(actor, id)?.url).toBeTruthy()
   expect(f.canvas.sent).toHaveBeenCalledTimes(2)
 })
 
@@ -532,9 +532,46 @@ it("does not confuse a non-forum reply thread with a Telegram forum topic", asyn
   const id = f.scenes.canvasByMessage(actor, canvas.id)
   if (!id) throw new Error("Missing canvas")
   await f.click(confirmation)
-  expect(f.store.publicUrlForCanvas(actor, id)).toBeTruthy()
+  expect(f.store.publicReleaseForCanvas(actor, id)?.url).toBeTruthy()
   await f.click(canvas)
   expect(f.scenes.readPublic(id)).toBeUndefined()
+})
+
+it("upgrades the original drawing and rebuilds the same project on creator replies only", async () => {
+  const f = await setup(forum, 42, true)
+  f.pi.enqueue("create_three_scene", { scene: outline })
+  await f.send()
+  const canvas = f.buttons[0]
+  if (!canvas) throw new Error("Missing live link")
+  const actor = { ...f.owner, topicId: 42 }
+  const id = f.scenes.canvasByMessage(actor, canvas.id)
+  if (!id) throw new Error("No canvas receipt")
+  for (const [sender, topic] of [
+    [other, 42],
+    [user, 99],
+  ] as const) {
+    f.pi.enqueue(threeProjectToolName, { path: "demo" })
+    await f.send(canvas.id, sender, topic)
+  }
+  expect(f.worker.build).not.toHaveBeenCalled()
+  const first = await f.submit(canvas.id)
+  const project = f.store.target(f.owner, first.id)
+  if (!project) throw new Error("Missing project")
+  expect(f.store.publicReleaseForCanvas(actor, id)).toBeUndefined()
+  await f.click(first)
+  const url = `https://${project.projectId}.sumire.example.test/`
+  expect(f.store.publicReleaseForCanvas(actor, id)).toEqual({ url, revision: 1 })
+  const next = await f.submit(canvas.id)
+  expect(f.store.target(f.owner, next.id)).toEqual({ ...project, revision: 1 })
+  expect(f.store.publicReleaseForCanvas(actor, id)).toEqual({ url, revision: 1 })
+  await f.click(next)
+  expect(f.store.publicReleaseForCanvas(actor, id)).toEqual({ url, revision: 2 })
+  expect(f.scenes.readPublic(id)).toEqual(outline)
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+  await f.click(canvas)
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  await f.send(canvas.id)
+  expect(f.worker.build).toHaveBeenCalledTimes(2)
 })
 
 it("allows a scene-only reply to the original canvas but not an unrelated actor or topic", async () => {

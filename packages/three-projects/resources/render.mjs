@@ -40,7 +40,10 @@ class PreviewError extends Error {
   }
 }
 
-function inspectPage() {
+function inspectPage(fileCount) {
+  // The default Chromium resource timing buffer stops counting after 250
+  // loads. Keep later assets visible to the frame throttle too.
+  if (fileCount > 250) performance.setResourceTimingBufferSize(fileCount)
   let webgl = false
   const getContext = HTMLCanvasElement.prototype.getContext
   HTMLCanvasElement.prototype.getContext = function (...args) {
@@ -333,7 +336,7 @@ try {
         fail(13, null, "policy_blocked")
         return socket.close()
       })
-      await context.addInitScript(inspectPage)
+      await context.addInitScript(inspectPage, files.length)
       const page = await context.newPage()
       view.watch(page)
       page.on("pageerror", () => fail(10))

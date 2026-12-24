@@ -284,6 +284,69 @@ it("publishes from real Telegram routing, updates the same link by reply, surviv
   expect(JSON.parse((await f.call(`${resource}/data`)).body)).toEqual(blueHouse)
 })
 
+it("pages large scenes, patches original indices and returns complete reads beyond 68 KiB", async () => {
+  const f = await setup()
+  const owner = { chatId: 123, userId: 123, topicId: null }
+  let sourceMessageId = 0
+  const turn = async (tool: string, args: unknown) => {
+    f.tool(tool, args)
+    await f.registry.submit(123, "Edit this scene", {
+      sceneActor: { userId: owner.userId, topicId: null, hasReply: false },
+      delivery: {
+        sourceMessageId: ++sourceMessageId,
+        statusMessageId: 500 + sourceMessageId,
+        mode: "default",
+      },
+    })
+    return f.lastOutput()
+  }
+  const details = (output: string) => JSON.parse(output.split("\n")[0] ?? "")
+  const { id } = details(await turn("create_three_scene", { scene: house }))
+  const objects = Array.from({ length: 1000 }, (_, i) => ({
+    ...house.objects[0],
+    position: [i, 1, 0],
+  }))
+  f.scenes.update(owner, id, 1, { ...house, objects }, "large")
+  const first = details(await turn("read_three_scene", {}))
+  expect(first).toMatchObject({ id, revision: 2, objectCount: 1000, offset: 0, nextOffset: 64 })
+  expect(first.scene.objects).toEqual(objects.slice(0, 64))
+  const page = details(await turn("read_three_scene", { offset: first.nextOffset, limit: 2 }))
+  expect(page).toMatchObject({
+    offset: 64,
+    nextOffset: 66,
+    scene: { objects: objects.slice(64, 66) },
+  })
+  const patch = {
+    background: "#aabbcc",
+    editObjects: [{ index: 65, set: { color: "#112233" } }],
+    removeObjects: [0],
+    addObjects: [house.objects[1]],
+  }
+  for (const args of [{ expectedRevision: 2 }, { expectedRevision: 2, scene: house, patch }]) {
+    expect(await turn("update_three_scene", args)).toContain("Invalid scene tool arguments")
+  }
+  const updated = details(await turn("update_three_scene", { expectedRevision: 2, patch }))
+  expect(updated).toMatchObject({ id, revision: 3, objectCount: 1000 })
+  expect(updated).not.toHaveProperty("scene")
+  expect(await turn("update_three_scene", { expectedRevision: 2, patch })).toContain(
+    "scene changed",
+  )
+  const metadata = details(await turn("read_three_scene", { limit: 0 }))
+  expect(metadata).toMatchObject({
+    revision: 3,
+    objectCount: 1000,
+    scene: { objects: [], background: "#aabbcc" },
+  })
+  const full = await turn("read_three_scene", { limit: 2048 })
+  expect(Buffer.byteLength(full)).toBeGreaterThan(68 * 1024)
+  expect(full).toContain("Anyone with the permanent URL")
+  const latest = details(full)
+  expect(latest).not.toHaveProperty("nextOffset")
+  expect(latest.scene).toEqual(f.scenes.readPublic(id))
+  expect(latest.scene.objects[64]).toEqual({ ...objects[65], color: "#112233" })
+  expect(latest.scene.objects.at(-1)).toEqual(house.objects[1])
+})
+
 it("binds only authorized forks or a single private scene; fails closed without an admitted actor", async () => {
   const f = await setup()
   let sequence = 0

@@ -14,6 +14,8 @@ it("recreates the container with the current policy and waits for health before 
     `      BOT_VM_BACKEND: \${{ vars.BOT_VM_BACKEND || 'native' }}`,
   ])
   expect(workflow).toContain(`"BOT_VM_BACKEND=\${BOT_VM_BACKEND}"`)
+  expect(workflow).toContain(`THREE_PROJECT_MAX_MIB: \${{ vars.THREE_PROJECT_MAX_MIB || '128' }}`)
+  expect(workflow).toContain(`"THREE_PROJECT_MAX_MIB=\${THREE_PROJECT_MAX_MIB}"`)
   expect(workflow).toContain(`SENTRY_DSN: \${{ secrets.SENTRY_DSN }}`)
   expect(workflow).toContain(`"SENTRY_DSN=\${SENTRY_DSN}"`)
   expect(workflow).toContain(`SUMIRE_ORIGIN: \${{ vars.SUMIRE_ORIGIN }}`)
@@ -52,17 +54,24 @@ it("recreates the container with the current policy and waits for health before 
     "SETPCAP",
     "SETUID",
   ])
-  expect(worker).toContain("mem_limit: 1536m")
+  expect(worker).toContain("mem_limit: 3072m")
+  expect(worker).toContain("/tmp:rw,nosuid,nodev,size=1280m")
   expect(worker).toContain("cpus: 2")
   expect(worker).toContain("pids_limit: 256")
   expect(worker).toContain("three-worker-socket:/run/sumire-three")
+  const budget = `THREE_PROJECT_MAX_MIB: \${THREE_PROJECT_MAX_MIB-128}`
+  expect(compose.split("\n  three-worker:\n")[0]).toContain(budget)
+  expect(worker?.match(/^ {4}environment:\n(?: {6}.+\n)+/gm)).toEqual([
+    `    environment:\n      ${budget}\n`,
+  ])
   expect(worker).not.toMatch(
-    /env_file:|environment:|three-project-public|\.telegramagent|docker\.sock|workdir:|ports:/,
+    /env_file:|three-project-public|\.telegramagent|docker\.sock|workdir:|ports:/,
   )
   expect(compose).toContain("three-worker-socket:/run/sumire-three:ro")
   expect(compose).not.toMatch(/ADMIN_ORIGIN|THREE_PROJECTS_BASE_DOMAIN/)
   const display = compose.split("\n  three-projects:\n")[1]
   expect(display).toContain(`SUMIRE_ORIGIN: \${SUMIRE_ORIGIN:-}`)
+  expect(display).toContain(budget)
   expect(display).not.toContain("env_file:")
   expect(compose).toContain("three-project-public:/var/lib/sumire-three-projects:ro")
   expect(compose).toContain("env_file:\n      - .env")

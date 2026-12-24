@@ -70,6 +70,17 @@ glb.writeUInt32LE(36, 20 + json.length)
 glb.writeUInt32LE(0x004e4942, 24 + json.length)
 for (const [i, p] of [-1, -1, 0, 1, -1, 0, 0, 1, 0].entries())
   glb.writeFloatLE(p, 28 + json.length + i * 4)
+const gltf = Buffer.from(
+  JSON.stringify({
+    ...model,
+    buffers: [
+      {
+        byteLength: 36,
+        uri: `data:application/octet-stream;base64,${glb.subarray(-36).toString("base64")}`,
+      },
+    ],
+  }),
+)
 const pixel = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAABlBMVEUAAP////973JksAAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==",
   "base64",
@@ -105,9 +116,17 @@ async function main() {
   scene.remove(loading);
   `
       : ""
-  }const [{ scene: mesh }, texture] = await Promise.all([
-    new GLTFLoader().loadAsync('./triangle.glb'), new THREE.TextureLoader().loadAsync('./pixel.png'),
+  }const [{ scene: mesh }, embedded, texture] = await Promise.all([
+    new GLTFLoader().loadAsync('./triangle.glb'),
+    new GLTFLoader().loadAsync('./triangle.gltf'),
+    new THREE.TextureLoader().loadAsync('./pixel.png'),
   ]);
+  if (!embedded.scene.children[0].isMesh) throw Error('Expected embedded glTF positions');
+  const mixer = new THREE.AnimationMixer(mesh);
+  const track = new THREE.NumberKeyframeTrack('.position[x]', [0, 1], [0, .1]);
+  mixer.clipAction(new THREE.AnimationClip('move', 1, [track])).play();
+  mixer.update(.5);
+  if (Math.abs(mesh.position.x - .05) > .001) throw Error('Expected animated translation');
   const material = new THREE.ShaderMaterial({
     uniforms: { tint: { value: new THREE.Color(0xfb8d49) }, tex: { value: texture } },
     vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
@@ -131,6 +150,7 @@ async function main() {
   }
   function loop() {
     ${delayed ? "" : "requestAnimationFrame(loop);"}
+    mixer.update(.01);
     mesh.rotation.z += 0.001;
     composer.render();
   }
@@ -289,6 +309,7 @@ async function positive(fixture, run) {
           ],
     )
     assert.deepEqual(result.files.find(({ path }) => path === "triangle.glb")?.bytes, glb)
+    assert.deepEqual(result.files.find(({ path }) => path === "triangle.gltf")?.bytes, gltf)
     assert.deepEqual(result.files.find(({ path }) => path === "pixel.png")?.bytes, pixel)
     const output = evidence && (fixture === "heavy" && run === 1 ? evidence : join(evidence, label))
     if (output) {
@@ -465,6 +486,7 @@ try {
     "body { margin: 0; color: white; } button { position: absolute; inset: 1rem auto auto 1rem; } canvas { display: block; }",
   )
   await writeFile(asset("triangle.glb"), glb)
+  await writeFile(asset("triangle.gltf"), gltf)
   await writeFile(asset("pixel.png"), pixel)
   // Ignored root files must not influence or appear in the build.
   for (const name of [".env", "package.json", "vite.config.mjs", "postcss.config.mjs"]) {

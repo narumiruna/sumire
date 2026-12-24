@@ -163,6 +163,7 @@ describe("loadSettings", () => {
       "BOT_ADMIN_ID",
       "BOT_VM_BACKEND",
       "SUMIRE_ORIGIN",
+      "THREE_PROJECT_MAX_MIB",
       "ADMIN_HOST",
       "ADMIN_PORT",
       "ENCRYPTION_KEY",

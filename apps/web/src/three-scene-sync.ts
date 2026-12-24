@@ -2,9 +2,14 @@ import { type ThreeSceneSpec, threeSceneSpecSchema } from "@narumitw/sumire-cont
 
 const pollInterval = 2_000
 
+interface Release {
+  url: string
+  revision: number
+}
+
 interface Viewer {
   display(scene: ThreeSceneSpec): void
-  setProject(url?: string): void
+  setProject(project?: Release): void
   setInterrupted(interrupted: boolean): void
   setActive(active: boolean): void
   unavailable(): void
@@ -23,6 +28,12 @@ export function publishedProject(value: unknown, hostname: string) {
   } catch {
     return
   }
+}
+
+function publishedRelease(url: unknown, revision: unknown): Release | undefined {
+  const root = publishedProject(url, window.location.hostname)
+  if (root && typeof revision === "number" && Number.isSafeInteger(revision) && revision > 0)
+    return { url: root, revision }
 }
 
 function revisionNumber(value: unknown) {
@@ -47,8 +58,8 @@ export function watchScene(path: string, viewer: Viewer) {
     timer = undefined
     request?.abort()
     request = undefined
-    viewer.setProject()
     viewer.setActive(false)
+    viewer.setProject()
   }
 
   function stop() {
@@ -76,7 +87,7 @@ export function watchScene(path: string, viewer: Viewer) {
   }
 
   async function sync(signal: AbortSignal) {
-    let project: string | undefined
+    let project: Release | undefined
     if (displayed) {
       const response = await read("live", signal)
       if (!response) return
@@ -85,7 +96,7 @@ export function watchScene(path: string, viewer: Viewer) {
       const revision = revisionNumber(state.revision)
       if (revision < latest) throw new Error("Stale scene status")
       latest = revision
-      project = publishedProject(state.projectUrl, window.location.hostname)
+      project = publishedRelease(state.projectUrl, state.projectRevision)
       if (!project) viewer.setProject()
     }
     if (!displayed || displayed < latest) {
@@ -97,18 +108,23 @@ export function watchScene(path: string, viewer: Viewer) {
         const header = response.headers.get("X-Sumire-Revision")
         const revision = revisionNumber(Number(header))
         if (header !== String(revision) || revision < latest) throw new Error("Stale scene data")
-        // A write may have raced the status request. Don't carry an older link forward.
-        if (revision > latest) project = undefined
+        // Use the release observed with this payload, even if a previous poll saw another.
+        const version = response.headers.get("X-Sumire-Project-Revision")
+        project =
+          version === String(Number(version))
+            ? publishedRelease(response.headers.get("X-Sumire-Project"), Number(version))
+            : undefined
         latest = revision
       } else if (live) {
         throw new Error("Missing live scene headers")
       }
       const data = await response.json()
       signal.throwIfAborted()
-      viewer.display(threeSceneSpecSchema.parse(data))
+      const scene = threeSceneSpecSchema.parse(data)
+      viewer.setProject(project)
+      viewer.display(scene)
       displayed = latest
-    }
-    viewer.setProject(project)
+    } else viewer.setProject(project)
     viewer.setInterrupted(false)
   }
 

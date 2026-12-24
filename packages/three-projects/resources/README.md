@@ -2,14 +2,16 @@
 
 The bot snapshots only `index.html`, `src/`, and optional `public/` from the selected chat workspace. It admits one job at a time. It validates build artifacts before rendering and checks both returned PNGs. A preview never publishes a project.
 
-1. Build: use external JavaScript or TypeScript modules, CSS, relative assets, and the supplied `three` package and its addons. Put GLB files and textures in `public/`. The worker does not install packages or load project build configuration. `build-dependency-lock.mjs` selects Vite and Three.js from the root npm lock.
+1. Build: use external JavaScript or TypeScript modules, CSS, relative assets, and the supplied `three` package and its addons. Put GLB or glTF files, their buffers and textures in `public/`. The worker does not install packages or load project build configuration. `build-dependency-lock.mjs` selects Vite and Three.js from the root npm lock.
 2. Render: only the validated artifact enters the render phase. The renderer serves it from loopback under `/v/1/` with the display service's Content Security Policy. Each viewport needs a visible WebGL draw. The locked Playwright Chromium headless shell uses ANGLE with SwiftShader. WebGPU and browser workers are not supported.
 
 ## Isolation
 
-- **QEMU:** The bot image includes two local Gondolin images. Each phase gets a fresh offline guest and a read-only input mount. The guest is destroyed before the next phase.
+Use the same [project budget](../README.md#project-budget) for the bot, native worker and display service. Build and deploy matching images: the worker's temporary `files.json` index includes exact byte counts for bounded output reads. It is not a published manifest. The stored artifact format is unchanged.
+
+- **QEMU:** The bot image includes two local Gondolin images. Each phase gets a fresh offline guest and a read-only input mount. The guest is destroyed before the next phase. With a project budget of N MiB, the build guest gets 768 + N MiB for the build and its output filesystem. The render guest gets 1536 + 2N MiB for Chromium and its asset buffers. At the default budget, these are 896 MiB and 1792 MiB respectively.
 - **Native:** The `three-native` Compose profile runs `three-worker` without external networking, bot credentials, workspace mounts or publication storage. The only shared mount between the bot and worker is the socket volume, read-only in the bot at `/run/sumire-three`. Bounded snapshots and results pass over that Unix socket. No Docker API access is needed. If the worker is unavailable, builds fail instead of executing in the bot.
-- The native service has a read-only root, a 256 MiB temporary filesystem, a quota of two CPUs, a 1536 MiB memory limit and a 256-task limit. Each phase starts with a fresh directory and PID namespace. Disconnecting cancels the process tree. The next phase waits for cleanup. The Docker host must permit unprivileged user namespaces under the supplied seccomp profile. The worker drops all default Docker capabilities except `SYS_CHROOT`. Chromium's namespace sandbox needs it in the bounding set. The worker runs as a non-root user with no effective capabilities. Do not disable the sandbox to work around a launch failure. This is container isolation, not a new VM per phase.
+- The native service has a read-only root, a 1280 MiB temporary filesystem, a quota of two CPUs, a 3072 MiB memory limit and a 256-task limit. The temporary filesystem can hold both 512 MiB trees plus 256 MiB of scratch space. Its use counts against the memory limit. Each phase starts with a fresh directory and PID namespace. Disconnecting cancels the process tree. The next phase waits for cleanup. The Docker host must permit unprivileged user namespaces under the supplied seccomp profile. The worker drops all default Docker capabilities except `SYS_CHROOT`. Chromium's namespace sandbox needs it in the bounding set. The worker runs as a non-root user with no effective capabilities. Do not disable the sandbox to work around a launch failure. This is container isolation, not a new VM per phase.
 
 ## Frame checks
 
@@ -51,7 +53,7 @@ docker build --target runtime-native -t sumire:check-three-client .
     --cap-drop SETFCAP --cap-drop SETGID --cap-drop SETPCAP --cap-drop SETUID \
     --security-opt no-new-privileges:true \
     --security-opt seccomp=./apps/bot/resources/chromium/seccomp-profile.json \
-    --cpus 2 --memory 1536m --pids-limit 256 --tmpfs /tmp:rw,nosuid,nodev,size=256m \
+    --cpus 2 --memory 3072m --pids-limit 256 --tmpfs /tmp:rw,nosuid,nodev,size=1280m \
     -v "$socket:/run/sumire-three" sumire:check-three-worker)
   trap 'docker rm -f "$worker"; docker volume rm "$socket"' EXIT
   docker exec "$worker" sh -ec 'for n in 1 2 3 4 5; do test ! -S /run/sumire-three/worker.sock || exit 0; sleep 1; done; exit 1'
@@ -79,7 +81,7 @@ printf '%s\n' "$evidence"
 
 ### Expected results
 
-Each command runs each positive fixture three times, then checks a synchronous single draw, a throttled loop that replaces its loading screen without a network request, invalid source paths, unsupported imports, missing assets, blocked requests, cancellation and a context that never draws. The two positive fixtures use TypeScript, a GLB model, a PNG texture, a custom shader and postprocessing. One animates 5,400 separate meshes. The other displays a magenta loading frame before requesting its model and texture. A screenshot of the loading frame fails.
+Each command runs each positive fixture three times, then checks a synchronous single draw, a throttled loop that replaces its loading screen without a network request, invalid source paths, unsupported imports, missing assets, blocked requests, cancellation and a context that never draws. The two positive fixtures use TypeScript, GLB, glTF with an embedded buffer, a PNG texture, a custom shader, a translation track and postprocessing. One animates 5,400 separate meshes. The other displays a magenta loading frame before requesting its model and texture. A screenshot of the loading frame fails.
 
 Check the exit status and the `PASS` lines, including build, preview and cleanup times. The limits are 60 seconds for the build and 270 seconds for **both** views together. The test decodes desktop (640×420) and mobile (320×480) PNGs, checks the orange center and blue corner, and prints the manifest SHA-256. The evidence directory contains only synthetic builds and images. Do not mount a bot volume, credentials or project data.
 

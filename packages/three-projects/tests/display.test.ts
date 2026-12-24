@@ -29,7 +29,11 @@ let port: number
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "sumire-three-display-"))
   publicPath = join(root, "public")
-  server = createThreeProjectDisplay({ publicPath, baseDomain })
+  server = createThreeProjectDisplay({
+    publicPath,
+    baseDomain,
+    canvasOrigin: `https://${baseDomain}:8443`,
+  })
   server.listen(0, "127.0.0.1")
   await once(server, "listening")
   const address = server.address()
@@ -137,6 +141,39 @@ describe("Three.js public display", () => {
       "/v/3/index.html",
     ]) {
       expect((await visit(host, path)).status).toBe(404)
+    }
+  })
+
+  it("allows only the canvas origin to frame the current, verified project entry", async () => {
+    const host = hostFor(first)
+    const digest = stage(first, 1, "first")
+    const url = "/v/1/canvas.html"
+    expect((await visit(host, url)).status).toBe(404)
+    select(first, 1, digest)
+    const canvas = await visit(host, url)
+    expect(canvas.status).toBe(200)
+    const standalone = await visit(host, "/v/1/index.html")
+    expect(canvas.body).toEqual(standalone.body)
+    expect(canvas.headers["content-security-policy"]).toBe(
+      String(standalone.headers["content-security-policy"]).replace(
+        "frame-ancestors 'none'",
+        `frame-ancestors https://${baseDomain}:8443`,
+      ),
+    )
+    expect(canvas.headers["x-frame-options"]).toBeUndefined()
+    expect((await visit(host, `${url}?draft`)).status).toBe(404)
+    expect((await visit(host, "/v/1/assets/canvas.html")).status).toBe(404)
+    select(first, 2, stage(first, 2, "second"))
+    expect((await visit(host, url)).status).toBe(404)
+    expect((await visit(host, "/v/2/canvas.html")).body).toEqual(files("second")[0]?.bytes)
+    select(first, 3, null)
+    expect((await visit(host, "/v/2/canvas.html")).status).toBe(404)
+    for (const canvasOrigin of [
+      "https://other.example",
+      "http://showcase.example",
+      "https://showcase.example/path",
+    ]) {
+      expect(() => createThreeProjectDisplay({ publicPath, baseDomain, canvasOrigin })).toThrow()
     }
   })
 

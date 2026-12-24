@@ -10,11 +10,24 @@ const result = path.join(outputDir, "result")
 const worker = import.meta.dirname
 const dependency = `${worker}/node_modules/three/`
 const [maxFiles, maxBytes, maxPath] = process.argv.slice(2, 5).map(Number)
+if (![maxFiles, maxBytes, maxPath].every((value) => Number.isSafeInteger(value) && value > 0))
+  throw new Error("Invalid build limits")
 const namePattern = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/u
-const paths = new Set()
+const paths = new Map()
 let total = 0
 
-function add(file, bytes) {
+async function* bounded(chunks) {
+  for await (const chunk of chunks) {
+    total += Buffer.byteLength(chunk)
+    if (total > maxBytes) {
+      process.exitCode = 11
+      throw new Error("Artifact limit exceeded")
+    }
+    yield chunk
+  }
+}
+
+async function add(file, chunks) {
   if (
     file.length > maxPath ||
     !file.split("/").every((name) => namePattern.test(name)) ||
@@ -22,14 +35,15 @@ function add(file, bytes) {
   ) {
     throw new Error("Invalid artifact path")
   }
-  total += bytes.length
-  if (total > maxBytes || paths.size >= maxFiles) {
+  if (paths.size >= maxFiles) {
     process.exitCode = 11
     throw new Error("Artifact limit exceeded")
   }
-  paths.add(file)
   const dest = path.join(result, file)
-  return mkdir(path.dirname(dest), { recursive: true }).then(() => writeFile(dest, bytes))
+  await mkdir(path.dirname(dest), { recursive: true })
+  const before = total
+  await writeFile(dest, bounded(chunks))
+  paths.set(file, total - before)
 }
 
 async function publicAssets(dir, parent = "") {
@@ -42,17 +56,7 @@ async function publicAssets(dir, parent = "") {
     const file = `${parent}${entry.name}`
     if (entry.isDirectory()) await publicAssets(from, `${file}/`)
     else if (entry.isFile()) {
-      const chunks = []
-      let size = 0
-      for await (const chunk of createReadStream(from, { highWaterMark: 64 * 1024 })) {
-        size += chunk.length
-        if (size + total > maxBytes) {
-          process.exitCode = 11
-          throw new Error("Artifact limit exceeded")
-        }
-        chunks.push(chunk)
-      }
-      await add(file, Buffer.concat(chunks))
+      await add(file, createReadStream(from, { highWaterMark: 256 * 1024 }))
     } else throw new Error("Invalid public asset")
   }
 }
@@ -110,11 +114,12 @@ try {
   const bundles = Array.isArray(output) ? output : [output]
   for (const bundle of bundles) {
     for (const item of bundle.output) {
-      await add(item.fileName, Buffer.from(item.type === "chunk" ? item.code : item.source))
+      await add(item.fileName, [item.type === "chunk" ? item.code : item.source])
     }
   }
   await publicAssets(`${root}/public`)
-  await writeFile(path.join(outputDir, "files.json"), JSON.stringify([...paths].sort()))
+  const files = [...paths.keys()].sort().map((file) => [file, paths.get(file)])
+  await writeFile(path.join(outputDir, "files.json"), JSON.stringify(files))
 } catch {
   process.exitCode ??= 10
 }
