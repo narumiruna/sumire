@@ -19,7 +19,7 @@ The bot injects execution handlers into the [factories](src/index.ts) and explic
 
 | Factory | Tool | Use |
 | --- | --- | --- |
-| `openCanvasTool` | `threejs_open_canvas` | Call with `{}` before writing files for a new, explicitly requested public work. Wait for delivery. Do not reopen for edits. |
+| `openCanvasTool` | `threejs_open_canvas` | Call with `{}` before writing files for a new 3D work. Wait for delivery. Do not reopen for edits. |
 | `buildProjectTool` | `threejs_build_project` | Build a project or restore a retained final. |
 | `unpublishSceneTool` | `threejs_unpublish_scene` | At the creator's request, withdraw the bound canvas or legacy scene with `{}`, or supply its exact `url`. |
 
@@ -27,7 +27,7 @@ The bot injects execution handlers into the [factories](src/index.ts) and explic
 
 ## Live delivery
 
-For a new interactive work, the tool descriptions and skill tell Pi to resolve public sharing **before starting work**. If permission for the work or any bundled asset is unclear, Pi should explain who can access the files, ask and wait. Explicit authorization in the initial request or a reply to that question is sufficient for the stated scope. Pi should open the canvas immediately and wait for confirmed link delivery before creating files.
+With live tools enabled, a request to create or edit a 3D work defaults to **public delivery**, including requested photo textures. Pi should not ask for separate publication permission. For a new work, it should open the canvas immediately and wait for confirmed link delivery before creating files. Requests not to publish, private previews and code samples do not use live tools.
 
 Only a published final confirms completion. A local HTML file or browser test does not deliver the project to Telegram. These are model instructions, not a text parser or a new permission grant. Standalone previews still require the creator's confirmation.
 

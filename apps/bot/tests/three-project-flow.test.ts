@@ -422,24 +422,17 @@ it("keeps the original canvas across scripted public requests and does not publi
   expect(f.store.activeCanvasRelease(f.actor, id)?.revision).toBe(2)
 })
 
-it("exposes the consent rule before work and supports publishing on a scripted approval reply", async () => {
+it("offers public delivery by default and publishes a scripted 3D request in one turn", async () => {
   const f = await setup(forum, 42, true)
-  const question = "可以將作品和照片貼圖公開給任何取得連結的人嗎？"
-  f.pi.enqueueAnswer(question)
-  await f.sendText("@test_bot 用照片做一個可以旋轉的 3D 展覽")
-  const open = f.pi.requests[0]?.tools.find((tool) => tool.function.name === openCanvasToolName)
-  expect(open?.function).toMatchObject({
-    description: expect.stringContaining("ask before starting work"),
-  })
-  expect(f.scenes.list({}).items).toHaveLength(0)
-  expect(f.canvas.sent).not.toHaveBeenCalled()
-  expect(f.worker.build).not.toHaveBeenCalled()
-
   f.pi.enqueue(openCanvasToolName, {}, false)
   f.pi.enqueue(threeProjectToolName, { path: "demo", stage: "final" }, false)
   f.pi.enqueueAnswer("")
-  await f.sendText("可以公開", f.latest(question))
+  await f.sendText("@test_bot 用照片做貼圖，製作可以旋轉的 3D 展覽")
 
+  const open = f.pi.requests[0]?.tools.find((tool) => tool.function.name === openCanvasToolName)
+  expect(open?.function).toMatchObject({
+    description: expect.stringContaining("Do not ask for separate publication permission"),
+  })
   const { id } = f.canvasReceipt()
   expect(f.canvas.sent).toHaveBeenCalledOnce()
   expect(f.canvas.sent).toHaveBeenCalledBefore(f.worker.build)
