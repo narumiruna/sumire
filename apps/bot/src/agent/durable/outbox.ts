@@ -244,13 +244,20 @@ export class DurableOutbox {
         : {}),
     }
   }
-  async readImage(requestId: string, id: string): Promise<Buffer> {
+  async readImage(
+    requestId: string,
+    id: string,
+    authorize: (media: GeneratedMedia) => Promise<void>,
+  ): Promise<Buffer> {
     const pending = (await this.harness.snapshot(OutboxDoc, context))?.pending.find(
       (item) => item.requestId === requestId,
     )
     const media = pending?.media?.find((item) => item.id === id)
     if (!media || !this.files) throw new Error("Image delivery is unavailable")
-    return this.files.read(media)
+    await authorize(media)
+    const bytes = await this.files.read(media)
+    await authorize(media)
+    return bytes
   }
   async recordComponent(requestId: string, component: string, messageId: number): Promise<void> {
     if (!Number.isSafeInteger(messageId) || messageId <= 0)

@@ -134,7 +134,7 @@ export interface SessionHandle {
   dispose(): void | Promise<void>
   acknowledge(requestId: string, ...delivered: number[]): Promise<void>
   hasPendingResponses(): Promise<boolean>
-  assertResponseMediaAccess?(): void | Promise<void>
+  assertResponseMediaAccess?(media: readonly GeneratedMedia[]): void | Promise<void>
   readResponseImage?(requestId: string, id: string): Promise<Buffer>
   recordResponseComponent?(requestId: string, component: string, messageId: number): Promise<void>
   recoverPending(
@@ -768,10 +768,14 @@ export class ChatSessionRegistry {
     return session
   }
 
-  async assertResponseMediaAccess(chatId: number, checkpoint: SubmissionCheckpoint): Promise<void> {
+  async assertResponseMediaAccess(
+    chatId: number,
+    checkpoint: SubmissionCheckpoint,
+    media: readonly GeneratedMedia[],
+  ): Promise<void> {
     const session = this.#deliverySession(chatId, checkpoint)
     if (!session.assertResponseMediaAccess) throw new Error("Image delivery is unavailable")
-    await session.assertResponseMediaAccess()
+    await session.assertResponseMediaAccess(media)
     if (this.#deliverySession(chatId, checkpoint) !== session)
       throw new Error("Image delivery is stale")
   }

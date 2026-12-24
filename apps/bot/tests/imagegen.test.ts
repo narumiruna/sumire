@@ -5,8 +5,8 @@ import path from "node:path"
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context"
 import { ModelRuntime } from "@earendil-works/pi-coding-agent"
 import { CompactionEntry, type ConversationId, type EntryId } from "@earendil-works/pi-durable"
-import { IMAGE_ENDPOINT } from "@narumitw/sumire-imagegen"
-import { Bot, Context } from "grammy"
+import { EDIT_ENDPOINT, IMAGE_ENDPOINT } from "@narumitw/sumire-imagegen"
+import { Api, Bot, Context } from "grammy"
 import { afterEach, expect, it, vi } from "vitest"
 import { PNG, WEBP } from "../../../packages/imagegen/tests/fixtures.js"
 import { GeneratedMediaFiles } from "../src/agent/durable/media.js"
@@ -15,6 +15,7 @@ import { hasCodexImageAuth } from "../src/agent/imagegen.js"
 import { TelegramReplyIndex } from "../src/agent/reply-index.js"
 import { ChatSessionRegistry } from "../src/agent/session-registry.js"
 import { createTelegramAgentBot } from "../src/telegram/bot.js"
+import { ChatAttachmentIndex } from "../src/telegram/chat-attachments.js"
 import { createTelegramDelivery } from "../src/telegram/delivery.js"
 import { deliverGeneratedResponse } from "../src/telegram/media-delivery.js"
 import { recoverTelegramResponses } from "../src/telegram/recovery.js"
@@ -38,13 +39,14 @@ afterEach(async () => {
 })
 const encode = (x: unknown) => Buffer.from(JSON.stringify(x)).toString("base64url")
 const token = `${encode({ alg: "RS256" })}.${encode({ "https://api.openai.com/auth": { chatgpt_account_id: "fixture-account" } })}.${encode("synthetic")}`
-async function setup() {
-  const fixture = await createPiFixture()
+async function setup(overrides: Parameters<typeof createPiFixture>[0] = {}) {
+  const fixture = await createPiFixture({ botToken: "123:synthetic", ...overrides })
   cleanups.push(fixture.cleanup)
   const runtime = fixture.modelRuntime
   let enabled = true
   const check = runtime.checkAuth.bind(runtime)
   const auth = runtime.getAuth.bind(runtime)
+  const onImageAuth = vi.fn()
   vi.spyOn(runtime, "listCredentials").mockImplementation(async () =>
     enabled ? [{ providerId: "openai-codex", type: "oauth" as const }] : [],
   )
@@ -55,7 +57,10 @@ async function setup() {
   )
   vi.spyOn(runtime, "getAuth").mockImplementation(
     (model: string | Parameters<typeof runtime.getAuth>[0], options) => {
-      if (model === "openai-codex") return Promise.resolve({ auth: { apiKey: token } })
+      if (model === "openai-codex") {
+        onImageAuth()
+        return Promise.resolve({ auth: { apiKey: token } })
+      }
       return typeof model === "string" ? auth(model, options) : auth(model, options)
     },
   )
@@ -66,12 +71,25 @@ async function setup() {
         headers: { "content-type": "application/json" },
       }),
   )
-  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
-    String(input) === IMAGE_ENDPOINT ? imageFetch(input, init) : originalFetch(input, init),
-  )
+  const telegramFetch = vi.fn(async () => new Response(new Uint8Array(WEBP)))
+  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    if (String(input) === IMAGE_ENDPOINT || String(input) === EDIT_ENDPOINT)
+      return imageFetch(input, init)
+    if (String(input).startsWith("https://api.telegram.org/file/")) return telegramFetch()
+    return originalFetch(input, init)
+  })
   return {
     ...fixture,
     imageFetch,
+    telegramFetch,
+    onImageAuth,
+    disable(...names: string[]) {
+      const store = fixture.factory.control
+      const { policy, revision } = store.snapshot()
+      policy.tools = policy.tools.filter((name) => !names.includes(name))
+      const saved = store.save(policy, revision, "7")
+      store.applied(saved.revision, true)
+    },
     revoke() {
       enabled = false
     },
@@ -159,6 +177,201 @@ it.each([false, true])(
   },
 )
 
+const imageInput = (bytes: Buffer) => ({
+  type: "image" as const,
+  data: bytes.toString("base64"),
+  mimeType: "image/jpeg",
+})
+const delivery = { sourceMessageId: 10, mode: "default" as const }
+const sceneAdmission = {
+  userId: 7,
+  topicId: null,
+  attachmentThreadId: 8,
+  selection: { kind: "none" as const },
+}
+
+function indexPhoto(root: string, topic = 8, chatId = 123) {
+  new ChatAttachmentIndex(root).recordMessage({
+    message_id: 5,
+    date: 1,
+    chat: { id: chatId },
+    message_thread_id: topic,
+    photo: [{ file_id: "private-file-id", width: 1, height: 1 }],
+  })
+}
+
+it("keeps uploads opt-in on upgrade even with text generation approved", async () => {
+  const fixture = await setup()
+  fixture.disable("edit_image")
+  fixture.factory.control.db.prepare("DELETE FROM known_tools WHERE name='edit_image'").run()
+  const factory = await fixture.createFactory()
+  expect(factory.toolNames).toContain("edit_image")
+  expect(await factory.toolAvailability?.()).toMatchObject({ edit_image: { available: true } })
+  const session = await factory.create(123)
+  cleanups.push(() => session.dispose())
+  expect(session.getActiveToolNames()).not.toContain("edit_image")
+  expect(session.getActiveToolNames()).toContain("generate_image")
+  fixture.enqueue("generate_image", { prompt: "fox" })
+  await session.prompt("Generate", { delivery, images: [imageInput(PNG)] })
+  expect(fixture.imageFetch.mock.calls[0]?.[0]).toBe(IMAGE_ENDPOINT)
+  expect(JSON.parse(fixture.imageFetch.mock.calls[0]?.[1]?.body as string)).not.toHaveProperty(
+    "images",
+  )
+})
+
+it("does not install edit_image when Telegram image input is disabled", async () => {
+  const fixture = await setup({ botImageInputEnabled: false })
+  const session = await fixture.createSession()
+  expect(session.getActiveToolNames()).not.toContain("edit_image")
+  expect(await fixture.factory.toolAvailability?.()).toMatchObject({
+    edit_image: { available: false },
+  })
+})
+
+it("edits only selected request images in order, with independent delivery and no history access", async () => {
+  const fixture = await setup()
+  fixture.disable("generate_image", "read_chat_attachment")
+  const session = await fixture.createSession()
+  expect(session.getActiveToolNames()).not.toContain("generate_image")
+  expect(
+    session.registry
+      .snapshot()
+      .tools()
+      .find(({ tool }) => tool.name === "edit_image")?.tool,
+  ).toMatchObject({ replay: "unsafe", callers: ["model"] })
+  fixture.enqueue("edit_image", {
+    prompt: "combine",
+    references: [{ input_image: 2 }, { input_image: 1 }],
+  })
+  const answer = await session.prompt("Combine", {
+    delivery,
+    images: [imageInput(PNG), imageInput(WEBP)],
+  })
+  expect(session.messages.filter((m) => m.role === "toolResult")).toMatchObject([
+    { isError: false, content: [{ text: "Image edited and queued for Telegram delivery." }] },
+  ])
+  expect(fixture.imageFetch).toHaveBeenCalledExactlyOnceWith(EDIT_ENDPOINT, expect.anything())
+  expect(JSON.parse(fixture.imageFetch.mock.calls[0]?.[1]?.body as string)).toMatchObject({
+    images: [
+      { image_url: `data:image/webp;base64,${WEBP.toString("base64")}` },
+      { image_url: `data:image/png;base64,${PNG.toString("base64")}` },
+    ],
+  })
+  expect(answer.media).toMatchObject([{ tool: "edit_image" }])
+  const receipt = answer.media?.[0]
+  if (!answer.requestId || !receipt) throw new Error("Missing edit receipt")
+  expect(await session.readResponseImage(answer.requestId, receipt.id)).toEqual(PNG)
+  await session.dispose()
+  const reopened = await (await fixture.createFactory()).create(123)
+  cleanups.push(() => reopened.dispose())
+  const delivered: Buffer[] = []
+  await reopened.recoverPending(async (recovered) => {
+    delivered.push(await reopened.readResponseImage(recovered.requestId as string, receipt.id))
+  })
+  expect(delivered).toEqual([PNG])
+  expect(fixture.imageFetch).toHaveBeenCalledOnce()
+  fixture.disable("edit_image")
+  await expect(reopened.readResponseImage(answer.requestId, receipt.id)).rejects.toThrow()
+})
+
+it("combines an indexed photo from the current thread with an attached photo without exposing metadata", async () => {
+  const fixture = await setup()
+  const session = await fixture.createSession()
+  indexPhoto(fixture.settings.botSessionLogDir)
+  const getFile = vi.spyOn(Api.prototype, "getFile").mockResolvedValue({
+    file_id: "private-file-id",
+    file_unique_id: "unique",
+    file_path: "private-path",
+  })
+  fixture.enqueue("edit_image", {
+    prompt: "combine",
+    references: [{ message_id: 5 }, { input_image: 1 }],
+  })
+  const answer = await session.prompt("Combine", {
+    delivery,
+    sceneAdmission,
+    images: [imageInput(PNG)],
+  })
+  expect(getFile).toHaveBeenCalledOnce()
+  expect(fixture.telegramFetch).toHaveBeenCalledOnce()
+  expect(answer.media).toHaveLength(1)
+  const body = fixture.imageFetch.mock.calls[0]?.[1]?.body as string
+  expect(JSON.parse(body).images).toEqual([
+    { image_url: `data:image/webp;base64,${WEBP.toString("base64")}` },
+    { image_url: `data:image/png;base64,${PNG.toString("base64")}` },
+  ])
+  expect(body).not.toContain("private-")
+  expect(JSON.stringify(session.messages)).not.toContain("private-")
+})
+
+it("rejects missing, malformed, and out-of-scope references without using older inputs or partial selections", async () => {
+  const fixture = await setup()
+  const session = await fixture.createSession()
+  indexPhoto(fixture.settings.botSessionLogDir, 9)
+  indexPhoto(fixture.settings.botSessionLogDir, 8, 456)
+  const getFile = vi
+    .spyOn(Api.prototype, "getFile")
+    .mockRejectedValue(new Error("unexpected download"))
+  fixture.enqueueAnswer("Earlier photo")
+  await session.prompt("Describe", { images: [imageInput(WEBP)] })
+  for (const references of [
+    [],
+    [{ input_image: 1 }, { input_image: 2 }],
+    [{ input_image: 1 }, { message_id: 5 }],
+    [{ path: "/private/secret" }],
+    [{ url: "https://example.com" }],
+    [{ input_image: 1, message_id: 5 }],
+  ]) {
+    fixture.enqueue("edit_image", { prompt: "edit", references })
+    await session.prompt("Edit", { delivery, sceneAdmission, images: [imageInput(PNG)] })
+  }
+  fixture.enqueue("edit_image", { prompt: "edit", references: [{ input_image: 1 }] })
+  await session.prompt("Edit", { delivery, sceneAdmission })
+  expect(getFile).not.toHaveBeenCalled()
+  expect(fixture.imageFetch).not.toHaveBeenCalled()
+})
+
+it("requires read_chat_attachment for message IDs even when the corresponding index still exists", async () => {
+  const fixture = await setup()
+  fixture.disable("read_chat_attachment")
+  indexPhoto(fixture.settings.botSessionLogDir)
+  const session = await fixture.createSession()
+  const getFile = vi
+    .spyOn(Api.prototype, "getFile")
+    .mockRejectedValue(new Error("unexpected download"))
+  fixture.enqueue("edit_image", { prompt: "edit", references: [{ message_id: 5 }] })
+  await session.prompt("Edit", { delivery, sceneAdmission })
+  expect(getFile).not.toHaveBeenCalled()
+  expect(fixture.imageFetch).not.toHaveBeenCalled()
+})
+
+it("enforces the byte limit while downloading indexed images with no size metadata", async () => {
+  const fixture = await setup({ botImageMaxBytes: WEBP.length - 1 })
+  indexPhoto(fixture.settings.botSessionLogDir)
+  const session = await fixture.createSession()
+  vi.spyOn(Api.prototype, "getFile").mockResolvedValue({
+    file_id: "private-file-id",
+    file_unique_id: "unique",
+    file_path: "private-path",
+  })
+  fixture.enqueue("edit_image", { prompt: "edit", references: [{ message_id: 5 }] })
+  const answer = await session.prompt("Edit", { delivery, sceneAdmission })
+  expect(fixture.telegramFetch).toHaveBeenCalledOnce()
+  expect(fixture.imageFetch).not.toHaveBeenCalled()
+  expect(answer.media).toBeUndefined()
+  expect(JSON.stringify(session.messages)).not.toContain("private-")
+})
+
+it("does not upload after edit permission is revoked during auth", async () => {
+  const fixture = await setup()
+  const session = await fixture.createSession()
+  fixture.onImageAuth.mockImplementation(() => fixture.disable("edit_image"))
+  fixture.enqueue("edit_image", { prompt: "edit", references: [{ input_image: 1 }] }, false)
+  await session.prompt("Edit", { delivery, images: [imageInput(PNG)] })
+  expect(fixture.onImageAuth).toHaveBeenCalledOnce()
+  expect(fixture.imageFetch).not.toHaveBeenCalled()
+})
+
 it("gates availability on compatible Codex OAuth, not the text model provider", async () => {
   const fixture = await setup()
   const logger = vi.spyOn(fixture.logger, "info")
@@ -175,6 +388,7 @@ it("gates availability on compatible Codex OAuth, not the text model provider", 
   fixture.revoke()
   const next = await fixture.createSession(456)
   expect(next.getActiveToolNames()).not.toContain("generate_image")
+  expect(next.getActiveToolNames()).not.toContain("edit_image")
   expect(logger).toHaveBeenCalledWith(
     "Pi chat tool access",
     expect.objectContaining({
@@ -219,10 +433,7 @@ it("rechecks policy after asynchronous credential metadata reads before generati
 it("rejects credential replacement during auth resolution before HTTP", async () => {
   const fixture = await setup()
   const session = await fixture.createSession()
-  vi.spyOn(fixture.modelRuntime, "getAuth").mockImplementation(async () => {
-    fixture.revoke()
-    return { auth: { apiKey: token } }
-  })
+  fixture.onImageAuth.mockImplementation(fixture.revoke)
   fixture.enqueue("generate_image", { prompt: "fox" })
   const answer = await session.prompt("Generate", {
     delivery: { sourceMessageId: 10, mode: "default" },
@@ -703,11 +914,12 @@ it("reset removes generated files and cannot publish an old response", async () 
   ).rejects.toThrow()
 })
 it.each([
-  [PNG, "sendPhoto"],
-  [WEBP, "sendDocument"],
+  [PNG, "sendPhoto", false],
+  [WEBP, "sendDocument", false],
+  [PNG, "sendPhoto", true],
 ] as const)(
-  "delivers a normal natural-language bot request through the full transport (%s)",
-  async (bytes, method) => {
+  "delivers a normal natural-language bot request through the full transport (%s, %s, edit=%s)",
+  async (bytes, method, editing) => {
     const fixture = await setup()
     fixture.imageFetch.mockImplementation(
       async () =>
@@ -743,6 +955,7 @@ it.each([
     const sent: Array<{ method: string; payload: Record<string, unknown> }> = []
     telegram.bot.api.config.use(async (_previous, name, payload) => {
       sent.push({ method: name, payload })
+      if (name === "getFile") return { ok: true, result: { file_path: "photo.jpg" } } as never
       return {
         ok: true,
         result:
@@ -756,7 +969,12 @@ it.each([
               },
       } as never
     })
-    fixture.enqueue("generate_image", { prompt: "a fox" })
+    if (editing)
+      fixture.enqueue("edit_image", {
+        prompt: "change the background",
+        references: [{ input_image: 1 }],
+      })
+    else fixture.enqueue("generate_image", { prompt: "a fox" })
     await telegram.bot.handleUpdate({
       update_id: 10,
       message: {
@@ -764,9 +982,26 @@ it.each([
         date: 0,
         chat: { id: 7, type: "private", first_name: "Fixture" },
         from: { id: 7, is_bot: false, first_name: "Fixture" },
-        text: "請生成一張狐狸的圖片",
+        text: editing ? "把背景換成海邊" : "請生成一張狐狸的圖片",
+        reply_to_message: editing
+          ? {
+              message_id: 9,
+              reply_to_message: undefined,
+              date: 0,
+              chat: { id: 7, type: "private", first_name: "Fixture" },
+              from: { id: 7, is_bot: false, first_name: "Fixture" },
+              photo: [{ file_id: "original", file_unique_id: "unique", width: 10, height: 10 }],
+            }
+          : undefined,
       },
     })
+    if (editing) {
+      expect(fixture.telegramFetch).toHaveBeenCalledOnce()
+      expect(fixture.imageFetch.mock.calls[0]?.[0]).toBe(EDIT_ENDPOINT)
+      expect(JSON.parse(fixture.imageFetch.mock.calls[0]?.[1]?.body as string).images).toEqual([
+        { image_url: `data:image/webp;base64,${WEBP.toString("base64")}` },
+      ])
+    }
     expect(sent.filter((item) => item.method === method)).toHaveLength(1)
     expect(sent.find((item) => item.method === method)?.payload).toMatchObject({
       chat_id: 7,
