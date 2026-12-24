@@ -52,6 +52,16 @@ it("registers only the three model-driven, non-replayable operations", async () 
   expect(unpublish).toHaveBeenCalledExactlyOnceWith(undefined, api, context)
 })
 
+it("distinguishes live delivery from a local build or standalone preview", () => {
+  const live = buildProjectTool(true, limits, vi.fn())
+  const standalone = buildProjectTool(false, limits, vi.fn())
+  expect(live.description).toContain("wait for link delivery")
+  expect(live.description).toContain("Local HTML and browser tests are not delivery")
+  expect(live.description).toContain("stage: final and published: true")
+  expect(standalone.description).not.toContain("threejs_open_canvas")
+  expect(standalone.description).toContain("Publication requires creator confirmation")
+})
+
 it("does not report a preview or failure as published", async () => {
   const preview = buildProjectTool(false, limits, async () => ({ preview: true }))
   expect(

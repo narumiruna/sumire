@@ -25,6 +25,12 @@ The bot injects execution handlers into the [factories](src/index.ts) and explic
 
 [`pi.skills`](package.json) declares the [`create-threejs-project` skill](skills/create-threejs-project/SKILL.md). The [bot loader](../../apps/bot/src/agent/pi-session-factory.ts) uses `threejsSkillsPath` to include its file in `additionalSkillPaths`. Enable it in [**Skills**](../../docs/webui.md#skills) for on-demand guidance. This does not grant tool permissions.
 
+## Live delivery
+
+For a new interactive work, the tool descriptions and skill tell Pi to resolve public sharing **before starting work**. If permission for the work or any bundled asset is unclear, Pi should explain who can access the files, ask and wait. Explicit authorization in the initial request or a reply to that question is sufficient for the stated scope. Pi should open the canvas immediately and wait for confirmed link delivery before creating files.
+
+Only a published final confirms completion. A local HTML file or browser test does not deliver the project to Telegram. These are model instructions, not a text parser or a new permission grant. Standalone previews still require the creator's confirmation.
+
 ## Build contract
 
 | Model input | Effect |
