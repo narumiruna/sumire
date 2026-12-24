@@ -21,6 +21,7 @@ describe("container application packaging", () => {
       ["pi-gondolin-build", "pi-gondolin"],
       ["polymarket-build", "pi-polymarket"],
       ["url-reader-build", "url-reader"],
+      ["pi-threejs-build", "pi-threejs"],
       ["pi-url-reader-build", "pi-url-reader"],
       ["three-projects-build", "three-projects"],
     ]
@@ -57,6 +58,12 @@ describe("container application packaging", () => {
     const runtime = dockerfile.split("FROM runtime-dependencies AS runtime-base\n")[1]
     expect(runtime).toContain("COPY --from=runtime-application --chown=app:app /app /app")
     expect(runtime).not.toContain("COPY --from=production-dependencies")
+    expect(runtime).toContain(
+      "COPY --chown=app:app packages/pi-threejs/skills/ /app/packages/pi-threejs/skills/",
+    )
+    expect(runtime?.split("\nUSER app\n")[1]).toContain(
+      "RUN test -r /app/packages/pi-threejs/skills/create-threejs-project/SKILL.md",
+    )
   })
 
   it("creates runtime data directories and takes application directories from the copied artifact", async () => {
