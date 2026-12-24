@@ -12,6 +12,8 @@ export type GeneratedMedia = {
   height: number
   byteLength: number
   sha256: string
+  /** Older receipts always came from generate_image. */
+  tool?: "generate_image" | "edit_image"
   taskId: number
   callId: string
   messageId?: number

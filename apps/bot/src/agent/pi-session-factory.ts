@@ -44,7 +44,7 @@ import {
   guardDurableTool,
 } from "./durable/codemode.js"
 import { canvasInstructions, liveCanvas, type SendCanvas } from "./durable/live-canvas.js"
-import { GeneratedMediaFiles } from "./durable/media.js"
+import { type GeneratedMedia, GeneratedMediaFiles } from "./durable/media.js"
 import { migrateCodemodeStores } from "./durable/migration.js"
 import { createProgressExtension } from "./durable/progress.js"
 import { DurableSession } from "./durable/session.js"
@@ -55,7 +55,8 @@ import { adaptTool, collectTools, isCodemodeCallable, nativeCodingTools } from "
 import { GondolinSandbox, guestWorkdir, SandboxCapacity } from "./gondolin.js"
 import { gondolinCodingTools } from "./gondolin-tools.js"
 import {
-  createImagegenTool,
+  createImagegenTools,
+  EDIT_IMAGE_TOOL,
   getImagegenAvailability,
   hasCodexImageAuth,
   IMAGEGEN_TOOL,
@@ -180,12 +181,14 @@ export async function createPiSessionFactory(
     ...builtInToolGroups["three-scenes"],
     threeProjectToolName,
     IMAGEGEN_TOOL,
+    EDIT_IMAGE_TOOL,
     "codemode",
     "update_progress",
   ]
   control.store.registerTools(
     [
       IMAGEGEN_TOOL,
+      EDIT_IMAGE_TOOL,
       ...chatAttachmentToolNames,
       "read_variable",
       "publish_markdown_to_morsel",
@@ -208,8 +211,15 @@ export async function createPiSessionFactory(
     builtInToolGroups,
     skills,
     async toolAvailability() {
+      const imagegen = await getImagegenAvailability(modelRuntime)
       return {
-        [IMAGEGEN_TOOL]: await getImagegenAvailability(modelRuntime),
+        [IMAGEGEN_TOOL]: imagegen,
+        [EDIT_IMAGE_TOOL]: settings.botImageInputEnabled
+          ? {
+              ...imagegen,
+              reason: `Uploads selected Telegram images to ChatGPT. ${imagegen.reason}`,
+            }
+          : { available: false, reason: "Telegram image input is disabled." },
         [threeProjectToolName]: {
           available: Boolean(control.projects),
           reason: control.projects
@@ -333,18 +343,23 @@ export async function createPiSessionFactory(
       const sessionFile = path.join(directory, "session.sqlite")
       const registry = createRegistry()
       const polymarket = createPolymarketTools()
-      const authorizeMedia = async () => {
-        authorize(IMAGEGEN_TOOL)
+      const authorizeMedia = async (media: readonly GeneratedMedia[]) => {
+        const tools = new Set(media.map((receipt) => receipt.tool ?? IMAGEGEN_TOOL))
+        if (!tools.size) throw new Error("Missing image receipt")
+        for (const tool of tools) authorize(tool)
         if (!(await hasCodexImageAuth(modelRuntime)))
           throw new Error("Compatible Codex OAuth is unavailable")
-        authorize(IMAGEGEN_TOOL)
+        for (const tool of tools) authorize(tool)
       }
       const imagegenStatus = await getImagegenAvailability(modelRuntime)
-      const imagegen = imagegenStatus.available
-        ? createImagegenTool(modelRuntime, new GeneratedMediaFiles(directory), () =>
-            authorize(IMAGEGEN_TOOL),
-          )
-        : undefined
+      const imageTools = imagegenStatus.available
+        ? createImagegenTools(modelRuntime, new GeneratedMediaFiles(directory), authorize, {
+            settings,
+            attachments,
+            chatId,
+            logger,
+          })
+        : []
       const authorizeShell = () => {
         authorize("bash")
         const epoch = control.store.snapshot().epoch
@@ -381,7 +396,7 @@ export async function createPiSessionFactory(
                 }),
             }
           })()
-      const chatCoding = [...execution.tools, ...(imagegen ? [imagegen] : [])].filter((tool) =>
+      const chatCoding = [...execution.tools, ...imageTools].filter((tool) =>
         control.store.allowsTool(chatId, tool.name),
       )
       const chatBaseTools = [...baseTools, ...polymarket.tools].filter(allowed).map(guard)
@@ -688,7 +703,9 @@ export async function createPiSessionFactory(
           "pi.tools": session.getActiveToolNames(),
           "pi.codemode_tools": control.store.allowsTool(chatId, "codemode")
             ? [
-                ...chatCoding.map((tool) => tool.name),
+                ...chatCoding
+                  .filter((tool) => !tool.callers || tool.callers.includes("tools"))
+                  .map((tool) => tool.name),
                 ...nativeTools.filter(isCodemodeCallable).map((tool) => tool.name),
               ]
             : [],

@@ -1,6 +1,14 @@
 import { afterEach, expect, it, vi } from "vitest"
-import { generateImage, IMAGE_ENDPOINT, ImagegenError, MAX_RESPONSE_BYTES } from "../src/index.js"
-import { PNG } from "./fixtures.js"
+import {
+  decodeImage,
+  EDIT_ENDPOINT,
+  generateImage,
+  IMAGE_ENDPOINT,
+  ImagegenError,
+  MAX_IMAGE_BYTES,
+  MAX_RESPONSE_BYTES,
+} from "../src/index.js"
+import { jpeg, PNG, WEBP } from "./fixtures.js"
 
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url")
 const token = `${encode({ alg: "RS256" })}.${encode({ "https://api.openai.com/auth": { chatgpt_account_id: "fixture-account" } })}.${encode("synthetic")}`
@@ -49,6 +57,88 @@ it("sends exactly the fixed generation contract and preserves original bytes", a
   })
   expect(Object.keys(init.headers as object)).toHaveLength(5)
 })
+it("sends one ordered edit with byte-derived MIME types and the original images", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => response())
+  const images = [WEBP, PNG, jpeg(), PNG, WEBP].map((bytes) => bytes.toString("base64"))
+  const edited = await generateImage(
+    { prompt: "combine", images },
+    { resolveAuth: auth, uploadsAllowed: () => true, fetch },
+  )
+  expect(edited.bytes).toEqual(PNG)
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(
+    EDIT_ENDPOINT,
+    expect.objectContaining({
+      method: "POST",
+      redirect: "error",
+    }),
+  )
+  expect(JSON.parse(fetch.mock.calls[0]?.[1]?.body as string)).toEqual({
+    prompt: "combine",
+    images: ["webp", "png", "jpeg", "png", "webp"].map((type, index) => ({
+      image_url: `data:image/${type};base64,${images[index]}`,
+    })),
+    model: "gpt-image-2",
+    quality: "auto",
+    size: "auto",
+    background: "opaque",
+  })
+})
+
+it("rejects incomplete or oversized selections before auth without falling back to generation", async () => {
+  const resolveAuth = vi.fn(auth)
+  const fetch = vi.fn()
+  const valid = PNG.toString("base64")
+  const large = Buffer.alloc(MAX_IMAGE_BYTES / 4 + 2)
+  WEBP.copy(large)
+  large.writeUInt32LE(large.length - 8, 4)
+  large.writeUInt32LE(large.length - 20, 16)
+  const data = large.toString("base64")
+  expect(decodeImage(data).bytes.length).toBe(large.length)
+  for (const images of [
+    [],
+    Array<string>(6).fill(valid),
+    [valid, "not an image"],
+    [valid, "AA=="],
+    Array<string>(4).fill(data),
+  ]) {
+    await expect(
+      generateImage(
+        { prompt: "edit", images },
+        {
+          resolveAuth,
+          uploadsAllowed: () => true,
+          fetch,
+        },
+      ),
+    ).rejects.toMatchObject({ kind: "references" })
+  }
+  expect(resolveAuth).not.toHaveBeenCalled()
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it("requires upload approval after auth and redacts policy failures", async () => {
+  const fetch = vi.fn()
+  const request = { prompt: "edit", images: [PNG.toString("base64")] }
+  await expect(generateImage(request, { resolveAuth: auth, fetch })).rejects.toMatchObject({
+    kind: "denied",
+  })
+  let allowed = true
+  await expect(
+    generateImage(request, {
+      resolveAuth: async () => {
+        allowed = false
+        return auth()
+      },
+      uploadsAllowed() {
+        if (!allowed) throw new Error("secret")
+        return true
+      },
+      fetch,
+    }),
+  ).rejects.toMatchObject({ kind: "denied", message: expect.not.stringContaining("secret") })
+  expect(fetch).not.toHaveBeenCalled()
+})
+
 it.each([
   [401, "auth"],
   [403, "denied"],

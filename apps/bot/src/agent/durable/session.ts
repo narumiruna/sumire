@@ -47,7 +47,7 @@ import {
   recordMessageEntries,
   recordNestedResults,
 } from "./events.js"
-import { GeneratedMediaFiles } from "./media.js"
+import { type GeneratedMedia, GeneratedMediaFiles } from "./media.js"
 import { forkCodemodeConversation } from "./migration.js"
 import { type DurableAnswer, DurableOutbox } from "./outbox.js"
 import {
@@ -100,7 +100,9 @@ export class DurableSession implements SessionHandle {
     private readonly cleanup: () => Promise<void>,
     private readonly inspection?: DurableInspectionReader,
     private readonly chatId?: number,
-    private readonly authorizeMedia: () => void | Promise<void> = () => {
+    private readonly authorizeMedia: (
+      media: readonly GeneratedMedia[],
+    ) => void | Promise<void> = () => {
       throw new Error("Image delivery is unavailable")
     },
     private readonly owner?: DurableSession,
@@ -132,7 +134,7 @@ export class DurableSession implements SessionHandle {
     logger: Logger
     cleanup?: () => Promise<void>
     inspection?: DurableInspectionReader
-    authorizeMedia?: () => void | Promise<void>
+    authorizeMedia?: (media: readonly GeneratedMedia[]) => void | Promise<void>
     chatId?: number
   }): Promise<DurableSession> {
     const root = await options.harness.root(context)
@@ -673,17 +675,14 @@ export class DurableSession implements SessionHandle {
     return this.#outbox.hasPendingResponses()
   }
 
-  async assertResponseMediaAccess(): Promise<void> {
+  async assertResponseMediaAccess(media: readonly GeneratedMedia[]): Promise<void> {
     if (this.#closing) throw new Error("Image delivery is unavailable")
-    await this.authorizeMedia()
+    await this.authorizeMedia(media)
     if (this.#closing) throw new Error("Image delivery is unavailable")
   }
 
   async readResponseImage(requestId: string, id: string): Promise<Buffer> {
-    await this.assertResponseMediaAccess()
-    const bytes = await this.#outbox.readImage(requestId, id)
-    await this.assertResponseMediaAccess()
-    return bytes
+    return this.#outbox.readImage(requestId, id, (media) => this.assertResponseMediaAccess([media]))
   }
 
   async recordResponseComponent(

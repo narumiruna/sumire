@@ -2,13 +2,24 @@ import { type DecodedImage, decodeImage, MAX_IMAGE_BYTES } from "./image.js"
 
 export { type DecodedImage, decodeImage, type ImageLimits, MAX_IMAGE_BYTES } from "./image.js"
 export const IMAGE_ENDPOINT = "https://chatgpt.com/backend-api/codex/images/generations"
+export const EDIT_ENDPOINT = "https://chatgpt.com/backend-api/codex/images/edits"
+export const MAX_INPUT_IMAGES = 5
 export const MAX_RESPONSE_BYTES = 4 * Math.ceil(MAX_IMAGE_BYTES / 3) + 65_536
 export const MAX_PROMPT_CHARS = 32_000
 export type ImagegenFailure =
-  "auth" | "input" | "denied" | "quota" | "timeout" | "cancelled" | "response" | "transport"
+  | "auth"
+  | "input"
+  | "references"
+  | "denied"
+  | "quota"
+  | "timeout"
+  | "cancelled"
+  | "response"
+  | "transport"
 const messages: Record<ImagegenFailure, string> = {
   auth: "Compatible Codex OAuth is unavailable. Sign in to openai-codex through Pi.",
   input: "The image prompt must contain 1 to 32,000 characters and cannot be blank.",
+  references: "An edit requires 1 to 5 valid PNG, JPEG, or WebP images, at most 32 MiB combined.",
   denied: "Image access was denied. Check account entitlement and organization policy.",
   quota: "The image quota or rate limit was reached. Check account limits.",
   timeout: "Image generation timed out. No automatic retry was made; quota may still be consumed.",
@@ -60,7 +71,26 @@ function account(token: unknown): { token: string; accountId: string } {
     return fail("auth")
   }
 }
+function editReferences(images: readonly string[]) {
+  if (!Array.isArray(images) || images.length < 1 || images.length > MAX_INPUT_IMAGES)
+    fail("references")
+  let remaining = MAX_IMAGE_BYTES
+  const references = []
+  try {
+    for (const data of images) {
+      const { bytes, mimeType } = decodeImage(data, { maxBytes: remaining })
+      remaining -= bytes.length
+      references.push({ image_url: `data:${mimeType};base64,${data}` })
+    }
+  } catch {
+    fail("references")
+  }
+  return references
+}
+
 export interface ImagegenOptions {
+  /** Recheck upload permission after OAuth resolution. Edits default to denied. */
+  uploadsAllowed?(): boolean
   resolveAuth(signal: AbortSignal): Promise<{ accessToken: string }>
   signal?: AbortSignal
   fetch?: typeof fetch
@@ -74,7 +104,7 @@ function closeBody(response: Response): void {
 }
 /** One fixed-destination request. No automatic generation retry or credential fallback. */
 export async function generateImage(
-  request: { prompt: string },
+  request: { prompt: string; images?: readonly string[] },
   options: ImagegenOptions,
 ): Promise<DecodedImage & { requestId?: string }> {
   const controller = new AbortController()
@@ -109,6 +139,8 @@ export async function generateImage(
       request.prompt.length > MAX_PROMPT_CHARS
     )
       fail("input")
+    const images = request.images === undefined ? undefined : editReferences(request.images)
+    check()
     let auth: { accessToken: string }
     const authTimer = setTimeout(() => abort("timeout"), 30_000)
     try {
@@ -121,7 +153,17 @@ export async function generateImage(
     }
     check()
     const { token, accountId } = account(auth.accessToken)
-    const pending = (options.fetch ?? globalThis.fetch)(IMAGE_ENDPOINT, {
+    if (images) {
+      let allowed: boolean | undefined
+      try {
+        allowed = options.uploadsAllowed?.()
+      } catch {
+        fail("denied")
+      }
+      check()
+      if (allowed !== true) fail("denied")
+    }
+    const pending = (options.fetch ?? globalThis.fetch)(images ? EDIT_ENDPOINT : IMAGE_ENDPOINT, {
       method: "POST",
       redirect: "error",
       signal: controller.signal,
@@ -134,6 +176,7 @@ export async function generateImage(
       },
       body: JSON.stringify({
         prompt: request.prompt,
+        images,
         model: "gpt-image-2",
         quality: "auto",
         size: "auto",

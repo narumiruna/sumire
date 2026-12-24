@@ -81,7 +81,7 @@ export async function deliverGeneratedResponse(
       const authorize = async () => {
         if (!isOwned()) return false
         try {
-          await sessions.assertResponseMediaAccess?.(chatId, checkpoint)
+          await sessions.assertResponseMediaAccess?.(chatId, checkpoint, answer.media ?? [])
           return isOwned()
         } catch {
           return false

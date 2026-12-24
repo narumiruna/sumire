@@ -421,31 +421,41 @@ Live verification is pending and is not part of this pull request. Automated tes
 
 ## Image generation
 
-`generate_image` generates one new image from a text prompt and sends it to the originating Telegram chat. Pi selects the tool from ordinary intent; there is no required command or keyword route.
+Use `generate_image` for a new image from text or `edit_image` to change or combine existing images. Each call delivers one result to the originating Telegram chat. Pi selects the tool from natural language. For example, send a photo with a caption or reply to a photo with “把背景換成海邊”. In groups, address the bot as usual.
 
-**Experimental:** The [image client](../../packages/imagegen/README.md) uses an internal ChatGPT endpoint, not the public OpenAI Images API. Account entitlement and live delivery require controlled verification; offline tests do not establish access.
+**Experimental:** The [image client](../../packages/imagegen/README.md) uses internal ChatGPT endpoints, not the public OpenAI Images API. Account entitlement and live delivery require controlled verification; offline tests do not establish access.
 
 ### Setup and permissions
 
 Use the existing WebUI:
 
 1. Sign in to Pi's `openai-codex` provider in **Providers & models**.
-2. In **Tool permissions**, allow `generate_image` only if every active chat may use the account's quota.
+2. In **Tool permissions**, approve each operation separately. Both are off on first registration and consume account quota. Permissions apply to every approved, unpaused chat.
+   - `generate_image`: text-only generation. This permission does not authorize image uploads.
+   - `edit_image`: uploads selected Telegram images to ChatGPT, even if the chat model uses a different provider. Enable this only if that transfer is acceptable. It does not require `generate_image`.
 3. Review, save, and check that the policy was applied.
 
-The tool is remembered without being enabled automatically. Direct and Codemode calls require both shared tool permission and compatible Codex OAuth.
+Only the model can call `edit_image` directly. Text generation also supports Codemode. Both tools require compatible Codex OAuth.
 
-The tool's **Capability configured** or **Capability unavailable** status describes its provider requirements separately from permissions. The status uses Pi's non-secret credential metadata, including after a restart; it does not resolve or refresh tokens, make an image request, or prove account entitlement. Older backends without capability metadata show policy information only. Session-start `Pi chat tool access` records also include imagegen availability, effective permission, installation, and a fixed diagnostic reason. These records contain no credentials, account identifiers, image bytes, or prompts.
+The **Capability configured** or **Capability unavailable** status describes provider requirements separately from permissions. The status uses Pi's non-secret credential metadata, including after a restart; it does not resolve or refresh tokens, make an image request, or prove account entitlement. Older backends without capability metadata show policy information only. Session-start `Pi chat tool access` records also include imagegen availability, effective permission, installation, and a fixed diagnostic reason. These records contain no credentials, account identifiers, image bytes, or prompts.
 
 The separate `openai` OAuth flow, an OpenAI API key, and a login held only by Codex CLI do not enable this feature. Credentials stay in Pi's existing store; no new secret file, environment option, or CLI-auth import is added. The text model can use another authorized provider. Missing auth never selects another bot model.
 
-Generation consumes account quota. A cancelled, timed-out, or interrupted request is not retried automatically, and the remote service may continue generation or consume quota. Image editing, references, masks, batches, and transparent output are not supported.
+### Editing images
+
+`edit_image` takes a prompt and 1–5 ordered references. It requires a single active Telegram request. It does not select images from unrelated turns or branches.
+
+- For an attached or replied image, use `{"input_image":1}`. If both are present, the attachment is 1 and the replied image is 2. This uses bytes already downloaded for the current request, not the attachment index.
+- For an older image, use `{"message_id":123}`. This also requires `read_chat_attachment` and an [indexed image](../../docs/chat-attachments.md) in the same chat and topic or thread. Enable `search_chat_attachments` for discovery. No workspace file, host path, URL, or channel lookup is accepted.
+- Use static PNG, JPEG, or WebP images. Each Telegram image is limited to 8,000,000 bytes; the combined limit is 32 MiB. If any reference fails, the client sends neither a partial edit nor a text-only replacement.
+
+Neither operation retries a cancelled, timed-out, or interrupted request automatically. The remote service may continue work or consume quota. Masks, batches, and transparent output are not supported.
 
 ### Delivery and storage
 
-The image client bounds prompt length, streamed JSON, decoded image bytes, dimensions, time, and cancellation; see [the package contract](../../packages/imagegen/README.md). Only the prompt and fixed image options reach the endpoint. Arbitrary provider headers and Codex identity headers are not copied.
+The image client bounds prompt length, streamed JSON, decoded image bytes, dimensions, time, and cancellation; see [the package contract](../../packages/imagegen/README.md). The request body contains the prompt, fixed image options and, for edits only, the selected image bytes as inline data URLs. Arbitrary provider headers and Codex identity headers are not copied.
 
-Validated original bytes are saved privately under each chat's `durable/images/` directory in the existing state volume. Host-generated filenames prevent model-selected file uploads. Files use private permissions and atomic publication; a trusted durable receipt, not assistant text or historical tool image blocks, selects what is sent. Direct and nested codemode generation use the same receipt path, even when a script discards its return value.
+Validated original bytes are saved privately under each chat's `durable/images/` directory in the existing state volume. Host-generated filenames prevent model-selected file uploads. Files use private permissions and atomic publication; a trusted durable receipt, not assistant text or historical tool image blocks, selects what is sent. Delivery and recovery check the permission for the tool that created each receipt. Earlier receipts require `generate_image`. Direct and nested Codemode generation use the same receipt path, even when a script discards its return value.
 
 PNG/JPEG images within Telegram's photo constraints are uploaded as photos: at most 10 MB, width plus height at most 10,000, and aspect ratio at most 20. Other accepted originals, including WebP, are sent as documents. The 32 MiB image bound stays below the cloud Bot API's 50 MB document bound. No remote URL is passed to Telegram. Photo delivery can apply Telegram compression; document uploads preserve original bytes. Explanatory text keeps the existing text/Morsel policy; image bytes are not published to Morsel.
 
@@ -455,11 +465,11 @@ Telegram delivery is at least once. A crash or lost upload response after Telegr
 
 ### Verification and rollback
 
-Run workspace tests and all root checks before rollout. With account-owner permission, use a controlled Codex login and test Telegram chat for one generation/delivery request, then verify reply-tree behavior. On an isolated installation, disable the tool and verify it is unavailable in every chat. Stop after one clear entitlement or endpoint failure. Do not record tokens, account identifiers, prompts containing secrets, image bytes, or raw upstream errors in verification notes.
+Run workspace tests and all root checks before rollout. With account-owner permission, use a controlled Codex login and test Telegram chat for one generation request. If uploads are authorized, reply to a non-sensitive test image with an edit request. Verify delivery and reply-tree behavior. On an isolated installation, disable each tool and verify it is unavailable in every chat. Stop after one clear entitlement or endpoint failure. Do not record tokens, account identifiers, prompts containing secrets, image bytes, or raw upstream errors in verification notes.
 
 The production Dockerfile has an offline import check as the non-root runtime user. A successful host build is not proof of the container check or live account access.
 
-Before rollout, drain work and replies, then stop the bot and back up the admin database, per-chat durable databases, and pending originals as one consistent snapshot. Disable `generate_image` through existing policy to stop new generation. Prefer a fixed release that drains pending media. Do not assume an older binary can safely acknowledge media-bearing outbox records: drain work first or restore the consistent pre-rollout snapshot when reverting. Keep the state volume and never use `docker compose down -v`.
+Before rollout, drain work and replies, then stop the bot and back up the admin database, per-chat durable databases, and pending originals as one consistent snapshot. Disable `generate_image` and `edit_image` to stop both operations. Prefer a fixed release that drains pending media. Do not assume an older binary can safely acknowledge media-bearing outbox records: drain work first or restore the consistent pre-rollout snapshot when reverting. Keep the state volume and never use `docker compose down -v`.
 
 ## Channel image input (`read_image`)
 

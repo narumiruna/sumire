@@ -1,12 +1,13 @@
 # Sumire Image Generation
 
-Private Node.js 26 ESM client for one-image generation through the Codex image endpoint.
+Private Node.js 26 ESM client for generating or editing one image through Codex.
 
-**Experimental:** This is an internal ChatGPT endpoint, not the public OpenAI Images API. It can change or reject third-party clients. Offline tests do not prove account entitlement or live compatibility.
+**Experimental:** These internal ChatGPT endpoints are not the public OpenAI Images API. They can change or reject third-party clients. Offline tests do not prove account entitlement or live compatibility.
 
 ## Contract
 
-- Endpoint: `POST https://chatgpt.com/backend-api/codex/images/generations`.
+- Generation: `POST https://chatgpt.com/backend-api/codex/images/generations` without `images`.
+- Editing: `POST https://chatgpt.com/backend-api/codex/images/edits` with an ordered `images` array of `{"image_url":"data:image/png;base64,…"}` objects. The client derives each MIME type from the validated bytes.
 - Request: `prompt`, `model: "gpt-image-2"`, `quality: "auto"`, `size: "auto"`, and `background: "opaque"`. Omit `n`.
 - Response: exactly one `data[].b64_json` image. URLs, file references, and assistant text are not image bytes.
 - Authentication: compatible Pi `openai-codex` OAuth, resolved by the host through public `ModelRuntime` APIs. Pi owns token storage and refresh.
@@ -14,7 +15,7 @@ Private Node.js 26 ESM client for one-image generation through the Codex image e
 - The account header comes from the token's `https://api.openai.com/auth.chatgpt_account_id` claim. This parses a claim, not a JWT signature verification.
 - The separate Pi `openai` OAuth flow, API keys, custom gateways, and credentials held only by Codex CLI are not substitutes. No credential files are imported.
 
-Protocol evidence: OpenAI Codex commit `d4bdafd378a8e328a67a4cd3557b5fe634af378c`, `codex-rs/codex-api/src/{images.rs,endpoint/images.rs}` and `codex-rs/ext/image-generation/src/{tool,backend}.rs`. Request and validation behavior also references `@narumitw/pi-codex-imagegen` in `narumiruna/pi-extensions` commit `25a2f40307e6b93e392bbe91ec288ce8ddec2d90`.
+Protocol evidence: OpenAI Codex commit `d4bdafd378a8e328a67a4cd3557b5fe634af378c`, `codex-rs/codex-api/src/{images.rs,endpoint/images.rs}` and `codex-rs/ext/image-generation/src/{tool,backend}.rs`. The edit contract follows [`@narumitw/pi-codex-imagegen` 0.3.0](https://github.com/narumiruna/pi-extensions/pull/2336).
 
 ## API
 
@@ -26,11 +27,18 @@ const image = await generateImage(
   { resolveAuth, signal },
 )
 // image.bytes, mimeType, extension, width, height, requestId?
+
+const edited = await generateImage(
+  { prompt: "Change the background to a beach", images: [image.bytes.toString("base64")] },
+  { resolveAuth, signal, uploadsAllowed },
+)
 ```
 
 The host supplies `resolveAuth(signal)`, which resolves to `{ accessToken }`, and an optional caller `signal`. The `fetch` dependency is injectable for deterministic tests. The package does not write files, send Telegram messages, select chat models, start an agent, or store credentials.
 
-Only the entered prompt and fixed generation options are sent. Treat prompts and returned image data as untrusted. Generation can consume account quota even after local cancellation or timeout. Usage is not reported as an invented Pi dollar cost.
+For edits, supply 1–5 canonical Base64 strings, not data URLs, filenames or MIME types. The client validates each static PNG, JPEG or WebP with the output decoder and limits the combined decoded input to 32 MiB. An empty or invalid selection fails before authentication. The host's synchronous `uploadsAllowed()` must return `true` after authentication, immediately before dispatch. The client never drops references or falls back to generation.
+
+Treat prompts and image data as untrusted. Both operations can consume account quota even after local cancellation or timeout. Usage is not reported as an invented Pi dollar cost.
 
 ## Limits and errors
 
@@ -38,7 +46,7 @@ See the [request client](src/index.ts) for input limits, deadlines, and safe err
 
 ## Bot integration
 
-The bot owns the `generate_image` tool, auth/policy checks, private artifact files, durable receipts, and Telegram transport. It enables the tool only for compatible Codex OAuth and explicit `generate_image` permission in **Tool permissions**. This permission applies to all approved, unpaused chats. A tool receipt does not itself send an image.
+The bot owns reference selection, auth/policy checks, private artifact files, durable receipts, and Telegram transport. `generate_image` and `edit_image` require compatible Codex OAuth and separate approval in **Tool permissions**. Each permission applies to all approved, unpaused chats. A tool receipt does not itself send an image.
 
 ## Verification and recovery
 
@@ -50,9 +58,9 @@ npm run typecheck --workspace @narumitw/sumire-imagegen
 npm run build --workspace @narumitw/sumire-imagegen
 ```
 
-Tests use synthetic OAuth tokens and image responses. Live account generation remains unverified until a separately authorized request succeeds. Do not publish this private package, create release tags, or use publication as a smoke test.
+Tests use synthetic OAuth tokens and image responses. Live account access remains unverified until a separately authorized request succeeds. Do not publish this private package, create release tags, or use publication as a smoke test.
 
-To stop new generation, disable `generate_image` through the bot's existing policy UI. See [bot image generation](../../apps/bot/README.md#image-generation) for pending media recovery and deployment constraints.
+Disable `generate_image` and `edit_image` in **Tool permissions** to stop both operations. See [bot image generation](../../apps/bot/README.md#image-generation) for pending media recovery and deployment constraints.
 
 ## License
 
