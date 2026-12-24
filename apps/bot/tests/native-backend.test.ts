@@ -60,11 +60,11 @@ it("requires explicit native grants even for existing QEMU and CodeMode users", 
   expect(factory.toolNames).toEqual(expect.arrayContaining(permissions))
   expect(await factory.toolAvailability?.()).toMatchObject({
     native_bash: { available: true, reason: expect.stringContaining("without VM isolation") },
-    build_three_project: { available: false },
+    threejs_build_project: { available: false },
   })
   const session = await open()
   expect(session.getActiveToolNames()).toContain("codemode")
-  expect(session.getActiveToolNames()).not.toContain("build_three_project")
+  expect(session.getActiveToolNames()).not.toContain("threejs_build_project")
   for (const name of names) expect(session.getActiveToolNames()).not.toContain(name)
   const denied = await callDurableTool(session, "codemode", {
     code: 'await tools.bash({command:"true"})',

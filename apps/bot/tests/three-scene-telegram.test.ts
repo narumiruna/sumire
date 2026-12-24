@@ -29,7 +29,7 @@ import { house } from "./helpers/three-scene.js"
 const origin = "https://scenes.example.test"
 const group = { chatId: -100, userId: 7, topicId: 20 }
 const personal = { chatId: 123, userId: 123, topicId: null }
-const unpublish = "unpublish_three_scene"
+const unpublish = "threejs_unpublish_scene"
 const retired = ["create_three_scene", "read_three_scene", "update_three_scene"]
 const allGrants = [...liveCanvasToolNames, ...retired]
 const cleanups: Array<() => Promise<void> | void> = []
@@ -192,7 +192,9 @@ async function setup({
     sceneTools() {
       return pi.requests[0]?.tools
         .map((tool) => tool.function.name)
-        .filter((name) => name.endsWith("_three_scene") || name === "open_three_canvas")
+        .filter(
+          (name) => retired.includes(name) || name === unpublish || name === "threejs_open_canvas",
+        )
         .sort()
     },
     async withdraw(owner: SceneOwner, { url, reply }: { url?: string; reply?: number } = {}) {
@@ -238,7 +240,7 @@ async function setup({
 }
 
 it.each([
-  ["with live delivery", {}, ["open_three_canvas", unpublish]],
+  ["with live delivery", {}, ["threejs_open_canvas", unpublish]],
   ["without Telegram canvas delivery", { sender: false }, [unpublish]],
   ["without the scene store", { sceneStore: false }, []],
   ["without HTTPS", { publicOrigin: "http://scenes.example.test" }, []],

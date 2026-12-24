@@ -352,9 +352,11 @@ The canvas switches releases even when the drawing has not changed. If there is 
    - Local QEMU (default): `docker compose up -d --build --wait`.
    - Local native: set `BOT_VM_BACKEND=native`, then run `docker compose --profile three-native up -d --build --wait`.
    - GitHub Actions defaults to native and selects profiles automatically. If you also serve standalone projects, recreate the display service with the matching image. Older display images do not recognize canvas-only releases.
-3. In **Tool permissions → Three.js scenes**, grant `open_three_canvas`, `build_three_project` and `unpublish_three_scene` only if every approved user may publish immediately. This includes files in `public/` even if the project never requests them. Article runs, schedules and CodeMode cannot invoke these tools.
+3. In **Tool permissions → Three.js scenes**, grant `threejs_open_canvas`, `threejs_build_project` and `threejs_unpublish_scene` only if every approved user may publish immediately. This includes files in `public/` even if the project never requests them. Article runs, schedules and CodeMode cannot invoke these tools.
 
-**Upgrade:** Back up the admin policy before upgrading. The bot removes the old JSON creation, read and update grants. On first discovery, it enables `open_three_canvas` only if the previous policy included all four scene tools and `build_three_project`. Partial grants do not enable live publication. Check the group after upgrading, especially if you used the JSON tools alone. Keep withdrawal enabled for existing links. New works require the worker; existing drawings do not.
+**Upgrade:** Back up the admin policy before upgrading. At startup, the bot moves existing permissions to the `threejs_` names. Disabled tools stay disabled.
+
+If you used the old JSON tools, the bot removes their create, read and update grants. It grants `threejs_open_canvas` on first discovery only if the previous policy allowed all four scene tools and project builds. Partial grants do not enable live publication. Check the group after upgrading, especially if you used the JSON tools alone. Keep withdrawal enabled for existing links. New works require the worker; existing drawings do not.
 
 Projects without a live canvas retain the preview and creator confirmation flow. Only the standalone site requires the `three-projects` Compose profile, wildcard DNS and TLS for `*.sumire.example.com` (if `SUMIRE_ORIGIN=https://sumire.example.com`). Route that wildcard to `127.0.0.1:17467`, preserving the original hostname without a port suffix. Keep cookies host-only. Do not give the display service bot credentials. The standalone service does not serve new canvas-only releases.
 
@@ -375,7 +377,7 @@ Use paths relative to the chat's working directory. Native uses `native-workspac
 
 Native builds and previews run in separate processes in one offline container. QEMU uses separate offline VMs. Neither worker receives the bot's credentials. A creator can retain 10 projects and four unpublished drafts; an installation can retain 32 of each. Standalone drafts expire after 24 hours and confirmation buttons after 30 minutes. Published projects retain the current and previous release. Publish only trusted code and assets you have permission to distribute.
 
-To stop new builds, remove `build_three_project` from **Tool permissions** and apply the change. This does not withdraw existing projects. To take a live project offline, unpublish the canvas. Stopping the standalone display service does not affect live canvases.
+To stop new builds, remove `threejs_build_project` from **Tool permissions** and apply the change. This does not withdraw existing projects. To take a live project offline, unpublish the canvas. Stopping the standalone display service does not affect live canvases.
 
 Back up `.telegramagent/three-scenes.sqlite`, the private project database and draft directory in the bot state volume together with the `three-project-public` volume. Stop ingress before restoring. Verify active revisions, real Telegram delivery, updates, asset rejection after withdrawal and recovery in staging before reopening access.
 

@@ -140,6 +140,47 @@ it("remembers approval-only tools without changing policy or enabling them later
   }
 })
 
+const oldCanvasTools = ["open_three_canvas", "build_three_project", "unpublish_three_scene"]
+const canvasTools = ["threejs_open_canvas", "threejs_build_project", "threejs_unpublish_scene"]
+
+it.each([
+  { grants: oldCanvasTools, expected: canvasTools },
+  { grants: ["build_three_project"], expected: ["threejs_build_project"] },
+  { grants: [], expected: [] },
+  { grants: ["open_three_canvas"], known: ["threejs_open_canvas"], expected: [] },
+  {
+    grants: ["unpublish_three_scene", "threejs_unpublish_scene"],
+    expected: ["threejs_unpublish_scene"],
+  },
+])("migrates canvas grants: $grants", async ({ grants, expected, known = [] }) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "sumire-canvas-tools-"))
+  const file = path.join(directory, "admin.sqlite")
+  let store = new AdminStore(file, 42)
+  try {
+    store.registerTools([...oldCanvasTools, ...known], false)
+    const policy = store.snapshot().policy
+    policy.privateUsers = [42]
+    policy.tools = ["read", ...grants]
+    const saved = store.save(policy, 1, "42")
+    store.applied(saved.revision, true)
+    store.close()
+
+    store = new AdminStore(file, 42)
+    const migrated = store.snapshot()
+    const revision = saved.revision + (grants.length ? 1 : 0)
+    expect(migrated).toMatchObject({ revision, applied: revision, epoch: saved.epoch })
+    expect(migrated.policy.tools).toEqual(["read", ...expected])
+    store.registerTools(canvasTools)
+    expect(store.snapshot()).toEqual(migrated)
+    store.close()
+    store = new AdminStore(file, 42)
+    expect(store.snapshot()).toEqual(migrated)
+  } finally {
+    store.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 const formerLiveTools = [
   "create_three_scene",
   "read_three_scene",
@@ -169,12 +210,12 @@ it.each([undefined, ...formerLiveTools])(
         applied: 3,
         status: "applied",
       })
-      const expected = ["read", "build_three_project", "unpublish_three_scene"].filter(
-        (name) => name !== missing,
-      )
-      if (!missing) expected.push("open_three_canvas")
+      const expected = ["read"]
+      if (missing !== "build_three_project") expected.push("threejs_build_project")
+      if (missing !== "unpublish_three_scene") expected.push("threejs_unpublish_scene")
+      if (!missing) expected.push("threejs_open_canvas")
       expect(current.policy.tools).toEqual(expected)
-      expect(store.allowsTool(42, "open_three_canvas")).toBe(!missing)
+      expect(store.allowsTool(42, "threejs_open_canvas")).toBe(!missing)
       expect(
         store.listAudit(0).filter((entry) => entry.operation === "tools.live-canvas"),
       ).toHaveLength(1)
@@ -204,8 +245,10 @@ it.each(["pending", "failed", "applied"])(
       store.close()
       store = new AdminStore(file, 42)
       expect(store.snapshot()).toMatchObject({ status, applied: status === "applied" ? 3 : 0 })
-      expect(store.allowsTool(42, "open_three_canvas")).toBe(false)
-      expect(store.snapshot().policy.tools.includes("open_three_canvas")).toBe(status !== "applied")
+      expect(store.allowsTool(42, "threejs_open_canvas")).toBe(false)
+      expect(store.snapshot().policy.tools.includes("threejs_open_canvas")).toBe(
+        status !== "applied",
+      )
     } finally {
       store.close()
       await rm(directory, { recursive: true, force: true })

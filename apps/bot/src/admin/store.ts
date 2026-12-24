@@ -126,24 +126,38 @@ export class AdminStore {
     }
   }
   private migrateCanvasTools(state: Snapshot) {
-    const retired = ["create_three_scene", "read_three_scene", "update_three_scene"]
-    const { tools } = state.policy
-    if (!tools.some((name) => retired.includes(name))) return
+    const remember = this.db.prepare("INSERT OR IGNORE INTO known_tools VALUES (?)")
+    const forget = this.db.prepare("DELETE FROM known_tools WHERE name=?")
+    let tools = state.policy.tools
+    for (const [previous, current] of [
+      ["open_three_canvas", openCanvasToolName],
+      ["build_three_project", threeProjectToolName],
+      ["unpublish_three_scene", unpublishSceneToolName],
+    ] as const) {
+      // Move denied discoveries too. An existing decision under the new name wins.
+      const known = forget.run(previous).changes
+      const granted = tools.includes(previous)
+      if (!known && !granted) continue
+      const first = remember.run(current).changes
+      if (granted)
+        tools =
+          first && !tools.includes(current)
+            ? tools.map((name) => (name === previous ? current : name))
+            : tools.filter((name) => name !== previous)
+    }
 
-    // Only the complete old capability could publish on a live canvas. Never re-enable
-    // the replacement if an operator has already seen and disabled it.
-    const first = this.db
-      .prepare("INSERT OR IGNORE INTO known_tools VALUES (?)")
-      .run(openCanvasToolName)
-    state.policy.tools = tools.filter((name) => !retired.includes(name))
-    if (
-      first.changes &&
-      !tools.includes(openCanvasToolName) &&
-      [...retired, threeProjectToolName, unpublishSceneToolName].every((name) =>
+    const retired = ["create_three_scene", "read_three_scene", "update_three_scene"]
+    if (tools.some((name) => retired.includes(name))) {
+      // Only the complete old capability could publish on a live canvas.
+      const first = remember.run(openCanvasToolName).changes
+      const complete = [...retired, threeProjectToolName, unpublishSceneToolName].every((name) =>
         tools.includes(name),
       )
-    )
-      state.policy.tools.push(openCanvasToolName)
+      tools = tools.filter((name) => !retired.includes(name))
+      if (first && complete && !tools.includes(openCanvasToolName)) tools.push(openCanvasToolName)
+    }
+    if (tools === state.policy.tools) return
+    state.policy.tools = tools
     this.updateRegisteredPolicy(state.policy)
     this.audit("system", "tools.live-canvas", state.revision + 1, "migrated", "three-scenes")
   }

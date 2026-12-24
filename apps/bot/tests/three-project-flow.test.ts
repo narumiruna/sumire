@@ -20,7 +20,12 @@ import { telegramCanvas } from "../src/telegram/live-canvas.js"
 import { recoverTelegramResponses } from "../src/telegram/recovery.js"
 import { assertThreeProjectAccess } from "../src/three-projects/access.js"
 import { ThreeProjectStore } from "../src/three-projects/store.js"
-import { liveCanvasToolNames, threeProjectToolName } from "../src/three-projects/types.js"
+import {
+  liveCanvasToolNames,
+  openCanvasToolName,
+  threeProjectToolName,
+  unpublishSceneToolName,
+} from "../src/three-projects/types.js"
 import { TestAdminStore } from "./helpers/admin-store.js"
 import { createPiFixture } from "./helpers/pi-fixture.js"
 import { createTestSessionFactory } from "./helpers/session-factory.js"
@@ -301,7 +306,7 @@ async function setup(
   const offeredThreeTools = () =>
     pi.requests[0]?.tools
       .map((tool) => tool.function.name)
-      .filter((name) => name.includes("_three_"))
+      .filter((name) => name.startsWith("threejs_"))
       .sort()
   const revoke = (tool: string) => {
     const { policy, revision } = control.snapshot()
@@ -375,7 +380,7 @@ const blankCanvas = { revision: 1, status: "published", spec: { objects: [] } }
 
 it("requires a project even for a simple house and rejects scene arguments before delivery", async () => {
   const f = await setup(forum, 42, true)
-  f.pi.enqueue("open_three_canvas", { scene: house })
+  f.pi.enqueue(openCanvasToolName, { scene: house })
   await f.registry.submit(forum.id, "Publish a simple 3D house on a live canvas.", {
     routing: "main",
     sceneActor: { userId: user.id, topicId: 42, hasReply: false },
@@ -384,11 +389,11 @@ it("requires a project even for a simple house and rejects scene arguments befor
   })
   const request = f.pi.requests[0]
   expect(f.offeredThreeTools()).toEqual([
-    "build_three_project",
-    "open_three_canvas",
-    "unpublish_three_scene",
+    "threejs_build_project",
+    "threejs_open_canvas",
+    "threejs_unpublish_scene",
   ])
-  const open = request?.tools.find((tool) => tool.function.name === "open_three_canvas")
+  const open = request?.tools.find((tool) => tool.function.name === "threejs_open_canvas")
   expect(open?.function.parameters.properties).toEqual({})
   expect(open?.function.parameters.additionalProperties).toBe(false)
   expect(JSON.stringify(request?.messages)).toContain(
@@ -429,7 +434,7 @@ it.each([privateChat, group, forum])(
       accept = resolve
     })
     f.canvas.sent.mockImplementationOnce(() => wait)
-    f.pi.enqueue("open_three_canvas", {}, false)
+    f.pi.enqueue(openCanvasToolName, {}, false)
     const work = f.publish()
     try {
       await vi.waitFor(() => expect(f.canvas.sent).toHaveBeenCalledOnce())
@@ -441,7 +446,7 @@ it.each([privateChat, group, forum])(
       expect(bind).not.toHaveBeenCalled()
       expect(f.worker.build).not.toHaveBeenCalled()
       expect(f.pi.requests).toHaveLength(1)
-      expect(JSON.stringify(f.pi.requests[0]?.messages)).toContain("FIRST call open_three_canvas")
+      expect(JSON.stringify(f.pi.requests[0]?.messages)).toContain("FIRST call threejs_open_canvas")
     } finally {
       accept()
     }
@@ -456,7 +461,7 @@ it.each([privateChat, group, forum])(
     ])
     expect(f.canvas.sent).toHaveBeenCalledOnce()
     expect(JSON.stringify(f.pi.requests[1]?.messages)).toContain(
-      "Build the work with build_three_project on this canvas",
+      "Build the work with threejs_build_project on this canvas",
     )
     expect(bind).toHaveBeenCalledExactlyOnceWith(f.actor, id, canvas.id)
     expect(bind).toHaveBeenCalledBefore(f.worker.build)
@@ -500,13 +505,13 @@ it.each([privateChat, group, forum])(
 
 it("reuses the blank canvas on a creator retry and keeps the last release on a failed edit", async () => {
   const f = await setup(forum, 42, true)
-  f.pi.enqueue("open_three_canvas", {}, false)
+  f.pi.enqueue(openCanvasToolName, {}, false)
   const failed = await f.failBuild()
   const { id, button } = f.canvasReceipt()
   expect(f.scenes.readOwned(f.actor, id)).toMatchObject(blankCanvas)
   expect(f.store.targetForCanvas(f.owner, id)).toBeUndefined()
   expect(f.store.activeCanvasRelease(f.actor, id)).toBeUndefined()
-  f.pi.enqueue("open_three_canvas", {}, false)
+  f.pi.enqueue(openCanvasToolName, {}, false)
   const answer = await f.publish(failed)
   expect(f.store.target(f.owner, button.id)?.revision).toBe(1)
   const release = f.store.activeCanvasRelease(f.actor, id)
@@ -525,7 +530,7 @@ it("opens before a direct build and never re-sends after ambiguous Telegram deli
   const warn = vi.spyOn(f.pi.logger, "warn")
   f.canvas.sent.mockRejectedValueOnce(new Error("synthetic ambiguous send"))
   f.pi.enqueue(threeProjectToolName, { path: "demo" }, false)
-  f.pi.enqueue("open_three_canvas", {}, false)
+  f.pi.enqueue(openCanvasToolName, {}, false)
   f.pi.enqueue(threeProjectToolName, { path: "demo" })
   await f.send()
   expect(f.canvas.sent).toHaveBeenCalledOnce()
@@ -566,8 +571,8 @@ it.each(["send", "storage"])(
       vi.spyOn(f.scenes, "openCanvas").mockImplementationOnce(() => {
         throw new Error("store failed")
       })
-    f.pi.enqueue("open_three_canvas", {}, false)
-    f.pi.enqueue("unpublish_three_scene", {}, false)
+    f.pi.enqueue(openCanvasToolName, {}, false)
+    f.pi.enqueue(unpublishSceneToolName, {}, false)
     f.pi.enqueue(threeProjectToolName, { path: "demo" })
     await f.send()
     expect(f.worker.build).toHaveBeenCalledOnce()
@@ -582,7 +587,7 @@ it("does not publish to a different canvas when replying to a project answer", a
   const { id } = f.canvasReceipt()
   const release = f.store.activeCanvasRelease(f.actor, id)
   expect(release?.revision).toBe(1)
-  f.pi.enqueue("open_three_canvas", {}, false)
+  f.pi.enqueue(openCanvasToolName, {}, false)
   f.pi.enqueue(threeProjectToolName, { path: "demo" })
   await f.send(first)
   const second = f.canvasReceipt(1)
@@ -601,7 +606,7 @@ it("does not publish to a different canvas when replying to a project answer", a
 
 it("does not confuse a non-forum reply thread with a Telegram forum topic", async () => {
   const f = await setup(forum, undefined, true)
-  f.pi.enqueue("open_three_canvas", {}, false)
+  f.pi.enqueue(openCanvasToolName, {}, false)
   f.pi.enqueue(threeProjectToolName, { path: "demo" })
   await f.send(undefined, user, undefined, 955)
   const { id, button } = f.canvasReceipt()
@@ -612,7 +617,7 @@ it("does not confuse a non-forum reply thread with a Telegram forum topic", asyn
 
 it("builds on the original blank canvas and edits or rolls back only for its creator", async () => {
   const f = await setup(forum, 42, true)
-  f.pi.enqueue("open_three_canvas", {})
+  f.pi.enqueue(openCanvasToolName, {})
   await f.send()
   const { id, button: canvas } = f.canvasReceipt()
   expect(f.scenes.readOwned(f.actor, id)).toMatchObject(blankCanvas)
@@ -662,11 +667,11 @@ it.each(["reply", "url"])(
       [other, 42],
       [user, 99],
     ] as const) {
-      f.pi.enqueue("unpublish_three_scene", args)
+      f.pi.enqueue(unpublishSceneToolName, args)
       await f.send(reply, sender, topic)
       expect(f.scenes.publicCanvas(id)).toEqual({ owner: f.actor, revision: 1 })
     }
-    f.pi.enqueue("unpublish_three_scene", args)
+    f.pi.enqueue(unpublishSceneToolName, args)
     await f.send(reply)
     expect(f.scenes.publicCanvas(id)).toBeUndefined()
     expect(f.scenes.readOwned(f.actor, id)?.status).toBe("unpublished")
@@ -1051,8 +1056,8 @@ it.each(["current", "withdrawn", "stale"])(
       projectAdmission: { userId: user.id, topicId: 42, liveCanvas: true as const },
       delivery: { mode: "default" as const, sourceMessageId: 321, statusMessageId: 322 },
     }
-    f.pi.enqueue("open_three_canvas", {}, false)
-    f.pi.enqueue("open_three_canvas", {}, false)
+    f.pi.enqueue(openCanvasToolName, {}, false)
+    f.pi.enqueue(openCanvasToolName, {}, false)
     f.pi.enqueue(threeProjectToolName, { path: "demo" }, false)
     f.pi.enqueueAnswer("")
     const result = await f.registry.submit(forum.id, "Publish a simple 3D cube", input)
@@ -1180,7 +1185,7 @@ it.each(["withdraw", ...liveCanvasToolNames])(
   },
 )
 
-it.each(["open_three_canvas", "unpublish_three_scene"])(
+it.each([openCanvasToolName, unpublishSceneToolName])(
   "does not turn a live retry into a standalone project after losing %s",
   async (grant) => {
     const f = await setup(forum, 42, true)
@@ -1220,19 +1225,21 @@ it.each(["worker", ...liveCanvasToolNames])(
     if (missing === "worker" || missing === threeProjectToolName) {
       f.pi.enqueueAnswer()
       await f.send()
-      expect(f.offeredThreeTools()).toEqual(["unpublish_three_scene"])
+      expect(f.offeredThreeTools()).toEqual(["threejs_unpublish_scene"])
       expect(f.worker.build).not.toHaveBeenCalled()
     } else {
       const confirmation = await f.submit()
       expect(f.worker.build).toHaveBeenCalledOnce()
       expect(f.store.target(f.owner, confirmation.id)?.revision).toBe(0)
       expect(f.offeredThreeTools()).toEqual(
-        missing === "open_three_canvas"
-          ? [threeProjectToolName, "unpublish_three_scene"]
+        missing === openCanvasToolName
+          ? [threeProjectToolName, "threejs_unpublish_scene"]
           : [threeProjectToolName],
       )
     }
-    expect(JSON.stringify(f.pi.requests[0]?.messages)).not.toContain("FIRST call open_three_canvas")
+    expect(JSON.stringify(f.pi.requests[0]?.messages)).not.toContain(
+      "FIRST call threejs_open_canvas",
+    )
     expect(f.canvas.sent).not.toHaveBeenCalled()
     expect(f.scenes.list({}).items).toHaveLength(0)
   },
@@ -1243,7 +1250,7 @@ it.each([
   { userId: user.id, topicId: 43 },
 ])("rejects mismatched canvas and project admissions ($userId, $topicId)", async (project) => {
   const f = await setup(forum, 42, true)
-  f.pi.enqueue("open_three_canvas", {}, false)
+  f.pi.enqueue(openCanvasToolName, {}, false)
   f.pi.enqueue(threeProjectToolName, { path: "demo" })
   const result = await f.registry.submit(forum.id, "Publish a project", {
     routing: "main",
@@ -1263,7 +1270,7 @@ it.each(liveCanvasToolNames)(
     const f = await setup(group, undefined, true)
     f.canvas.sent.mockImplementationOnce(async () => f.revoke(grant))
     const warnings = vi.spyOn(f.pi.logger, "info")
-    f.pi.enqueue("open_three_canvas", {}, false)
+    f.pi.enqueue(openCanvasToolName, {}, false)
     await f.send()
     const { id } = f.canvasReceipt()
     expect(f.scenes.readOwned(f.actor, id)).toMatchObject(blankCanvas)
@@ -1285,7 +1292,7 @@ it("correlates canvas and project events without logging source, links or identi
   const info = vi.spyOn(f.pi.logger, "info")
   const warn = vi.spyOn(f.pi.logger, "warn")
   f.source.text = "private fixture source"
-  f.pi.enqueue("open_three_canvas", {}, false)
+  f.pi.enqueue(openCanvasToolName, {}, false)
   f.worker.build.mockRejectedValueOnce(
     new ThreeProjectWorkerError("asset", "model", "not_in_manifest"),
   )

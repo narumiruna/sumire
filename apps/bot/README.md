@@ -325,7 +325,7 @@ The reusable Pi login client and `/provider-login` extension remain in `packages
 
 ## Share a 3D scene
 
-Complete [project setup](../../docs/webui.md#enable-project-publishing). In **Tool permissions → Three.js scenes**, allow `open_three_canvas`, `build_three_project` and `unpublish_three_scene` only if every authorized user may publish immediately.
+Complete [project setup](../../docs/webui.md#enable-project-publishing). In **Tool permissions → Three.js scenes**, allow `threejs_open_canvas`, `threejs_build_project` and `threejs_unpublish_scene` only if every authorized user may publish immediately.
 
 1. Ask Sumire for a public 3D work, for example: “Draw a house with a red roof on a public live canvas.” The bot sends a **public Live Canvas** at `https://sumire.example.com/three/<id>`. Anyone with the link can watch without signing in. A light gray grid and **正在創作中…** appear until the first verified project is ready.
 2. Reply to the canvas message or a linked answer to request edits. Only the creator in the original chat and topic can edit. Reply to a failed first build to retry. A failed update or `/cancel` leaves the previous version public. An uncertain link delivery does not authorize publication or a second send.
