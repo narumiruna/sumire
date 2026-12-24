@@ -1,5 +1,59 @@
 # @narumitw/sumire
 
+## 0.26.0
+
+### Minor Changes
+
+- [#416](https://github.com/narumiruna/sumire/pull/416) [`b36e87f`](https://github.com/narumiruna/sumire/commit/b36e87fec2ee48e3d32c2c4925cb8508905d6b34) Thanks [@narumiruna](https://github.com/narumiruna)! - Run confirmed Three.js projects directly on live canvases, including textures, GLB/glTF scenes, custom shaders and animation. Support partial drawing edits and paged reads. Increase project capacity to 128 MiB each for source and output by default, adjustable with `THREE_PROJECT_MAX_MIB`. Rebuild and recreate the bot, worker and display services together.
+
+- [#394](https://github.com/narumiruna/sumire/pull/394) [`30f59e9`](https://github.com/narumiruna/sumire/commit/30f59e9e922b358bf7f289cfc5a3134759eace87) Thanks [@narumiruna](https://github.com/narumiruna)! - Enable Three.js projects in approved Telegram groups and supergroups. Group members can see previews, but only the creator can update, publish, or withdraw a project in its original chat and topic. Replies to linked follow-ups retain the same project URL. Review existing Three.js project build grants before upgrading because they now include approved groups.
+
+- [#399](https://github.com/narumiruna/sumire/pull/399) [`19379c0`](https://github.com/narumiruna/sumire/commit/19379c0206066b94554fdd5c5125f112c24abb9b) Thanks [@narumiruna](https://github.com/narumiruna)! - Open a public Live Canvas before drawing in Telegram chats with all four scene tools enabled. Anyone with the link can watch updates without signing in. Creators can withdraw the canvas separately from the full interactive project, which still requires explicit publication approval. Improve offline preview capture and add diagnostics for delivery, rendering, cleanup and publication.
+
+- [#414](https://github.com/narumiruna/sumire/pull/414) [`51818fe`](https://github.com/narumiruna/sumire/commit/51818fe86cbb6bafe5baa6f90216c339f7081d0e) Thanks [@narumiruna](https://github.com/narumiruna)! - Build and preview interactive Three.js projects without QEMU. Native deployments use a separate offline Docker worker. With `SUMIRE_ORIGIN` configured, GitHub Actions starts the display service on both backends and the worker on native. Review existing Three.js project build permissions and wildcard routing before upgrading: previously published projects can become reachable again. New releases still require creator confirmation.
+
+- [#413](https://github.com/narumiruna/sumire/pull/413) [`ca1275e`](https://github.com/narumiruna/sumire/commit/ca1275e12e66f2bbf096d12e3ad671fe61dc5acb) Thanks [@narumiruna](https://github.com/narumiruna)! - Default GitHub Actions deployments to `native` for trusted chats. Set the repository variable `BOT_VM_BACKEND=qemu` to retain VM isolation for coding tools. Local runs and Compose still default to QEMU. Native images omit Gondolin, QEMU, and guest images. To use read, write, edit, or bash directly or through CodeMode, grant the corresponding `native_*` permissions in the WebUI. Native tools can access bot data and credentials.
+
+- [#420](https://github.com/narumiruna/sumire/pull/420) [`14037ad`](https://github.com/narumiruna/sumire/commit/14037adad03f5dfc25404f70e85f1b961ded48a1) Thanks [@narumiruna](https://github.com/narumiruna)! - Show progress on the original Live Canvas with up to two checkpoint attempts before the final build. Each verified checkpoint makes the project and all bundled assets public immediately, without an extra Telegram notification. Rollback restores the preceding final, not a checkpoint.
+  
+  The bundled `create-threejs-project` skill provides on-demand guidance without changing tool permissions.
+
+- [#418](https://github.com/narumiruna/sumire/pull/418) [`1416fea`](https://github.com/narumiruna/sumire/commit/1416feab1c9a6fbe3ab238302344f5b22e8f0dd6) Thanks [@narumiruna](https://github.com/narumiruna)! - Use Three.js projects for all new 3D works. Publish verified live builds and bundled assets automatically on the original canvas without a second hostname, Telegram screenshots or a confirmation button. Existing JSON drawings remain viewable but are no longer editable.
+  
+  Review the Three.js scenes group before rollout. The new `threejs_open_canvas` permission replaces the JSON tools only for installations that had all four scene grants and permission to build projects. Rebuild the bot, worker and any standalone display service together.
+
+- [#393](https://github.com/narumiruna/sumire/pull/393) [`41094b0`](https://github.com/narumiruna/sumire/commit/41094b0d2df9021d8397fe60ff9f7f44cd9bb3ae) Thanks [@narumiruna](https://github.com/narumiruna)! - Use `SUMIRE_ORIGIN` for the WebUI, JSON scene links, and interactive Three.js project subdomains. Before deploying, rename `ADMIN_ORIGIN` to `SUMIRE_ORIGIN`. The separate `THREE_PROJECTS_BASE_DOMAIN` setting is no longer used. Configure wildcard DNS and TLS under the Sumire hostname before publishing projects.
+
+- [#412](https://github.com/narumiruna/sumire/pull/412) [`4b99d0c`](https://github.com/narumiruna/sumire/commit/4b99d0cde3e3f3c325f46ba72a27968dc56b893e) Thanks [@narumiruna](https://github.com/narumiruna)! - Edit or combine up to five Telegram images through Codex. Approve `edit_image` in **Tool permissions** to allow selected images to be uploaded to ChatGPT. Existing `generate_image` grants remain text-only. Older indexed images also require `read_chat_attachment` and must come from the same chat and topic.
+
+- [#409](https://github.com/narumiruna/sumire/pull/409) [`14eb054`](https://github.com/narumiruna/sumire/commit/14eb0547aa12711a47478ee6dbf309ee6c9b21e2) Thanks [@narumiruna](https://github.com/narumiruna)! - Switch Telegram between default long polling and an authenticated HTTPS webhook in the WebUI without restarting Sumire. Save the mode per bot, queue webhook updates before acknowledging them, and suppress duplicate deliveries across mode changes.
+
+### Patch Changes
+
+- [#417](https://github.com/narumiruna/sumire/pull/417) [`8f298ee`](https://github.com/narumiruna/sumire/commit/8f298ee092909a5e95fa9327113c65ab07a5de29) Thanks [@narumiruna](https://github.com/narumiruna)! - Start live canvases with a light gray grid and a waiting message instead of a sample model. Unedited canvases also use the blank view, and the first drawing patch starts with no objects.
+
+- [#395](https://github.com/narumiruna/sumire/pull/395) [`059c686`](https://github.com/narumiruna/sumire/commit/059c686d1673f0fdfb2b844c94aad1192a3f31bb) Thanks [@narumiruna](https://github.com/narumiruna)! - Refresh the admin sign-in and passkey registration screens with a responsive garden illustration. Place first-time setup instructions below the sign-in button and move the language selector to the upper right.
+
+- [#396](https://github.com/narumiruna/sumire/pull/396) [`7460352`](https://github.com/narumiruna/sumire/commit/74603524811bee3926bb44bd5c902a3e2a0ed4ca) Thanks [@narumiruna](https://github.com/narumiruna)! - Extend the sign-in page's garden theme to the admin workspace, Issues MCP consent page, and public 3D viewer controls. Keep scene content and access decisions unchanged.
+
+- [#405](https://github.com/narumiruna/sumire/pull/405) [`463c9ee`](https://github.com/narumiruna/sumire/commit/463c9eeae9069f93ec2d042aa2463c183e81893b) Thanks [@narumiruna](https://github.com/narumiruna)! - Use the ivory flower on a deep green background for the admin favicon, navigation, sign-in, and passkey registration screens.
+
+- [#391](https://github.com/narumiruna/sumire/pull/391) [`520cd8c`](https://github.com/narumiruna/sumire/commit/520cd8ca03b9ba7284891018af3f51c17c6c0c1e) Thanks [@narumiruna](https://github.com/narumiruna)! - Keep the original 3D scene available when its creator replies to a later answer or an interrupted progress message in the same Telegram reply chain.
+
+- [#410](https://github.com/narumiruna/sumire/pull/410) [`673e8a6`](https://github.com/narumiruna/sumire/commit/673e8a656ba9b9ae6bd6a5df648f4d0d4d4aca41) Thanks [@narumiruna](https://github.com/narumiruna)! - Upgrade the Node.js runtime to 26.15.1 to fix CVE-2026-143945 in `JSON.parse()`. Local development now requires Node.js 26.15.1 or newer.
+
+- [#406](https://github.com/narumiruna/sumire/pull/406) [`781e39f`](https://github.com/narumiruna/sumire/commit/781e39f4a0c971aca805ebdf00b54e283e55313c) Thanks [@narumiruna](https://github.com/narumiruna)! - Update the WebSocket, selector parsing, and file matching dependencies to fix security advisories without downgrading Pi. Match the bundled libcurl-impersonate library to impers 0.1.6 and refresh the Polymarket tool catalog for SDK 0.23.0.
+
+- [#397](https://github.com/narumiruna/sumire/pull/397) [`09068d0`](https://github.com/narumiruna/sumire/commit/09068d0f423f4b83ddedb58aaa0edb03dd49bc45) Thanks [@narumiruna](https://github.com/narumiruna)! - Queue separate questions in private chats and send corrections to the task whose progress message you reply to. Deliver late corrections separately without duplicating a shared answer.
+
+- [#415](https://github.com/narumiruna/sumire/pull/415) [`98a7897`](https://github.com/narumiruna/sumire/commit/98a78974472c9576dc2be10afb5477bf7e9be616) Thanks [@narumiruna](https://github.com/narumiruna)! - Remove the 13 bundled `threejs-*` skills. Three.js project publishing remains available.
+
+- [#398](https://github.com/narumiruna/sumire/pull/398) [`e4dd9fc`](https://github.com/narumiruna/sumire/commit/e4dd9fc5260ac4c98c9196af889bf31042586698) Thanks [@narumiruna](https://github.com/narumiruna)! - Reduce repeated rendering during Three.js previews and report the stage of a timeout. Creators can retry a failed first build by replying to its answer in the same chat and topic. Publishing still requires confirmation.
+
+- [#421](https://github.com/narumiruna/sumire/pull/421) [`517de7c`](https://github.com/narumiruna/sumire/commit/517de7c9eedcdd77bc053d0994d443c94c4b0feb) Thanks [@narumiruna](https://github.com/narumiruna)! - Fix blank Live Canvases when a new public Three.js project starts as a reply to an ordinary bot message. The first verified checkpoint or final now appears at the original link without another reply or confirmation.
+
+- [#419](https://github.com/narumiruna/sumire/pull/419) [`9c95b8b`](https://github.com/narumiruna/sumire/commit/9c95b8b2703bf01677404cb05bd892a74b726eaf) Thanks [@narumiruna](https://github.com/narumiruna)! - Rename the Three.js tools to `threejs_open_canvas`, `threejs_build_project` and `threejs_unpublish_scene`. The bot migrates existing permissions at startup without enabling disabled tools.
+
 ## 0.25.0
 
 ### Minor Changes
