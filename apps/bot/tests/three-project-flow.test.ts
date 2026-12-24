@@ -23,6 +23,7 @@ import { ThreeProjectStore } from "../src/three-projects/store.js"
 import {
   liveCanvasToolNames,
   openCanvasToolName,
+  readProjectToolName,
   threeProjectToolName,
   unpublishSceneToolName,
 } from "../src/three-projects/types.js"
@@ -69,7 +70,7 @@ function image({ width, height }: { width: number; height: number }) {
 async function setup(
   chat: typeof privateChat | typeof group | typeof forum,
   topicId?: number,
-  live: boolean | "without-worker" = false,
+  live: boolean | "without-worker" | "with-read" = false,
   vmBackend: "qemu" | "native" = "qemu",
 ) {
   const owner = { userId: user.id, chatId: chat.id, topicId }
@@ -94,6 +95,7 @@ async function setup(
   const scenes = new SceneStore(path.join(pi.root, "scenes.sqlite"))
   close.push(() => scenes.close())
   policy.tools = live ? [...liveCanvasToolNames] : [threeProjectToolName]
+  if (live === "with-read") policy.tools.push(readProjectToolName)
   policy.models = ["openai/gpt-6.1-sol"]
   policy.model = "openai/gpt-6.1-sol"
   control.save(policy, 1, "7")
@@ -147,16 +149,33 @@ async function setup(
   }
   const source = { text: "original" }
   const worker = {
-    build: vi.fn(async (_workspace?: string, _path?: string, _signal?: AbortSignal) => ({
-      ...images,
-      files: [
-        {
-          path: "index.html",
-          bytes: Buffer.from("<!doctype html><script type=module src='./view.js'></script>"),
-        },
-        { path: "view.js", bytes: Buffer.from(`console.log('${source.text}')`) },
-      ],
-    })),
+    build: vi.fn(
+      async (
+        _workspace?: string,
+        _path?: string,
+        _signal?: AbortSignal,
+        _report?: unknown,
+        includeSource = false,
+      ) => ({
+        ...images,
+        ...(includeSource && {
+          source: {
+            projectPath: _path ?? "demo",
+            files: [
+              { path: "index.html", content: "<script type=module src='./src/main.js'></script>" },
+              { path: "src/main.js", content: `// original code: ${source.text}` },
+            ],
+          },
+        }),
+        files: [
+          {
+            path: "index.html",
+            bytes: Buffer.from("<!doctype html><script type=module src='./view.js'></script>"),
+          },
+          { path: "view.js", bytes: Buffer.from(`console.log('${source.text}')`) },
+        ],
+      }),
+    ),
     preview: vi.fn(async () => images),
   }
   const mcp = new McpAdmin(control, pi.settings.botWorkdir)
@@ -534,6 +553,9 @@ it.each([privateChat, group, forum])(
     expect(JSON.stringify(f.pi.requests[1]?.messages)).toContain(
       "Build the work with threejs_build_project on this canvas",
     )
+    const delivered = f.pi.requests[1]?.messages.at(-1)?.content
+    expect(delivered).toContain(`${SUMIRE_ORIGIN}/three/${id}`)
+    expect(delivered).toContain('"delivered":true')
     expect(bind).toHaveBeenCalledExactlyOnceWith(f.actor, id, canvas.id)
     expect(bind).toHaveBeenCalledBefore(f.worker.build)
     expect(f.worker.build).toHaveBeenCalledOnce()
@@ -542,6 +564,7 @@ it.each([privateChat, group, forum])(
     expect(project?.revision).toBe(1)
     const artifact = f.worker.build.mock.settledResults[0]
     if (artifact?.type !== "fulfilled") throw new Error("Missing worker output")
+    expect(artifact.value.source).toBeUndefined()
     const release = f.store.activeCanvasRelease(f.actor, id)
     expect(release).toEqual({
       ...project,
@@ -811,6 +834,78 @@ it("does not confuse a non-forum reply thread with a Telegram forum topic", asyn
   expect(f.store.activeCanvasRelease(f.actor, id)?.revision).toBe(1)
   await f.click(button)
   expect(f.scenes.publicCanvas(id)).toBeUndefined()
+})
+
+it("reads the committed source, not workspace changes, through creator replies and rollback", async () => {
+  const f = await setup(forum, 42, "with-read")
+  const answer = await f.publish()
+  expect(f.offeredThreeTools()).toContain(readProjectToolName)
+  const { id, button } = f.canvasReceipt()
+  const read = async (reply: number, args = {}, from: User = user, topic = 42) => {
+    f.pi.enqueue(readProjectToolName, args)
+    await f.send(reply, from, topic)
+    return f.pi.requests.at(-1)?.messages.at(-1)?.content
+  }
+  f.source.text = "not published"
+  expect(await read(button.id)).toContain('"projectPath":"demo"')
+  expect(await read(answer, { path: "src/main.js", revision: 1 })).toContain(
+    "original code: original",
+  )
+  expect(await read(button.id, { tree: "published", path: "index.html" })).toContain("./view.js")
+  for (const [from, topic] of [
+    [other, 42],
+    [user, 43],
+  ] as const)
+    expect(await read(button.id, { path: "src/main.js" }, from, topic)).toContain(
+      "Reply to your original public canvas",
+    )
+  expect(f.worker.build).toHaveBeenCalledOnce()
+  f.source.text = "updated"
+  await f.publish(button.id)
+  expect(await read(button.id, { path: "src/main.js", revision: 1 })).toContain("revision changed")
+  expect(await read(answer, { path: "src/main.js" })).toContain("original code: updated")
+  await f.publish(button.id, true)
+  expect(await read(button.id, { path: "src/main.js", revision: 3 })).toContain(
+    "original code: original",
+  )
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+  await f.click(button)
+  expect(f.scenes.publicCanvas(id)).toBeUndefined()
+  expect(await read(answer, { path: "src/main.js" })).toContain(
+    "Reply to your original public canvas",
+  )
+})
+
+it("lets the creator inspect a published build without granting publication or workspace access", async () => {
+  const f = await setup(forum, 42, "with-read")
+  const { policy, revision } = f.control.snapshot()
+  policy.tools = [readProjectToolName]
+  f.control.save(policy, revision, "7")
+  f.control.applied(revision + 1, true)
+  const { id } = f.scenes.openCanvas(f.actor, "existing")
+  f.scenes.claimCanvas(f.actor, id)
+  f.scenes.bindCanvas(f.actor, id, 393)
+  const artifact = await f.worker.build()
+  f.store.publishCanvas(f.owner, undefined, "existing", artifact, id, f.scenes, () => {})
+  f.pi.enqueue(readProjectToolName, { path: "view.js" })
+  await f.send(393)
+  expect(f.offeredThreeTools()).toEqual([readProjectToolName])
+  const result = f.pi.requests.at(-1)?.messages.at(-1)?.content
+  expect(result).toContain('"tree":"published"')
+  expect(result).toContain("console.log('original')")
+  expect(f.canvas.sent).not.toHaveBeenCalled()
+})
+
+it("reads a live checkpoint without changing its build slot or delivery", async () => {
+  const f = await setup(privateChat, undefined, "with-read")
+  f.pi.enqueue(threeProjectToolName, { path: "demo", stage: "checkpoint" }, false)
+  f.pi.enqueue(readProjectToolName, { path: "index.html" }, false)
+  await f.publish()
+  const message = f.pi.requests[2]?.messages.at(-1)?.content
+  expect(message).toContain('"stage":"checkpoint"')
+  expect(message).toContain("./src/main.js")
+  expect(f.store.activeCanvasRelease(f.actor, f.canvasReceipt().id)?.revision).toBe(2)
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
 })
 
 it("builds on the original blank canvas and edits or rolls back only for its creator", async () => {

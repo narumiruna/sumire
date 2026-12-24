@@ -15,7 +15,7 @@ Start with `../pi-session-factory.ts` for runtime construction and `session.ts` 
 | `three-scenes.ts` | Open a blank canvas or withdraw a bound canvas or legacy scene. No tool accepts scene content. |
 | `live-canvas.ts` | Claim and deliver the public canvas before a new live project build. |
 | `live-build.ts` | Record or recover a committed live revision and its reply binding. |
-| `three-projects.ts` | Publish verified checkpoints and a final on one canvas, or save a standalone preview. |
+| `three-projects.ts` | Read a bound project, publish verified checkpoints and a final on one canvas, or save a standalone preview. |
 | `migration.ts` | Legacy codemode store migration, fork restoration, and interrupted-call compatibility. |
 
 ## Ownership and Ordering
@@ -96,7 +96,7 @@ flowchart TD
 
 ### 3D scene binding
 
-[`pi-threejs`](../../../../../packages/pi-threejs/README.md) defines the tool contracts and bundles the `create-threejs-project` skill, not an auto-loaded extension. The bot injects the request handlers and explicitly registers the tools as model-only, sequential and unsafe to replay. Skill discovery and selection do not authorize calls.
+[`pi-threejs`](../../../../../packages/pi-threejs/README.md) defines the tool contracts and bundles the `create-threejs-project` skill, not an auto-loaded extension. The bot injects the request handlers and explicitly registers model-only, sequential tools. Only `threejs_read_project` is safe to replay. Skill discovery and selection do not authorize calls.
 
 The Telegram adapter records the authenticated sender and topic on the pending delivery. A scene tool requires its own live tool slot and one placed input with that request ID; a model-supplied actor, a queued steer, or a saved link alone cannot select a scene. Store committed scene references with the exact native answer before transport delivery (including recovery). A reply inherits the exact target's scene when it uses no scene itself. A request that uses a different scene binds its own answer to that scene. A request that uses multiple scenes has no answer binding. Never select the latest scene in the chat. For withdrawal, a private continuation can select one unambiguous scene in its own conversation and topic. A correction shares no scene selection. Only a separate, attributable turn can use its sender-scoped tools.
 
@@ -104,7 +104,9 @@ When an unanswered delivery leaves the outbox, keep its single scene reference u
 
 Scene data and visibility live in the separate `three-scenes.sqlite` state file. A create receipt keyed by the admitted request recovers an already committed publication without giving it another ID. Mutations are unsafe to replay. Delivery acknowledgement does not change the public scene.
 
-With the worker, Telegram delivery and all three live permissions available, Pi calls `threejs_open_canvas` with `{}` before writing files for a new public work. The host opens a blank canvas for the source message, reserves delivery in SQLite, sends the link, saves its positive message ID and rechecks the live request and grants. A pending send is not a receipt. Do not resend or publish after uncertain delivery. If Telegram accepted the message, the creator can still withdraw the canvas. A completed receipt is reusable after a restart.
+With the worker, Telegram delivery and all three live permissions available, Pi calls `threejs_open_canvas` with `{}` before writing files for a new public work. The host opens a blank canvas for the source message, reserves delivery in SQLite, sends the link, saves its positive message ID and rechecks the live request and grants. A pending send is not a receipt. Do not resend or publish after uncertain delivery. If Telegram accepted the message, the creator can still withdraw the canvas. A completed receipt is reusable after a restart. The tool returns the confirmed canvas ID, URL, canvas revision, visibility and delivery status, not the project HTML.
+
+`threejs_read_project` requires its own grant and a single admitted request. Resolve the target from the current canvas or the creator's project reply. Verify the original chat, topic, public visibility, delivery and active release before reading. Do not accept a caller-supplied ID or URL. With read access enabled, store the optional private source snapshot with the publication intent in the project database. Keep only snapshots for the current and preceding final releases after commit. Copy the matching snapshot on rollback and discard a failed intent's snapshot. Never serve snapshots from the viewer.
 
 `threejs_build_project` is the only 3D authoring tool, even for simple geometry. It checks or opens the canvas before a new live build. Only the active release on a public canvas can supply files. A failed build leaves the current release (including a checkpoint) or blank canvas in place. Project-only access does not grant live publication. `threejs_unpublish_scene` also works for stored JSON drawings without a project worker. Those drawings remain viewable but no Pi tool reads or changes their contents.
 

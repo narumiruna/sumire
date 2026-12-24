@@ -15,11 +15,12 @@ The [tool tests](tests/tools.test.ts) exercise the contracts with injected handl
 
 ## Host integration
 
-The bot injects execution handlers into the [factories](src/index.ts) and explicitly registers the resulting Pi Durable tools. All three are model-only, sequential and unsafe to replay. The bot owns authorization, request state, project storage and delivery. The [project runtime](../three-projects/README.md) builds and verifies the files.
+The bot injects execution handlers into the [factories](src/index.ts) and explicitly registers the resulting Pi Durable tools. All tools are model-only and sequential. Only `threejs_read_project` is safe to replay. The bot owns authorization, request state, project storage and delivery. The [project runtime](../three-projects/README.md) builds and verifies the files.
 
 | Factory | Tool | Use |
 | --- | --- | --- |
 | `openCanvasTool` | `threejs_open_canvas` | Call with `{}` before writing files for a new 3D work. Wait for delivery. Do not reopen for edits. |
+| `readProjectTool` | `threejs_read_project` | List files or read text from the current live project. Requires a separate grant. |
 | `buildProjectTool` | `threejs_build_project` | Build a project or restore a retained final. |
 | `unpublishSceneTool` | `threejs_unpublish_scene` | At the creator's request, withdraw the bound canvas or legacy scene with `{}`, or supply its exact `url`. |
 
@@ -30,6 +31,22 @@ The bot injects execution handlers into the [factories](src/index.ts) and explic
 With live tools enabled, a request to create or edit a 3D work defaults to **public delivery**, including requested photo textures. Pi should not ask for separate publication permission. For a new work, it should open the canvas immediately and wait for confirmed link delivery before creating files. Requests not to publish, private previews and code samples do not use live tools.
 
 Only a published final confirms completion. A local HTML file or browser test does not deliver the project to Telegram. These are model instructions, not a text parser or a new permission grant. Standalone previews still require the creator's confirmation.
+
+After confirmed delivery, `threejs_open_canvas` returns `canvasId`, `url`, `canvasRevision`, `status: "published"` and `delivered: true` in the first line of text and in `details`. These fields describe the public canvas, not a project build. Do not pass the ID or URL to the build or read tool.
+
+## Read contract
+
+`threejs_read_project` reads the creator's current public canvas project in the original chat and topic. It never opens a canvas, reads the workspace or selects a project by URL. Use the original canvas reply or a linked answer.
+
+| Model input | Effect |
+| --- | --- |
+| `{}` | List the saved source files, or published files if no source snapshot exists. |
+| `{"tree":"source","revision":3,"path":"src/main.js"}` | Read the original module only if revision 3 is still current. |
+| `{"tree":"published","revision":3,"path":"index.html"}` | Read the built HTML used by the viewer. |
+
+Success returns the same JSON in text and `details`: `canvasId`, project `revision`, `stage`, `tree`, `projectPath` (null without a snapshot), and either `files` (paths and byte sizes) or `file` (path and content). The optional `revision` checks the current version; it cannot select an old release. Pass `nextOffset` as `offset` with the same revision, tree and path for the next page. Pages contain up to 32 entries or 16 KiB of UTF-8 text. Binary files and text files over 4 MiB can only be listed.
+
+The optional [source snapshot](../../docs/webui.md#enable-project-publishing) contains code, not assets. If the result says `tree: "published"`, do not treat the bundle as original source.
 
 ## Build contract
 

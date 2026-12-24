@@ -3,6 +3,7 @@ import { chmodSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 import { threeSceneIdSchema } from "@narumitw/sumire-contracts/three-scenes"
+import type { ReadProjectInput, ReadProjectResult } from "@narumitw/sumire-pi-threejs"
 import {
   assertDirectory,
   digest,
@@ -20,10 +21,12 @@ import { validateThreeProjectBaseDomain } from "@narumitw/sumire-three-projects/
 import {
   type ProjectArtifact,
   type ProjectFile,
+  type ProjectSource,
   threeProjectIdPattern,
   threeProjectLimits,
 } from "@narumitw/sumire-three-projects/types"
 import type { SceneOwner, SceneStore } from "../scenes/store.js"
+import { readProjectPage } from "./read.js"
 import { type ProjectOwner, type ProjectTarget, validProjectOwner } from "./types.js"
 
 const draftLifetime = 24 * 60 * 60 * 1000
@@ -89,6 +92,12 @@ const schema = `
     state TEXT,
     latest TEXT,
     previous TEXT
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS project_sources (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    state TEXT NOT NULL,
+    source TEXT NOT NULL,
+    PRIMARY KEY (project_id, state)
   ) STRICT;
   CREATE TABLE IF NOT EXISTS drafts (
     id TEXT PRIMARY KEY,
@@ -264,6 +273,39 @@ export class ThreeProjectStore {
     if (manifest) return { projectId: op.project_id, revision, manifest }
   }
 
+  readCanvasProject(
+    owner: SceneOwner,
+    canvasId: string,
+    scenes: Pick<SceneStore, "canvasDelivery" | "publicCanvas">,
+    input: ReadProjectInput,
+  ): ReadProjectResult | undefined {
+    if (
+      !scenes.publicCanvas(canvasId) ||
+      typeof scenes.canvasDelivery(owner, canvasId) !== "number"
+    )
+      return
+    const op = this.#activeCanvasOperation(owner, canvasId)
+    if (!op) return
+    const { revision, manifest } = parseState(op.next)
+    if (!manifest) return
+    if (input.revision !== undefined && input.revision !== revision)
+      return { error: "The project revision changed. List files again before editing." }
+    const snapshot = this.#get<{ source: string }>(
+      "SELECT source FROM project_sources WHERE project_id=? AND state=?",
+      op.project_id,
+      op.next,
+    )
+    const dir = this.#revisionDir(op.project_id, revision)
+    assertDirectory(dirname(dir))
+    return readProjectPage(
+      input,
+      { canvasId, revision, stage: op.stage },
+      dir,
+      manifest,
+      snapshot && JSON.parse(snapshot.source),
+    )
+  }
+
   /** Read only a committed live binding. The caller must check visibility in the scene store. */
   canvasReceipt(
     owner: ProjectOwner,
@@ -289,6 +331,7 @@ export class ThreeProjectStore {
     scenes: Pick<SceneStore, "canvasDelivery" | "publicCanvas">,
     authorize: () => void,
     stage: PublicationStage = "final",
+    source?: ProjectSource | "previous",
   ) {
     requireOwner(owner)
     if (
@@ -341,12 +384,31 @@ export class ThreeProjectStore {
       )
         throw unavailable()
       this.#bind(owner, project.id, messageId, `canvas:${canvasId}`)
-      return this.#intent(project, this.#newToken(), "publish", messageId, {
+      const intent = this.#intent(project, this.#newToken(), "publish", messageId, {
         manifest,
         canvas_id: canvasId,
         live_request: request,
         stage,
       })
+      // Save private source with the intent, never in the public revision directory.
+      if (source === "previous") {
+        if (project.previous && parseState(project.previous).manifest === manifest)
+          this.#run(
+            `INSERT INTO project_sources SELECT project_id, ?, source FROM project_sources
+             WHERE project_id=? AND state=?`,
+            intent.next,
+            project.id,
+            project.previous,
+          )
+      } else if (source) {
+        this.#run(
+          "INSERT INTO project_sources VALUES (?,?,?)",
+          project.id,
+          intent.next,
+          JSON.stringify(source),
+        )
+      }
+      return intent
     })
     this.#advance(op, check, artifact.files)
     return { projectId: op.project_id, revision: revision(op.next) }
@@ -949,6 +1011,13 @@ export class ThreeProjectStore {
     } else {
       this.#run("UPDATE projects SET state=? WHERE id=?", op.next, op.project_id)
     }
+    const { latest, previous } = this.#project(op.project_id)
+    this.#run(
+      "DELETE FROM project_sources WHERE project_id=? AND state IS NOT ? AND state IS NOT ?",
+      op.project_id,
+      latest,
+      previous,
+    )
     this.#run("UPDATE operations SET done=1 WHERE token=?", op.token)
     // A delayed retry fork must not reuse the first live claim to create a second project.
     this.#run(
@@ -965,6 +1034,11 @@ export class ThreeProjectStore {
     this.#checkState(op.project_id, op.expected)
     this.#transaction(() => {
       this.#run("UPDATE drafts SET approved=0 WHERE id=?", op.draft_id)
+      this.#run(
+        "DELETE FROM project_sources WHERE project_id=? AND state=?",
+        op.project_id,
+        op.next,
+      )
       this.#run("DELETE FROM operations WHERE token=? AND done=0", op.token)
       if (op.live_request && !op.expected) this.#deleteEmptyProjects("")
     })

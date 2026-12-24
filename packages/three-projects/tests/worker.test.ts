@@ -1,7 +1,12 @@
 import { Readable, type Writable } from "node:stream"
 import { afterEach, expect, it, vi } from "vitest"
 import { threeProjectLimits } from "../src/types.js"
-import { type ThreeProjectStage, ThreeProjectWorker, type WorkerDetails } from "../src/worker.js"
+import {
+  projectSource,
+  type ThreeProjectStage,
+  ThreeProjectWorker,
+  type WorkerDetails,
+} from "../src/worker.js"
 
 const guest = vi.hoisted(() => ({
   exec: vi.fn<
@@ -56,6 +61,26 @@ function trace() {
 afterEach(() => {
   vi.restoreAllMocks()
   vi.clearAllMocks()
+})
+
+it("captures only bounded UTF-8 entry and module sources, never assets", () => {
+  const code = { path: "src/shaders/test.frag", bytes: Buffer.from("光") }
+  expect(
+    projectSource("demo", [
+      ...files,
+      code,
+      { path: "public/image.svg", bytes: Buffer.from("asset") },
+      { path: "src/mesh.glb", bytes: Buffer.from([0xff]) },
+    ]),
+  ).toEqual({
+    projectPath: "demo",
+    files: [
+      { path: "index.html", content: "<html>" },
+      { path: code.path, content: "光" },
+    ],
+  })
+  for (const bytes of [Buffer.alloc(1024 * 1024, 65), Buffer.from([0xff]), Buffer.from([0])])
+    expect(projectSource("demo", [...files, { ...code, bytes }])).toBeUndefined()
 })
 
 it("accepts split markers for both views and returns images after ordered cleanup", async () => {

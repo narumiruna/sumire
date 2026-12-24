@@ -330,6 +330,8 @@ The reusable Pi login client and `/provider-login` extension remain in `packages
 
 Complete [project setup](../../docs/webui.md#enable-project-publishing). In **Tool permissions → Three.js scenes**, allow `threejs_open_canvas`, `threejs_build_project` and `threejs_unpublish_scene` only if every authorized user may publish immediately.
 
+Optionally enable `threejs_read_project` for edits. This lets the creator inspect the current live revision and saves [private code snapshots](../../docs/webui.md#enable-project-publishing) for new live builds. It is not required for publication. To inspect the HTML, reply to the original canvas or a linked answer and ask for the source or the published HTML.
+
 **Live Canvas is public by default, even in private chats.** Sumire does not ask separately before publishing a requested 3D work. Anyone with the link can download the bundled files, including photo textures. If you do not want publication, say so in your request. Private previews and code samples do not use Live Canvas.
 
 1. Ask Sumire for a new 3D work, for example: “Draw a 3D house with a red roof.” You can also ask by replying to a bot message that is not linked to a project or canvas. Sumire sends one **public Live Canvas** at `https://sumire.example.com/three/<id>`. Anyone with the link can watch without signing in. The link arrives before the work is ready. The canvas initially shows **正在創作中…** and automatically displays the first verified checkpoint or final. You do not need to reply again or confirm publication.
