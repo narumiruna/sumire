@@ -585,7 +585,7 @@ export class DurableSession implements SessionHandle {
     // Invalidate all delivery intents before any abort can settle a recovery waiter.
     const canvases = await owner.#outbox.clear()
     for (const requestId of canvases)
-      owner.logger.info("Live drawing stopped", {
+      owner.logger.info("Live canvas work stopped", {
         "event.name": "three.canvas.revision",
         "three.step": "stop",
         "pi.request_id": requestId,

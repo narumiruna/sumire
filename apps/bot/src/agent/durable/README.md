@@ -12,8 +12,8 @@ Start with `../pi-session-factory.ts` for runtime construction and `session.ts` 
 | `tools.ts` | Native tool construction and tool result adaptation. |
 | `codemode.ts` | Host authorization, tool selection, and execution deadlines around native codemode. |
 | `progress.ts` | Durable progress document updates and model-facing progress context. |
-| `three-scenes.ts` | Scene tools scoped to one live Telegram input and its authorized scene binding. |
-| `live-canvas.ts` | Claim and deliver a blank public canvas before accepting drawing updates or a new project build. |
+| `three-scenes.ts` | Open a blank canvas or withdraw a bound canvas or legacy scene. No tool accepts scene content. |
+| `live-canvas.ts` | Claim and deliver the public canvas before a new live project build. |
 | `three-projects.ts` | Build one project for the Telegram sender. Publish a verified live build on the original canvas or save a standalone preview. |
 | `migration.ts` | Legacy codemode store migration, fork restoration, and interrupted-call compatibility. |
 
@@ -95,15 +95,15 @@ flowchart TD
 
 ### 3D scene binding
 
-The Telegram adapter records the authenticated sender and topic on the pending delivery. A scene tool requires its own live tool slot and one placed input with that request ID; a model-supplied actor, a queued steer, or a saved link alone cannot select a scene. Store committed scene references with the exact native answer before transport delivery (including recovery). A reply inherits the exact target's scene when it uses no scene itself. A request that uses a different scene binds its own answer to that scene. A request that uses multiple scenes has no answer binding. Never select the latest scene in the chat. A private continuation can select one unambiguous scene in its own conversation and topic. A correction shares no scene selection. Only a separate, attributable turn can use its sender-scoped tools.
+The Telegram adapter records the authenticated sender and topic on the pending delivery. A scene tool requires its own live tool slot and one placed input with that request ID; a model-supplied actor, a queued steer, or a saved link alone cannot select a scene. Store committed scene references with the exact native answer before transport delivery (including recovery). A reply inherits the exact target's scene when it uses no scene itself. A request that uses a different scene binds its own answer to that scene. A request that uses multiple scenes has no answer binding. Never select the latest scene in the chat. For withdrawal, a private continuation can select one unambiguous scene in its own conversation and topic. A correction shares no scene selection. Only a separate, attributable turn can use its sender-scoped tools.
 
 When an unanswered delivery leaves the outbox, keep its single scene reference under the sender, topic, and Telegram status ID in the chat session. This reference is not a history checkpoint. A new authorized reply can use the scene without replaying the interrupted task or restoring revoked work. The scene store checks ownership on every access. Reset removes these references.
 
 Scene data and visibility live in the separate `three-scenes.sqlite` state file. A create receipt keyed by the admitted request recovers an already committed publication without giving it another ID. Mutations are unsafe to replay. Delivery acknowledgement does not change the public scene.
 
-With all scene grants, Pi first calls `create_three_scene` with `{}`. The host opens a blank canvas for the source message, reserves its delivery in SQLite, sends a separate Telegram message and saves its positive message ID. It then checks the live request and grants again. The same request can use `update_three_scene` with a revision-checked patch or a complete replacement. Read large drawings in pages. For custom rendering use `build_three_project`; a successful live build publishes automatically on that same canvas. A pending send is not a receipt. Do not retry an uncertain send, write user content, or fall back to a previous scene. If Telegram did deliver the message, its creator can still withdraw it. A completed receipt is reusable even after a restart. Cancelling the task does not withdraw the scene.
+With the worker, Telegram delivery and all three live permissions available, Pi calls `open_three_canvas` with `{}` before writing files for a new public work. The host opens a blank canvas for the source message, reserves delivery in SQLite, sends the link, saves its positive message ID and rechecks the live request and grants. A pending send is not a receipt. Do not resend or publish after uncertain delivery. If Telegram accepted the message, the creator can still withdraw the canvas. A completed receipt is reusable after a restart.
 
-A direct new build also checks the canvas receipt when the capability is enabled. Project-only access does not grant any scene permission. A failed first build retains its canvas through the creator's retry chain. Only the currently published revision can supply project files. Each request for a file also requires the original canvas to be public.
+`build_three_project` is the only 3D authoring tool, even for simple geometry. It checks or opens the canvas before a new live build. Only the active release on a public canvas can supply files. Failure leaves the previous release or blank canvas in place. Project-only access does not grant live publication. `unpublish_three_scene` also works for stored JSON drawings without a project worker. Those drawings remain viewable but no Pi tool reads or changes their contents.
 
 ### Three.js project replies
 

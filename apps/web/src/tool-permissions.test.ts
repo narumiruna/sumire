@@ -281,7 +281,7 @@ describe("shared tool permissions", () => {
   })
   it("splits named built-in bundles from the rest of the built-in inventory", () => {
     const polymarket = ["polymarket_discovery_query", "polymarket_handle"]
-    const threeScenes = ["create_three_scene", "read_three_scene"]
+    const threeScenes = ["open_three_canvas", "build_three_project", "unpublish_three_scene"]
     const builtInTools = ["read", ...polymarket, ...threeScenes]
     const savedOnly = "polymarket_saved_only"
     expect(

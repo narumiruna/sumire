@@ -2,4 +2,6 @@
 "@narumitw/sumire": minor
 ---
 
-Publish verified live Three.js builds and bundled assets automatically on the original canvas, without a second hostname, Telegram screenshots or a confirmation button. Existing public canvas releases also load there. Review publication permissions before upgrading and rebuild the bot, worker and any standalone display service together.
+Use Three.js projects for all new 3D works. Publish verified live builds and bundled assets automatically on the original canvas without a second hostname, Telegram screenshots or a confirmation button. Existing JSON drawings remain viewable but are no longer editable.
+
+Review the Three.js scenes group before rollout. The new `open_three_canvas` permission replaces the JSON tools only for installations that had all four scene grants and `build_three_project`. Rebuild the bot, worker and any standalone display service together.

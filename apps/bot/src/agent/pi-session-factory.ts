@@ -29,7 +29,12 @@ import type { SceneStore } from "../scenes/store.js"
 import { ChannelImageIndex } from "../telegram/channel-images.js"
 import { ChatAttachmentIndex } from "../telegram/chat-attachments.js"
 import type { ThreeProjectStore } from "../three-projects/store.js"
-import { threeProjectToolName } from "../three-projects/types.js"
+import {
+  liveCanvasToolNames,
+  openCanvasToolName,
+  threeProjectToolName,
+  unpublishSceneToolName,
+} from "../three-projects/types.js"
 import { createBotUrlLoader } from "../url-loader.js"
 import { traceUrlLoad } from "../url-telemetry.js"
 import {
@@ -50,7 +55,7 @@ import { createProgressExtension } from "./durable/progress.js"
 import { DurableSession } from "./durable/session.js"
 import { BotSessionDoc } from "./durable/state.js"
 import { createThreeProjectTool } from "./durable/three-projects.js"
-import { createThreeSceneTools, threeSceneToolNames } from "./durable/three-scenes.js"
+import { createOpenCanvasTool, createUnpublishSceneTool } from "./durable/three-scenes.js"
 import { adaptTool, collectTools, isCodemodeCallable, nativeCodingTools } from "./durable/tools.js"
 import {
   createImagegenTools,
@@ -161,7 +166,7 @@ export async function createPiSessionFactory(
 
   const builtInToolGroups = {
     polymarket: publicPolymarketToolNames,
-    "three-scenes": threeSceneToolNames,
+    "three-scenes": liveCanvasToolNames,
   }
   const toolNames = [
     ...codingPermissions,
@@ -169,7 +174,6 @@ export async function createPiSessionFactory(
     ...baseTools.map((tool) => tool.name),
     ...builtInToolGroups.polymarket,
     ...builtInToolGroups["three-scenes"],
-    threeProjectToolName,
     IMAGEGEN_TOOL,
     EDIT_IMAGE_TOOL,
     "codemode",
@@ -183,8 +187,7 @@ export async function createPiSessionFactory(
       ...chatAttachmentToolNames,
       "read_variable",
       "publish_markdown_to_morsel",
-      threeProjectToolName,
-      ...threeSceneToolNames,
+      ...liveCanvasToolNames,
     ],
     false,
   )
@@ -228,17 +231,19 @@ export async function createPiSessionFactory(
             ? "Three.js project publishing is configured for authorized private chats and groups."
             : "Requires an HTTPS SUMIRE_ORIGIN with a DNS hostname and a configured project worker.",
         },
-        ...Object.fromEntries(
-          threeSceneToolNames.map((name) => [
-            name,
-            {
-              available: Boolean(sceneStore),
-              reason: sceneStore
-                ? "The scene store and HTTPS public origin are configured."
-                : "Requires the scene store and an HTTPS SUMIRE_ORIGIN.",
-            },
-          ]),
-        ),
+        [openCanvasToolName]: {
+          available: Boolean(sceneStore && control.sendCanvas && projects),
+          reason:
+            sceneStore && control.sendCanvas && projects
+              ? "With all three tools enabled, verified projects and bundled assets publish automatically on a public canvas."
+              : "Requires an HTTPS SUMIRE_ORIGIN, Telegram canvas delivery and a configured Three.js project worker.",
+        },
+        [unpublishSceneToolName]: {
+          available: Boolean(sceneStore),
+          reason: sceneStore
+            ? "Creators can withdraw their public canvases and older scenes."
+            : "Requires the scene store and an HTTPS SUMIRE_ORIGIN.",
+        },
         publish_markdown_to_morsel: {
           available: morselPublisher.isConfigured,
           reason: morselPublisher.isConfigured
@@ -393,9 +398,7 @@ export async function createPiSessionFactory(
         execution.saveAttachment,
       ).filter((tool) => control.store.allowsTool(chatId, tool.name))
       const openCanvas =
-        sceneStore &&
-        control.sendCanvas &&
-        threeSceneToolNames.every((name) => control.store.allowsTool(chatId, name))
+        projects && sceneStore && control.sendCanvas && liveCanvasToolNames.every(allowsTool)
           ? liveCanvas(
               sceneStore,
               settings.admin.origin,
@@ -405,16 +408,12 @@ export async function createPiSessionFactory(
               logger,
             )
           : undefined
-      const sceneTools = sceneStore
-        ? createThreeSceneTools(
-            sceneStore,
-            settings.admin.origin,
-            chatId,
-            authorize,
-            logger,
-            openCanvas,
-          ).filter((tool) => control.store.allowsTool(chatId, tool.name))
-        : []
+      const sceneTools = [
+        ...(openCanvas ? [createOpenCanvasTool(openCanvas)] : []),
+        ...(sceneStore && allowsTool(unpublishSceneToolName)
+          ? [createUnpublishSceneTool(sceneStore, settings.admin.origin, chatId, authorize, logger)]
+          : []),
+      ]
       const projectTools =
         projects && control.store.allowsTool(chatId, threeProjectToolName)
           ? [

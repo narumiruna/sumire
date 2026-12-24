@@ -14,6 +14,11 @@ import {
 import { initializeRuntimeConfigStorage } from "@narumitw/sumire-runtime-config"
 import { z } from "zod"
 import { initializeScheduleStorage } from "../schedules/schema.js"
+import {
+  openCanvasToolName,
+  threeProjectToolName,
+  unpublishSceneToolName,
+} from "../three-projects/types.js"
 import type { AuditFilters } from "./audit-query.js"
 import type { ChatFilters } from "./chat-query.js"
 import { migrateSharedPolicy } from "./shared-policy-migration.js"
@@ -112,7 +117,7 @@ export class AdminStore {
         this.retireStatusNotifications()
         this.migratePolicy(version.user_version)
       }
-      this.snapshot()
+      this.migrateCanvasTools(this.snapshot())
       this.db.exec("COMMIT")
     } catch (error) {
       this.db.exec("ROLLBACK")
@@ -120,6 +125,29 @@ export class AdminStore {
       throw error
     }
   }
+  private migrateCanvasTools(state: Snapshot) {
+    const retired = ["create_three_scene", "read_three_scene", "update_three_scene"]
+    const { tools } = state.policy
+    if (!tools.some((name) => retired.includes(name))) return
+
+    // Only the complete old capability could publish on a live canvas. Never re-enable
+    // the replacement if an operator has already seen and disabled it.
+    const first = this.db
+      .prepare("INSERT OR IGNORE INTO known_tools VALUES (?)")
+      .run(openCanvasToolName)
+    state.policy.tools = tools.filter((name) => !retired.includes(name))
+    if (
+      first.changes &&
+      !tools.includes(openCanvasToolName) &&
+      [...retired, threeProjectToolName, unpublishSceneToolName].every((name) =>
+        tools.includes(name),
+      )
+    )
+      state.policy.tools.push(openCanvasToolName)
+    this.updateRegisteredPolicy(state.policy)
+    this.audit("system", "tools.live-canvas", state.revision + 1, "migrated", "three-scenes")
+  }
+
   /** The reverted feature wrote this field under schema v5. Keep its original row private. */
   private retireStatusNotifications() {
     const row = this.db.prepare("SELECT policy, revision FROM settings WHERE id=1").get() as {
@@ -272,13 +300,7 @@ export class AdminStore {
       for (const name of added) remember.run(name)
       if (added.length) {
         state.policy[key].push(...added)
-        const policy = policySchema.parse(state.policy)
-        // Pending and failed revisions remain unavailable until normal application.
-        this.db
-          .prepare(
-            "UPDATE settings SET revision=revision+1, applied=CASE WHEN status='applied' AND applied=revision THEN revision+1 ELSE applied END, policy=? WHERE id=1",
-          )
-          .run(JSON.stringify(policy))
+        this.updateRegisteredPolicy(state.policy)
         this.audit("system", `${key}.register`, state.revision + 1, "enabled", added.join(", "))
       }
       this.db.exec("COMMIT")
@@ -287,6 +309,15 @@ export class AdminStore {
       throw error
     }
   }
+  private updateRegisteredPolicy(policy: Snapshot["policy"]) {
+    // Pending and failed revisions remain unavailable until normal application.
+    this.db
+      .prepare(
+        "UPDATE settings SET revision=revision+1, applied=CASE WHEN status='applied' AND applied=revision THEN revision+1 ELSE applied END, policy=? WHERE id=1",
+      )
+      .run(JSON.stringify(policySchema.parse(policy)))
+  }
+
   audit(actor: string, operation: string, revision: number, outcome: string, target = "settings") {
     this.db
       .prepare(

@@ -325,13 +325,13 @@ After resolving conflicts, recheck [access](#manage-chat-access) and [model sett
 
 Sign in and open **3D scenes**. Search by title or part of a scene ID, or filter by **Published** or **Unpublished**. The list shows the most recently updated scenes first. **Refresh scenes** reloads this list only. Open or copy a published scene's permanent URL from its row.
 
-With the four [scene tools](../apps/bot/README.md#share-a-3d-scene) enabled, a new drawing in an authorized Telegram chat opens a **public Live Canvas** automatically. The creator does not need to confirm or open it. Anyone with the link can watch from outside the chat without signing in. The link grants no editing, retry, publication or withdrawal rights.
+With all three [live canvas tools](../apps/bot/README.md#share-a-3d-scene) enabled, a new public 3D request in an authorized Telegram chat opens a **public Live Canvas** automatically. Anyone with the link can watch without signing in. The link grants no editing, retry, publication or withdrawal rights.
 
-The initial canvas shows a light gray grid and **正在創作中…**. This means no drawing or published project is available yet. It does not indicate whether a task is still running. The viewer does not start WebGL for the grid. The first drawing update or published project replaces it automatically.
+The initial canvas shows a light gray grid and **正在創作中…** without starting WebGL. This means there is no visible work yet, not that a task is running. The first verified project replaces the grid automatically. Even simple shapes use a Three.js project. There is no alternate JSON creation path.
 
-A live viewer checks for new drawing and project revisions every two seconds while visible. Changes to a drawing preserve your adjusted camera, zoom and pause state. Updates can skip intermediate versions. A connection failure keeps the last drawing but removes the project frame until the viewer verifies the current release again. The viewer retries with a delay of up to 30 seconds. After confirmed withdrawal it clears the scene and stops checking. Older static scenes still load once.
+A live viewer checks for project revisions every two seconds while visible. Updates can skip intermediate versions. A connection failure keeps the last drawing but removes the project frame until the viewer verifies the current release again. The viewer retries with a delay of up to 30 seconds. After confirmed withdrawal it clears the scene and stops checking. Older static scenes still load once.
 
-The built-in drawing fills the browser viewport. Published projects can define their own controls. Drag with the right mouse button or two fingers to pan without rotating. To pan with the keyboard, focus the 3D view and press **Shift** + an arrow key. Left-button drag, one-finger drag, and unmodified arrow keys still orbit the scene.
+Published projects define their own controls. The following controls apply to older JSON drawings, which remain viewable but cannot be edited. Drag with the right mouse button or two fingers to pan without rotating. To pan with the keyboard, focus the 3D view and press **Shift** + an arrow key. Left-button drag, one-finger drag, and unmodified arrow keys still orbit the scene.
 
 Click the middle mouse button on the scene to reset the view. Scrolling the mouse wheel still zooms. Select **Scene information** (ⓘ) in the upper-right corner for the title, description, and view controls, including **Reset view**. If the scene includes animation, use the same panel to play or pause it. Animation starts paused when the browser reports a reduced-motion preference.
 
@@ -352,7 +352,9 @@ The canvas switches releases even when the drawing has not changed. If there is 
    - Local QEMU (default): `docker compose up -d --build --wait`.
    - Local native: set `BOT_VM_BACKEND=native`, then run `docker compose --profile three-native up -d --build --wait`.
    - GitHub Actions defaults to native and selects profiles automatically. If you also serve standalone projects, recreate the display service with the matching image. Older display images do not recognize canvas-only releases.
-3. Review **Tool permissions** before upgrading. Grant `build_three_project` and all four [scene tools](../apps/bot/README.md#share-a-3d-scene) only if every approved user may publish immediately. This includes files in `public/` even if the project never requests them. Article runs, schedules and CodeMode cannot invoke the publication tool.
+3. In **Tool permissions → Three.js scenes**, grant `open_three_canvas`, `build_three_project` and `unpublish_three_scene` only if every approved user may publish immediately. This includes files in `public/` even if the project never requests them. Article runs, schedules and CodeMode cannot invoke these tools.
+
+**Upgrade:** Back up the admin policy before upgrading. The bot removes the old JSON creation, read and update grants. On first discovery, it enables `open_three_canvas` only if the previous policy included all four scene tools and `build_three_project`. Partial grants do not enable live publication. Check the group after upgrading, especially if you used the JSON tools alone. Keep withdrawal enabled for existing links. New works require the worker; existing drawings do not.
 
 Projects without a live canvas retain the preview and creator confirmation flow. Only the standalone site requires the `three-projects` Compose profile, wildcard DNS and TLS for `*.sumire.example.com` (if `SUMIRE_ORIGIN=https://sumire.example.com`). Route that wildcard to `127.0.0.1:17467`, preserving the original hostname without a port suffix. Keep cookies host-only. Do not give the display service bot credentials. The standalone service does not serve new canvas-only releases.
 

@@ -13,7 +13,7 @@ Both backends expose `read`, `write`, `edit`, and `bash` to Pi. Direct and CodeM
 
 - Each native chat starts in `.telegramagent/sessions/<chat-id>/native-workspace`. This directory persists across restarts and is separate from the QEMU workspace. The working directory is **not** a filesystem restriction. Absolute paths, parent paths, processes, the bot home and network are not isolated. CodeMode's QuickJS sandbox does not restrict the host tools it calls.
 - Bash does not inherit the full bot environment. It receives runtime paths, the configured Otter token and the applied GitHub credential when available. Unlike in QEMU, these are real tokens. Filtering environment variables does not prevent access to other same-user data.
-- The native runtime image omits the Gondolin SDK, QEMU and all guest images. The shared build still compiles the TypeScript packages. [Native Three.js builds and previews](webui.md#enable-project-publishing) run in a separate offline container, not in the bot's shell. The WebUI, webhook and JSON scenes do not need that worker.
+- The native runtime image omits the Gondolin SDK, QEMU and all guest images. The shared build still compiles the TypeScript packages. [Native Three.js builds and previews](webui.md#enable-project-publishing) run in a separate offline container, not in the bot's shell. The WebUI, webhook and viewing existing JSON scenes do not need that worker.
 
 ### Switch or roll back
 

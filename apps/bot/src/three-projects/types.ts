@@ -1,4 +1,11 @@
 export const threeProjectToolName = "build_three_project"
+export const openCanvasToolName = "open_three_canvas"
+export const unpublishSceneToolName = "unpublish_three_scene"
+export const liveCanvasToolNames = [
+  openCanvasToolName,
+  threeProjectToolName,
+  unpublishSceneToolName,
+] as const
 export const threeProjectPublicPath = "/var/lib/sumire-three-projects"
 
 type ProjectActor = {
