@@ -26,4 +26,4 @@ Recreate `sumire`, `three-projects` and, on native, `three-worker` together so t
 - [Worker packaging and offline WebGL smoke test](./resources/README.md)
 - [Enable and operate Sumire project publishing](../../docs/webui.md#threejs-project-publishing)
 
-The bot owns Telegram approvals, the publication database, and the Compose entry point. This package owns the common artifact and public-state formats. Build and render use an offline Docker worker on native or separate guests on QEMU. Only QEMU needs the optional Gondolin SDK. The public server reads artifacts but does not execute project code.
+The bot owns Telegram permissions and publication state. This package verifies manifests and files and bounds concurrent transfers. Canvas builds use the original canvas path and an opaque-origin sandbox. The standalone display service refuses revisions marked `canvas-only`. Build and render use an offline Docker worker on native or separate guests on QEMU. Only QEMU needs the optional Gondolin SDK.

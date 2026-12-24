@@ -11,7 +11,7 @@ export function telegramCanvas(api: Api): SendCanvas {
   return async (owner, source, url, id, signal) => {
     const message = await api.sendMessage(
       owner.chatId,
-      `即時畫布：${url}\n任何取得連結的人都能看到繪圖更新。互動專案會在建立者確認發布後顯示。只有建立者可以撤下畫布。`,
+      `即時畫布：${url}\n任何取得連結的人都能看到繪圖更新。互動作品建置完成後，作品和隨附素材會自動在這裡公開。只有建立者可以撤下畫布。`,
       {
         ...(owner.topicId !== null ? { message_thread_id: owner.topicId } : {}),
         reply_parameters: { message_id: source },
@@ -68,7 +68,7 @@ export function registerCanvasWithdrawal(
       )
       if (removed)
         await context.editMessageText(
-          "畫布已撤下。已儲存的副本無法收回。已發布的完整作品須另外撤下。",
+          "畫布已撤下，無法再透過原連結查看作品。已開啟的頁面或已儲存的副本無法收回。",
         )
     } catch {
       logger.warn("Live canvas withdrawal failed", {

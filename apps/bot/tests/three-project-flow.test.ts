@@ -308,6 +308,12 @@ async function setup(
     if (!button) throw new Error("Missing project confirmation")
     return button
   }
+  const publish = async (reply?: number, previous = false) => {
+    pi.enqueue(threeProjectToolName, previous ? { previous: true } : { path: "demo" }, false)
+    pi.enqueueAnswer("Updated the scene on your canvas.")
+    await send(reply)
+    return latest("Updated the scene on your canvas.")
+  }
   const reopen = async () => {
     await registry.dispose()
     const resumed = createRegistry()
@@ -334,6 +340,7 @@ async function setup(
     failBuild,
     click,
     submit,
+    publish,
     send,
   }
 }
@@ -373,7 +380,7 @@ it.each(["native", "qemu"] as const)(
 )
 
 it.each([privateChat, group, forum])(
-  "delivers one public canvas before drawing and links only the confirmed program ($type)",
+  "publishes the exact build on the one delivered canvas without approvals or screenshots ($type)",
   async (chat) => {
     const thread = chat === forum ? 42 : undefined
     const f = await setup(chat, thread, true)
@@ -387,7 +394,7 @@ it.each([privateChat, group, forum])(
     f.pi.enqueue("create_three_scene", {}, false)
     f.pi.enqueue("update_three_scene", { expectedRevision: 1, scene: outline }, false)
     f.pi.enqueue("update_three_scene", { expectedRevision: 2, scene: details }, false)
-    const work = f.submit()
+    const work = f.publish()
     try {
       await vi.waitFor(() => expect(f.canvas.sent).toHaveBeenCalledOnce())
       expect(write).not.toHaveBeenCalled()
@@ -397,7 +404,7 @@ it.each([privateChat, group, forum])(
     } finally {
       accept()
     }
-    const confirmation = await work
+    await work
     const canvas = f.buttons.find(({ data }) => data.startsWith("canvas:withdraw:"))
     if (!canvas) throw new Error("No canvas notice")
     const id = f.scenes.canvasByMessage(actor, canvas.id)
@@ -416,18 +423,25 @@ it.each([privateChat, group, forum])(
       f.worker.build.mock.invocationCallOrder[0] ?? 0,
     )
     expect(f.scenes.readOwned(actor, id)).toMatchObject({ spec: details, revision: 3 })
-    expect(f.store.publicReleaseForCanvas(actor, id)?.url).toBeUndefined()
-    await f.click(confirmation, confirmation.id, other)
-    expect(f.store.publicReleaseForCanvas(actor, id)?.url).toBeUndefined()
-    await f.click(confirmation)
-    const project = f.store.target(f.owner, confirmation.id)
-    expect(f.store.publicReleaseForCanvas(actor, id)?.url).toBe(
-      `https://${project?.projectId}.sumire.example.test/`,
+    const project = f.store.target(f.owner, canvas.id)
+    expect(project?.revision).toBe(1)
+    expect(f.store.activeCanvasRelease(actor, id)).toEqual({
+      ...project,
+      manifest: expect.any(String),
+    })
+    expect(f.buttons).toEqual([canvas])
+    expect(
+      f.messages.some(({ method }) => method === "sendPhoto" || method === "sendDocument"),
+    ).toBe(false)
+    expect(f.messages.map(({ text }) => text).join("\n")).not.toMatch(
+      /確認發布|預覽|https:\/\/[a-f0-9]{32}\./u,
     )
-    const withdraw = f.buttons.find(({ data }) => data.startsWith("three:withdraw:"))
-    if (!withdraw) throw new Error("Missing project withdrawal")
-    await f.click(withdraw)
-    expect(f.store.publicReleaseForCanvas(actor, id)?.url).toBeUndefined()
+    expect(JSON.stringify(f.pi.requests.at(-1)?.messages)).toContain(
+      "published on the original public canvas",
+    )
+    expect(await f.get(`${project?.projectId}.sumire.example.test`, "/v/1/view.js")).toMatchObject({
+      status: 404,
+    })
     await f.click(canvas, canvas.id, other)
     await f.click(canvas, canvas.id + 123)
     if (thread) await f.click(canvas, canvas.id, user, thread + 1)
@@ -450,15 +464,19 @@ it("keeps the last public revision on failure and reuses it on a creator retry",
   const id = f.scenes.canvasByMessage(actor, canvas.id)
   if (!id) throw new Error("No live receipt")
   expect(f.scenes.readPublic(id)).toEqual(outline)
-  expect(f.store.publicReleaseForCanvas(actor, id)?.url).toBeUndefined()
+  expect(f.store.activeCanvasRelease(actor, id)).toBeUndefined()
   f.pi.enqueue("create_three_scene", {}, false)
   f.pi.enqueue("update_three_scene", { scene: details, expectedRevision: 2 }, false)
-  const button = await f.submit(failed)
+  const answer = await f.publish(failed)
   expect(f.scenes.readPublic(id)).toEqual(details)
   expect(f.canvas.sent).toHaveBeenCalledOnce()
   expect(f.scenes.list({}).items).toHaveLength(1)
-  await f.click(button)
-  expect(f.store.publicReleaseForCanvas(actor, id)?.url).toBeTruthy()
+  const release = f.store.activeCanvasRelease(actor, id)
+  expect(release?.revision).toBe(1)
+  await f.failBuild(answer)
+  expect(f.store.activeCanvasRelease(actor, id)).toEqual(release)
+  await f.publish(failed)
+  expect(f.store.activeCanvasRelease(actor, id)).toEqual({ ...release, revision: 2 })
 })
 
 it("opens before a direct build and never re-sends after ambiguous Telegram delivery", async () => {
@@ -502,22 +520,21 @@ it.each(["send", "storage"])(
   },
 )
 
-it("keeps a new drawing separate from the project in the replied preview", async () => {
+it("keeps a new drawing separate from the project in the replied answer", async () => {
   const f = await setup(forum, 42, true)
   f.pi.enqueue("create_three_scene", { scene: outline }, false)
-  const first = await f.submit()
+  const first = await f.publish()
   const actor = { ...f.owner, topicId: 42 }
   const id = f.scenes.list({}).items[0]?.id
   if (!id) throw new Error("Missing drawing")
   f.pi.enqueue("create_three_scene", {}, false)
   f.pi.enqueue("update_three_scene", { scene: details, expectedRevision: 1 })
-  await f.send(first.id)
+  await f.send(first)
   expect(f.scenes.list({}).items).toHaveLength(2)
   expect(f.scenes.readPublic(id)).toEqual(outline)
   f.store.invalidateChat(forum.id)
-  const newPreview = await f.submit(first.id)
-  await f.click(newPreview)
-  expect(f.store.publicReleaseForCanvas(actor, id)?.url).toBeTruthy()
+  await f.publish(first)
+  expect(f.store.activeCanvasRelease(actor, id)?.revision).toBe(2)
   expect(f.canvas.sent).toHaveBeenCalledTimes(2)
 })
 
@@ -526,13 +543,12 @@ it("does not confuse a non-forum reply thread with a Telegram forum topic", asyn
   f.pi.enqueue("create_three_scene", {}, false)
   f.pi.enqueue(threeProjectToolName, { path: "demo" })
   await f.send(undefined, user, undefined, 955)
-  const [canvas, confirmation] = f.buttons
-  if (!canvas || !confirmation) throw new Error("Missing messages")
+  const [canvas] = f.buttons
+  if (!canvas) throw new Error("Missing canvas")
   const actor = { ...f.owner, topicId: null }
   const id = f.scenes.canvasByMessage(actor, canvas.id)
   if (!id) throw new Error("Missing canvas")
-  await f.click(confirmation)
-  expect(f.store.publicReleaseForCanvas(actor, id)?.url).toBeTruthy()
+  expect(f.store.activeCanvasRelease(actor, id)?.revision).toBe(1)
   await f.click(canvas)
   expect(f.scenes.readPublic(id)).toBeUndefined()
 })
@@ -554,23 +570,27 @@ it("upgrades the original drawing and rebuilds the same project on creator repli
     await f.send(canvas.id, sender, topic)
   }
   expect(f.worker.build).not.toHaveBeenCalled()
-  const first = await f.submit(canvas.id)
-  const project = f.store.target(f.owner, first.id)
-  if (!project) throw new Error("Missing project")
-  expect(f.store.publicReleaseForCanvas(actor, id)).toBeUndefined()
-  await f.click(first)
-  const url = `https://${project.projectId}.sumire.example.test/`
-  expect(f.store.publicReleaseForCanvas(actor, id)).toEqual({ url, revision: 1 })
-  const next = await f.submit(canvas.id)
-  expect(f.store.target(f.owner, next.id)).toEqual({ ...project, revision: 1 })
-  expect(f.store.publicReleaseForCanvas(actor, id)).toEqual({ url, revision: 1 })
-  await f.click(next)
-  expect(f.store.publicReleaseForCanvas(actor, id)).toEqual({ url, revision: 2 })
+  const first = await f.publish(canvas.id)
+  const release = f.store.activeCanvasRelease(actor, id)
+  if (!release) throw new Error("Missing project")
+  expect(release.revision).toBe(1)
+  f.source.text = "edited"
+  await f.publish(canvas.id)
+  const edited = f.store.activeCanvasRelease(actor, id)
+  expect(edited).toMatchObject({ projectId: release.projectId, revision: 2 })
+  expect(edited?.manifest).not.toEqual(release.manifest)
+  f.pi.enqueueAnswer("Which part?")
+  await f.send(first)
+  await f.publish(f.latest("Which part?"), true)
+  expect(f.worker.preview).toHaveBeenCalledOnce()
+  expect(f.store.activeCanvasRelease(actor, id)).toEqual({ ...release, revision: 3 })
   expect(f.scenes.readPublic(id)).toEqual(outline)
   expect(f.canvas.sent).toHaveBeenCalledOnce()
   await f.click(canvas)
   f.pi.enqueue(threeProjectToolName, { path: "demo" })
   await f.send(canvas.id)
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  await f.send(first)
   expect(f.worker.build).toHaveBeenCalledTimes(2)
 })
 
@@ -797,7 +817,7 @@ it("stops drawing without withdrawing the canvas or saving a late worker result"
   const logs = vi.spyOn(f.pi.logger, "info")
   const build = f.worker.build.getMockImplementation()
   if (!build) throw new Error("Missing fixture worker")
-  const save = vi.spyOn(f.store, "save")
+  const publish = vi.spyOn(f.store, "publishCanvas")
   f.worker.build.mockImplementationOnce(async (_, _path, signal) => {
     if (!signal) throw new Error("Missing cancellation signal")
     await once(signal, "abort")
@@ -808,7 +828,7 @@ it("stops drawing without withdrawing the canvas or saving a late worker result"
     .submit(forum.id, "Build", {
       routing: "main",
       sceneActor: { userId: user.id, topicId: 42, hasReply: false },
-      projectAdmission: { userId: user.id, topicId: 42 },
+      projectAdmission: { userId: user.id, topicId: 42, liveCanvas: true },
       delivery: { mode: "default", sourceMessageId: 1001, statusMessageId: 1002 },
     })
     .catch(() => undefined)
@@ -818,7 +838,7 @@ it("stops drawing without withdrawing the canvas or saving a late worker result"
   f.pi.enqueue(threeProjectToolName, { path: "demo" })
   expect(await replyBuild(f.registry, 1002, 1003)).toBeUndefined()
   expect(f.worker.build).toHaveBeenCalledOnce()
-  expect(save).not.toHaveBeenCalled()
+  expect(publish).not.toHaveBeenCalled()
   const [canvas] = f.scenes.list({}).items
   if (!canvas) throw new Error("Missing canvas")
   expect(f.scenes.readOwned({ ...f.owner, topicId: 42 }, canvas.id)).toMatchObject({
@@ -964,31 +984,126 @@ it("recovers an unanswered worker failure by exact chat status without replay an
   expect(f.worker.build).toHaveBeenCalledTimes(2)
 })
 
-it("recovers a live receipt without resending or rerunning the build", async () => {
+it.each([false, true])(
+  "recovers a live receipt without preview delivery or replay (withdrawn=%s)",
+  async (withdrawn) => {
+    const f = await setup(forum, 42, true)
+    const input = {
+      routing: "main" as const,
+      sceneActor: { userId: user.id, topicId: 42, hasReply: false },
+      projectAdmission: { userId: user.id, topicId: 42, liveCanvas: true as const },
+      delivery: { mode: "default" as const, sourceMessageId: 321, statusMessageId: 322 },
+    }
+    f.pi.enqueue("create_three_scene", {}, false)
+    f.pi.enqueue("create_three_scene", {}, false)
+    f.pi.enqueue("update_three_scene", { scene: outline, expectedRevision: 1 }, false)
+    f.pi.enqueue(threeProjectToolName, { path: "demo" }, false)
+    f.pi.enqueueAnswer("")
+    const result = await f.registry.submit(forum.id, "Draw", input)
+    expect(result).toMatchObject({
+      kind: "completed",
+      text: "作品已發布到原畫布。",
+      projectPreview: { published: { revision: 1 } },
+    })
+    const registry = await f.reopen()
+    const [button] = f.buttons
+    if (!button) throw new Error("No canvas message")
+    if (withdrawn) await f.click(button)
+    const delivery = createTelegramDelivery(
+      {
+        isConfigured: false,
+        publish: async () => {
+          throw new Error("Unexpected publication")
+        },
+      },
+      f.pi.logger,
+    )
+    await recoverTelegramResponses(f.bot, registry, delivery, [forum.id], f.pi.logger, {
+      store: f.store,
+      scenes: f.scenes,
+      authorize: (owner) => assertThreeProjectAccess(f.control, owner),
+    })
+    await vi.waitFor(() =>
+      expect(f.messages.find(({ id }) => id === 322)?.text).toContain(
+        withdrawn ? "無法確認" : "作品已發布到原畫布。",
+      ),
+    )
+    expect(f.buttons).toEqual([button])
+    expect(
+      f.messages.some(({ method }) => method === "sendPhoto" || method === "sendDocument"),
+    ).toBe(false)
+    expect(f.worker.build).toHaveBeenCalledOnce()
+    expect(f.canvas.sent).toHaveBeenCalledOnce()
+    const scenes = f.scenes.list({}).items
+    expect(scenes).toHaveLength(1)
+    expect(f.scenes.readOwned({ ...f.owner, topicId: 42 }, scenes[0]?.id ?? "")).toMatchObject({
+      revision: 2,
+      spec: outline,
+      status: withdrawn ? "unpublished" : "published",
+    })
+  },
+)
+
+it.each(["withdraw", "update_three_scene", threeProjectToolName])(
+  "keeps the current release when a live edit loses access during build: %s",
+  async (change) => {
+    const f = await setup(forum, 42, true)
+    const reply = await f.publish()
+    const canvas = f.buttons[0]
+    if (!canvas) throw new Error("Missing canvas")
+    const actor = { ...f.owner, topicId: 42 }
+    const canvasId = f.scenes.canvasByMessage(actor, canvas.id)
+    if (!canvasId) throw new Error("No canvas")
+    const release = f.store.activeCanvasRelease(actor, canvasId)
+    expect(release?.revision).toBe(1)
+    const build = f.worker.build.getMockImplementation()
+    if (!build) throw new Error("Missing worker")
+    f.worker.build.mockImplementationOnce(async () => {
+      if (change === "withdraw") f.scenes.unpublish(actor, canvasId, "withdraw")
+      else {
+        const allowed = f.control.allowsTool.bind(f.control)
+        vi.spyOn(f.control, "allowsTool").mockImplementation(
+          (chat, name, server) => name !== change && allowed(chat, name, server),
+        )
+      }
+      return build()
+    })
+    f.pi.enqueue(threeProjectToolName, { path: "demo" })
+    await f.send(reply)
+    expect(f.worker.build).toHaveBeenCalledTimes(2)
+    expect(f.store.activeCanvasRelease(actor, canvasId)).toEqual(release)
+    expect(f.buttons).toEqual([canvas])
+    expect(
+      f.messages.some(({ method }) => method === "sendPhoto" || method === "sendDocument"),
+    ).toBe(false)
+    expect(JSON.stringify(f.messages)).not.toContain(`${release?.projectId}.sumire.example.test`)
+  },
+)
+
+it("does not turn a live retry into a standalone project after losing a scene grant", async () => {
   const f = await setup(forum, 42, true)
-  const input = {
-    routing: "main" as const,
-    sceneActor: { userId: user.id, topicId: 42, hasReply: false },
-    projectAdmission: { userId: user.id, topicId: 42 },
-    delivery: { mode: "default" as const, sourceMessageId: 321, statusMessageId: 322 },
-  }
-  f.pi.enqueue("create_three_scene", {}, false)
-  f.pi.enqueue("create_three_scene", {}, false)
-  f.pi.enqueue("update_three_scene", { scene: outline, expectedRevision: 1 }, false)
-  f.pi.enqueue(threeProjectToolName, { path: "demo" })
-  await f.registry.submit(forum.id, "Draw", input)
+  const failed = await f.failBuild()
   const registry = await f.reopen()
-  const delivered = vi.fn(async () => true)
-  await registry.recover([forum.id], delivered)
-  await vi.waitFor(() => expect(delivered).toHaveBeenCalledOnce())
+  const allowed = f.control.allowsTool.bind(f.control)
+  vi.spyOn(f.control, "allowsTool").mockImplementation(
+    (chat, name, server) => name !== "update_three_scene" && allowed(chat, name, server),
+  )
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  const result = await registry.submit(forum.id, "Retry my live build", {
+    routing: "reply",
+    replyToMessageId: failed,
+    sceneActor: { userId: user.id, topicId: 42, hasReply: true },
+    projectAdmission: {
+      userId: user.id,
+      topicId: 42,
+      replyToBotMessageId: failed,
+      liveCanvas: true,
+    },
+    delivery: { mode: "default", sourceMessageId: 1001 },
+  })
+  expect(result).not.toHaveProperty("projectPreview")
   expect(f.worker.build).toHaveBeenCalledOnce()
   expect(f.canvas.sent).toHaveBeenCalledOnce()
-  const scenes = f.scenes.list({}).items
-  expect(scenes).toHaveLength(1)
-  expect(f.scenes.readOwned({ ...f.owner, topicId: 42 }, scenes[0]?.id ?? "")).toMatchObject({
-    revision: 2,
-    spec: outline,
-  })
 })
 
 it("does not open or expose a drawing when a required scene grant is unavailable", async () => {
@@ -1075,41 +1190,47 @@ it("rechecks the group's applied tool permission before publishing", async () =>
   expect(f.buttons).toHaveLength(1)
 })
 
-it("recovers a completed group preview in the original topic without re-running the build", async () => {
-  const f = await setup(forum, 42)
-  f.pi.enqueue(threeProjectToolName, { path: "demo" })
-  const answer = await f.registry.submit(forum.id, "Prepare my project", {
-    routing: "main",
-    projectAdmission: { userId: user.id, topicId: 42 },
-    delivery: { mode: "default", sourceMessageId: 8 },
-  })
-  if (answer.kind !== "completed" || !answer.projectPreview) throw new Error("Preview missing")
-  const registry = await f.reopen()
-  const delivery = createTelegramDelivery(
-    {
-      isConfigured: false,
-      publish: async () => {
-        throw new Error("Unexpected Morsel publication")
+it.each([false, true])(
+  "recovers previews without auto-publishing legacy work (canvas=%s)",
+  async (live) => {
+    const f = await setup(forum, 42, live)
+    f.pi.enqueue(threeProjectToolName, { path: "demo" })
+    const answer = await f.registry.submit(forum.id, "Prepare my project", {
+      routing: "main",
+      ...(live && { sceneActor: { userId: user.id, topicId: 42, hasReply: false } }),
+      projectAdmission: { userId: user.id, topicId: 42 },
+      delivery: { mode: "default", sourceMessageId: 8 },
+    })
+    if (answer.kind !== "completed" || !answer.projectPreview || !("id" in answer.projectPreview))
+      throw new Error("Preview missing")
+    const registry = await f.reopen()
+    const delivery = createTelegramDelivery(
+      {
+        isConfigured: false,
+        publish: async () => {
+          throw new Error("Unexpected Morsel publication")
+        },
       },
-    },
-    f.pi.logger,
-  )
-  await recoverTelegramResponses(f.bot, registry, delivery, [forum.id], f.pi.logger, {
-    store: f.store,
-    authorize: (owner) => assertThreeProjectAccess(f.control, owner),
-  })
-  await vi.waitFor(() => expect(f.buttons).toHaveLength(1))
-  expect(
-    f.messages
-      .filter(({ method }) => method === "sendPhoto" || method === "sendMessage")
-      .map(({ topic }) => topic),
-  ).toEqual([42, 42, 42])
-  expect(f.worker.build).toHaveBeenCalledTimes(1)
-  expect(f.store.target(f.owner, f.buttons[0]?.id)).toEqual({
-    projectId: answer.projectPreview.projectId,
-    revision: 0,
-  })
-})
+      f.pi.logger,
+    )
+    await recoverTelegramResponses(f.bot, registry, delivery, [forum.id], f.pi.logger, {
+      store: f.store,
+      scenes: f.scenes,
+      authorize: (owner) => assertThreeProjectAccess(f.control, owner),
+    })
+    await vi.waitFor(() => expect(f.buttons).toHaveLength(live ? 2 : 1))
+    expect(
+      f.messages
+        .filter(({ method }) => method === "sendPhoto" || method === "sendMessage")
+        .map(({ topic }) => topic),
+    ).toEqual(live ? [42, 42, 42, 42] : [42, 42, 42])
+    expect(f.worker.build).toHaveBeenCalledTimes(1)
+    expect(f.store.target(f.owner, f.buttons.at(-1)?.id)).toEqual({
+      projectId: answer.projectPreview.projectId,
+      revision: 0,
+    })
+  },
+)
 
 it("links interrupted group progress without replaying revoked work and forgets the link on reset", async () => {
   const f = await setup(forum, 42)

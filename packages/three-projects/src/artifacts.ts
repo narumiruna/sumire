@@ -12,6 +12,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs"
+import { open } from "node:fs/promises"
 import { dirname, extname, join } from "node:path"
 import { type ProjectFile, threeProjectLimits } from "./types.js"
 
@@ -162,10 +163,47 @@ export function readManifest(dir: string, sha256: string): ManifestEntry[] {
   return validateManifest(JSON.parse(bytes.toString("utf8")))
 }
 
-export function readArtifactFile(dir: string, entry: ManifestEntry): Buffer {
+function artifactPath(dir: string, entry: ManifestEntry) {
+  if (!artifactType(entry.path)) throw new Error("Invalid Three.js artifact path")
   const path = join(dir, "files", entry.path)
   for (let parent = dirname(path); parent !== dir; parent = dirname(parent)) assertDirectory(parent)
-  const bytes = readVerified(path, entry.size, entry.sha256)
+  return path
+}
+
+// Large assets share the bot event loop with Telegram. Verify in bounded chunks before sending.
+export async function readDisplayFile(dir: string, entry: ManifestEntry, signal: AbortSignal) {
+  const file = await open(
+    artifactPath(dir, entry),
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  )
+  try {
+    const stat = await file.stat()
+    if (!stat.isFile() || stat.size !== entry.size) throw new Error("Invalid Three.js stored file")
+    signal.throwIfAborted()
+    const bytes = Buffer.alloc(entry.size)
+    const hash = createHash("sha256")
+    for (let offset = 0; offset < bytes.length; ) {
+      signal.throwIfAborted()
+      const { bytesRead } = await file.read(
+        bytes,
+        offset,
+        Math.min(256 * 1024, bytes.length - offset),
+        null,
+      )
+      if (!bytesRead) throw new Error("Incomplete Three.js stored file")
+      hash.update(bytes.subarray(offset, offset + bytesRead))
+      offset += bytesRead
+    }
+    if ((await file.read(Buffer.alloc(1))).bytesRead || hash.digest("hex") !== entry.sha256)
+      throw new Error("Three.js stored file failed integrity verification")
+    return bytes
+  } finally {
+    await file.close()
+  }
+}
+
+export function readArtifactFile(dir: string, entry: ManifestEntry): Buffer {
+  const bytes = readVerified(artifactPath(dir, entry), entry.size, entry.sha256)
   if (bytes.length !== entry.size)
     throw new Error("Three.js stored file size did not match manifest")
   return bytes

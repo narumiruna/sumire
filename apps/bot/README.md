@@ -327,21 +327,21 @@ The reusable Pi login client and `/provider-login` extension remain in `packages
 
 Configure an HTTPS `SUMIRE_ORIGIN` and approve `create_three_scene`, `read_three_scene`, `update_three_scene`, and `unpublish_three_scene` in **Tool permissions**. Enable these tools only if users in every active chat may publish public content.
 
-1. Ask Sumire to draw a scene, for example: “Draw a 3D house with a red gable roof.” With all four scene tools enabled, the bot sends a **public Live Canvas** at `https://sumire.example.com/three/<id>` before drawing. There is no approval step. Anyone with the link, including people outside the chat, can watch without signing in. Do not request private content. The canvas starts with no objects. A light gray grid and **正在創作中…** appear until the first drawing update or an approved project is available. The grid is not part of the drawing. Sumire continues without a click, a reply, or a connected viewer.
+1. Ask Sumire to draw a scene, for example: “Draw a 3D house with a red gable roof.” With all four scene tools enabled, the bot sends a **public Live Canvas** at `https://sumire.example.com/three/<id>` before drawing. There is no approval step. Anyone with the link, including people outside the chat, can watch without signing in. Do not request private content. The canvas starts with no objects. A light gray grid and **正在創作中…** appear until the first drawing update or a published project is available. The grid is not part of the drawing. Sumire continues without a click, a reply, or a connected viewer.
 2. Reply to the scene message or a later Sumire answer in the same reply chain. For example: “Make the roof blue and add two windows.” If a task stops without an answer, you can also reply to its saved progress message to start a new request. Sumire must have a link to exactly one scene. If the link is missing or ambiguous, reply to the original scene message. In a private conversation with only one scene, an ordinary continuation can also select it. Only the creator in the original chat and topic can edit. Live canvases update automatically. Older static scenes still require a reload.
 3. Select **撤下畫布** on the bot's link message to stop sharing, or ask Sumire to unpublish the scene in the original chat and topic. If the conversation was reset, include the exact link. A pasted link does not authorize editing. The administrator can restore public access at the same URL in [3D scenes](../../docs/webui.md#3d-scenes).
 
 A failed update or `/cancel` leaves the last saved scene public. Withdrawal cannot recall downloaded copies and does not withdraw a separately published program. If Telegram does not acknowledge the link, Sumire does not resend it automatically or add your drawing. Check the original message before making a new request.
 
-Links have no automatic expiry. The scene and its visibility persist across restarts and `/reset`; `/reset` removes the conversation's editing context, not the published copy. Sumire validates scene data for its built-in viewer. The drawing uses only validated geometry and materials. A confirmed [Three.js project](#publish-an-interactive-threejs-project) runs on the canvas in a separate, sandboxed origin. It needs WebGL 2 to show the scene. Busy private steering and unattended work without an attributable active input cannot publish or mutate scenes.
+Links have no automatic expiry. The scene and its visibility persist across restarts and `/reset`; `/reset` removes the conversation's editing context, not the published copy. Sumire validates scene data for its built-in viewer. The drawing uses only validated geometry and materials. A published [Three.js project](#publish-an-interactive-threejs-project) runs on the canvas in a sandbox at the same URL. It needs WebGL 2 to show the scene. Busy private steering and unattended work without an attributable active input cannot publish or mutate scenes.
 
 ## Publish an interactive Three.js project
 
-With `BOT_VM_BACKEND=native`, run the `three-native` Compose profile for builds and previews. With `qemu`, the bot starts disposable guests instead. Both use the `three-projects` display profile for published programs. The separate JSON scene viewer needs neither profile.
+Complete [project setup](../../docs/webui.md#threejs-project-publishing). Grant all four scene tools and `build_three_project` only to users allowed to publish immediately. Native Docker builds need the `three-native` worker profile. QEMU uses disposable guests. The canvas does not need a separate display hostname or wildcard DNS.
 
-After [project publishing setup](../../docs/webui.md#threejs-project-publishing), ask Sumire in a private chat or mention it in an approved group. For example: “@your_bot build a Three.js solar system with a speed control.” If the four scene tools are enabled, the public link shows a blank canvas or the current drawing until the creator approves a build. An existing published build stays visible while the creator reviews an update. The bot posts desktop and mobile program screenshots in that chat. Group members can see them. Only the creator can confirm publication, edit, or withdraw in the original chat and topic.
+Ask for a public interactive work, for example: “@your_bot build a solar system with a speed control on a public live canvas.” Anyone with the link can see the result. **Each successful live build publishes the program and every bundled asset automatically.** The worker checks desktop and mobile rendering internally. There are no Telegram screenshots or confirmation buttons for live builds. Include only files intended for public access.
 
-After confirmation, the canvas runs the approved files from the project site. Use **Show drawing** if there is a drawing to switch back to, or **Open full project** to open a separate tab. Withdrawing the project restores the drawing or blank canvas; withdrawing the canvas does not withdraw the project. If the initial build fails, reply to the failure in the original chat and topic to retry on the same canvas. Reply to the original public canvas to add a project or edit its existing one. You can also reply to the preview, publication notice, or a later bot answer in the same chain. Confirm the new preview to keep the same public URL. The group workspace is shared; the publication button uses the saved build, not the current workspace.
+Reply to the original canvas to add or update a project. The creator can also reply to the failed first build to retry, or request a rollback in the same chat and topic. The previous public version stays visible until the validated replacement is ready. Select **撤下畫布** to stop serving the canvas and its files. Standalone projects without a live canvas retain their own confirmation and withdrawal flow.
 
 ## Telegram message length and Morsel
 
@@ -709,7 +709,7 @@ The root [`.env.example`](../../.env.example) lists bot credentials and optional
 | `BOT_TOKEN` | Required Telegram bot credential. |
 | `BOT_ADMIN_ID` | Administrator user ID for private `/admin` setup, WebUI access, and admin context. |
 | `BOT_VM_BACKEND` | `qemu` (local default) or `native` (GitHub Actions deployment default, trusted users only). [Rebuild and review permissions when switching](../../docs/gondolin-sandbox.md#vm-backend). |
-| `SUMIRE_ORIGIN` | Public HTTPS origin for the WebUI, scenes and optional Telegram webhook. Its hostname supplies the base domain for [Three.js projects](../../docs/webui.md#threejs-project-publishing). |
+| `SUMIRE_ORIGIN` | Public HTTPS origin for the WebUI, scenes and optional Telegram webhook. It also serves [Three.js projects](../../docs/webui.md#threejs-project-publishing). |
 | `THREE_PROJECT_MAX_MIB` | [Project capacity](../../docs/webui.md#project-capacity) per source tree and output tree, in MiB. Default: 128. Use the same integer (24–512) for all project services. |
 | `ENCRYPTION_KEY` | Host-only 32-byte encryption key as 64 hex characters; back up separately from state. |
 | `FIRECRAWL_API_KEY` | One-time legacy import source for the managed Firecrawl fallback and MCP credential. |
@@ -841,6 +841,6 @@ For image textures, GLB/glTF, custom GLSL shaders, animation clips or interactiv
 render loops, edit the workspace files and call `build_three_project` instead of
 recreating the program as JSON. Put local assets in `public/` and load them with
 relative URLs. These projects use a [separate budget](../../packages/three-projects/README.md#project-budget)
-(`THREE_PROJECT_MAX_MIB`, default 128 MiB each for source and output). Only a
-confirmed build runs on a public canvas. The JSON renderer does not accept scripts
+(`THREE_PROJECT_MAX_MIB`, default 128 MiB each for source and output). A successful live build
+publishes on the original canvas. The JSON renderer does not accept scripts
 or fetch assets.

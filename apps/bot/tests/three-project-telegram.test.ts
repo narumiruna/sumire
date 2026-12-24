@@ -108,7 +108,7 @@ function fixture() {
     ThreeProjectStore,
     "preview" | "bindPreview" | "confirm" | "bindPublication" | "withdraw"
   >
-  registerThreeProjectCallbacks(bot, store, authorize, logger)
+  registerThreeProjectCallbacks(bot, store, authorize, logger, "https://origin.example.test:8443")
   const transformer: Transformer = async (_previous, method, payload) => {
     methods.push({ method, payload })
     events.push(method)
@@ -204,9 +204,13 @@ it("admits identified group members, not senders hidden behind a chat, bots, or 
   const store = { boundProjectId: vi.fn() }
   const admit = (data: Parameters<typeof threeProjectAdmission>[0]) =>
     threeProjectAdmission(data, botInfo.id, store)
-  expect(admit({ ...message, message_thread_id: 44 })).toEqual({ userId: user.id })
+  expect(admit({ ...message, message_thread_id: 44 })).toEqual({
+    userId: user.id,
+    liveCanvas: true,
+  })
   expect(admit({ ...message, is_topic_message: true, message_thread_id: 44 })).toEqual({
     userId: user.id,
+    liveCanvas: true,
     topicId: 44,
   })
   expect(admit({ ...message, is_topic_message: true })).toBeUndefined()
@@ -589,6 +593,23 @@ describe("Telegram Three.js project callbacks", () => {
     const diagnostics = JSON.stringify([f.logs, f.spans])
     for (const value of [untrusted, url, projectId, buildId, confirmToken, withdrawToken])
       expect(diagnostics).not.toContain(value)
+  })
+
+  it("uses only the original canvas URL including the configured port for legacy confirmations", async () => {
+    const f = fixture()
+    const canvasId = "e".repeat(32)
+    f.store.confirm.mockReturnValueOnce({
+      url,
+      projectId,
+      canvasId,
+      withdrawToken,
+      boundMessageId: undefined,
+    })
+    await f.click()
+    const notice = f.methods.find(({ method }) => method === "sendMessage")
+    expect(notice?.payload.text).toContain(`https://origin.example.test:8443/three/${canvasId}`)
+    expect(JSON.stringify(f.methods)).not.toContain(url)
+    expect(f.button().data).toBe(`three:withdraw:${withdrawToken}`)
   })
 
   it("keeps a failed acknowledgement separate from a rejected callback", async () => {

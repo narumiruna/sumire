@@ -1,29 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
-import { publishedProject, watchScene } from "./three-scene-sync.js"
-
-const hostname = "viewer.example"
-const projectId = "ab".repeat(16)
-const projectUrl = `https://${projectId}.${hostname}/`
-
-it("accepts only the canonical published HTTPS project root", () => {
-  expect(publishedProject(projectUrl, hostname)).toBe(projectUrl)
-  for (const value of [
-    undefined,
-    { href: projectUrl },
-    "javascript:alert(1)",
-    "not a URL",
-    projectUrl.replace("https", "http"),
-    projectUrl.replace(projectId, projectId.toUpperCase()),
-    projectUrl.replace(projectId, projectId.slice(1)),
-    projectUrl.replace(hostname, `${hostname}.other.example`),
-    projectUrl.replace(hostname, `${hostname}:8443`),
-    projectUrl.replace(projectId, `user@${projectId}`),
-    `${projectUrl}?draft`,
-    `${projectUrl}#draft`,
-    `${projectUrl}draft/../`,
-  ])
-    expect(publishedProject(value, hostname)).toBeUndefined()
-})
+import { watchScene } from "./three-scene-sync.js"
 
 const path = "/three/test"
 const scene = {
@@ -35,17 +11,14 @@ const scene = {
 }
 const data = (revision: number | string, body: unknown = scene) =>
   Response.json(body, { headers: { "X-Sumire-Live": "1", "X-Sumire-Revision": String(revision) } })
-const status = (revision: number) => Response.json({ revision, projectUrl, projectRevision: 1 })
+const status = (revision: number) => Response.json({ revision, projectRevision: 1 })
 const withdrawn = () => new Response(null, { status: 404 })
 
 async function start(initial = data(1)) {
   vi.useFakeTimers()
   const page = Object.assign(new EventTarget(), { hidden: false })
   vi.stubGlobal("document", page)
-  vi.stubGlobal(
-    "window",
-    Object.assign(new EventTarget(), { location: { hostname }, setTimeout, clearTimeout }),
-  )
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { setTimeout, clearTimeout }))
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(initial)
   vi.stubGlobal("fetch", fetch)
   const view = {
@@ -107,7 +80,7 @@ it("backs off on bad updates, never regresses below an observed revision, then c
   expect(view.setInterrupted).toHaveBeenLastCalledWith(false)
   expect(view.setProject).toHaveBeenLastCalledWith(undefined)
   await vi.advanceTimersByTimeAsync(2_000)
-  expect(view.setProject).toHaveBeenLastCalledWith({ url: projectUrl, revision: 1 })
+  expect(view.setProject).toHaveBeenLastCalledWith(1)
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
     `${path}/data`,
     `${path}/live`,
@@ -122,6 +95,7 @@ it("backs off on bad updates, never regresses below an observed revision, then c
   for (const [, options] of fetch.mock.calls) {
     expect(options).toMatchObject({
       credentials: "omit",
+      referrerPolicy: "no-referrer",
       cache: "no-store",
       redirect: "error",
       mode: "same-origin",
@@ -129,33 +103,59 @@ it("backs off on bad updates, never regresses below an observed revision, then c
   }
 })
 
-it("selects the current approved build on first load and follows project-only revisions", async () => {
+it("follows project revisions, withdrawal and recovery without reloading the drawing", async () => {
   const first = data(1)
-  first.headers.set("X-Sumire-Project", projectUrl)
   first.headers.set("X-Sumire-Project-Revision", "1")
   const { view, fetch } = await start(first)
-  expect(view.setProject).toHaveBeenLastCalledWith({ url: projectUrl, revision: 1 })
-  fetch.mockResolvedValueOnce(Response.json({ revision: 1, projectUrl, projectRevision: 2 }))
-  await vi.advanceTimersByTimeAsync(2000)
-  expect(view.setProject).toHaveBeenLastCalledWith({ url: projectUrl, revision: 2 })
-  for (const release of [
-    {},
-    { projectUrl },
-    { projectUrl, projectRevision: -1 },
-    { projectUrl, projectRevision: "2" },
-    { projectUrl: `${projectUrl}draft`, projectRevision: 3 },
+  expect(view.setProject).toHaveBeenLastCalledWith(1)
+  expect(view.display).toHaveBeenCalledExactlyOnceWith(scene, true)
+  fetch
+    .mockResolvedValueOnce(Response.json({ revision: 1, projectRevision: 2 }))
+    .mockResolvedValueOnce(Response.json({ revision: 1 }))
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(Response.json({ revision: 1, projectRevision: 3 }))
+  await vi.advanceTimersByTimeAsync(2_000)
+  expect(view.setProject).toHaveBeenLastCalledWith(2)
+  await vi.advanceTimersByTimeAsync(2_000)
+  expect(view.setProject).toHaveBeenLastCalledWith(undefined)
+  await vi.advanceTimersByTimeAsync(2_000)
+  expect(view.setInterrupted).toHaveBeenLastCalledWith(true)
+  await vi.advanceTimersByTimeAsync(4_000)
+  expect(view.setInterrupted).toHaveBeenLastCalledWith(false)
+  expect(view.setProject).toHaveBeenLastCalledWith(3)
+  expect(view.display).toHaveBeenCalledTimes(1)
+})
+
+it("ignores invalid project revisions in live status and data headers", async () => {
+  const { view, fetch } = await start()
+  for (const projectRevision of [
+    0,
+    -1,
+    1.5,
+    Number.MAX_SAFE_INTEGER + 1,
+    "2",
+    "https://other.example/",
   ]) {
-    fetch.mockResolvedValueOnce(Response.json({ revision: 1, ...release }))
-    await vi.advanceTimersByTimeAsync(2000)
+    fetch.mockResolvedValueOnce(Response.json({ revision: 1, projectRevision }))
+    await vi.advanceTimersByTimeAsync(2_000)
     expect(view.setProject).toHaveBeenLastCalledWith(undefined)
   }
-  expect(view.display).toHaveBeenCalledTimes(1)
+  let revision = 1
+  for (const value of ["0", "-1", "2.5", "02", "2e0", "9007199254740992", "1/other.html"]) {
+    const next = data(++revision)
+    next.headers.set("X-Sumire-Project-Revision", value)
+    fetch.mockResolvedValueOnce(status(revision)).mockResolvedValueOnce(next)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(view.setProject).toHaveBeenLastCalledWith(undefined)
+    expect(view.setInterrupted).toHaveBeenLastCalledWith(false)
+  }
+  expect(view.display).toHaveBeenCalledTimes(revision)
 })
 
 it("rejects invalid status and data revisions, including a missing live header", async () => {
   const { view, fetch } = await start()
   for (const revision of [0, 1.5, "2", Number.MAX_SAFE_INTEGER + 1]) {
-    fetch.mockResolvedValueOnce(Response.json({ revision, projectUrl }))
+    fetch.mockResolvedValueOnce(Response.json({ revision }))
     await vi.advanceTimersToNextTimerAsync()
   }
   expect(fetch).toHaveBeenCalledTimes(5)
@@ -165,7 +165,7 @@ it("rejects invalid status and data revisions, including a missing live header",
     expect(view.setInterrupted).toHaveBeenLastCalledWith(true)
   }
   expect(view.display).toHaveBeenCalledTimes(1)
-  expect(view.setProject).not.toHaveBeenCalledWith(expect.any(Object))
+  expect(view.setProject).not.toHaveBeenCalledWith(expect.any(Number))
 })
 
 it("cancels a pending body on hide, then ignores it even after a newer request confirms withdrawal", async () => {
@@ -198,7 +198,7 @@ it("cancels a pending body on hide, then ignores it even after a newer request c
   expect(view.dispose).toHaveBeenCalledOnce()
   expect(fetch).toHaveBeenCalledTimes(4)
   expect(view.display).toHaveBeenCalledTimes(1)
-  expect(view.setProject).not.toHaveBeenCalledWith(expect.any(Object))
+  expect(view.setProject).not.toHaveBeenCalledWith(expect.any(Number))
 })
 
 it("times out a hung poll, retains the scene and retries without overlapping requests", async () => {

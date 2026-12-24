@@ -79,8 +79,7 @@ async function serveViewer(
             ...file,
             headers: {
               "content-security-policy":
-                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'" +
-                (viewerOrigin.startsWith("https:") ? `; frame-src https://*.${url.hostname}` : ""),
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'",
             },
           })
         }
@@ -400,38 +399,97 @@ test("captures the Fuji terrain with its ridges and snow line", async ({ page },
   expect(unexpectedRequests).toEqual([])
 })
 
-test("opens the confirmed build first without allocating WebGL for the fallback", async ({
+const viewerOrigin = "https://viewer.example"
+const url = viewerOrigin + scenePath
+
+function projectHeaders(prefix: string) {
+  return {
+    "Content-Security-Policy":
+      `default-src 'none'; sandbox allow-scripts; frame-ancestors ${viewerOrigin}; ` +
+      `script-src ${prefix}; style-src ${prefix}; img-src ${prefix}; connect-src ${prefix}`,
+    "Referrer-Policy": "no-referrer",
+    "Access-Control-Allow-Origin": "*",
+    "Cross-Origin-Resource-Policy": "cross-origin",
+  }
+}
+
+test("runs same-host project modules and assets in an opaque frame before rendering the drawing", async ({
   page,
 }) => {
-  const viewer = "https://viewer.example"
-  const url = viewer + scenePath
-  const project = `https://${"ab".repeat(16)}.viewer.example/`
-  const { unexpectedRequests } = await serveViewer(page, () => undefined, viewer)
+  const { unexpectedRequests } = await serveViewer(page, () => undefined, viewerOrigin)
+  await page.context().addCookies([{ name: "session", value: "private", url: viewerOrigin }])
   await page.route(`${url}/data`, (route) =>
     route.fulfill({
       json: cabin,
       headers: {
         "X-Sumire-Live": "1",
         "X-Sumire-Revision": "3",
-        "X-Sumire-Project": project,
         "X-Sumire-Project-Revision": "7",
       },
     }),
   )
   await page.route(`${url}/live`, (route) =>
-    route.fulfill({
-      json: { revision: 3, projectUrl: project, projectRevision: 7 },
-    }),
+    route.fulfill({ json: { revision: 3, projectRevision: 7 } }),
   )
-  await page.route(`${project}v/7/canvas.html`, (route) =>
-    route.fulfill({
-      contentType: "text/html",
-      body: "<h1>Confirmed</h1>",
-      headers: { "Content-Security-Policy": `default-src 'none'; frame-ancestors ${viewer}` },
-    }),
-  )
+  const prefix = `${url}/project/7/`
+  const assets = [
+    [
+      "index.html",
+      "text/html",
+      `<!doctype html><link rel="stylesheet" href="./style.css">
+       <h1></h1><img alt="Texture" src="./assets/image.svg">
+       <script type="module" src="./main.js"></script>`,
+    ],
+    [
+      "main.js",
+      "text/javascript",
+      `import { name } from "./lib/scene.js"
+       const model = await fetch("./assets/model.json").then(response => response.json())
+       const heading = document.querySelector("h1")
+       heading.textContent = name + " " + model.version
+       heading.dataset.origin = self.origin
+       try {
+         heading.dataset.parent = parent.document.title
+       } catch (error) {
+         heading.dataset.parent = error.name
+       }`,
+    ],
+    ["lib/scene.js", "text/javascript", 'export const name = "Project"'],
+    ["assets/model.json", "application/json", '{"version":7}'],
+    [
+      "assets/image.svg",
+      "image/svg+xml",
+      '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"/>',
+    ],
+    ["style.css", "text/css", "h1 { color: #123456 }"],
+  ] as const
+  for (const [path, contentType, body] of assets) {
+    await page.route(prefix + path, async (route) => {
+      const headers = await route.request().allHeaders()
+      expect.soft(headers, path).not.toHaveProperty("referer")
+      // Playwright intercepts iframe navigation before Chromium strips its credentials.
+      if (path !== "index.html") expect.soft(headers, path).not.toHaveProperty("cookie")
+      await route.fulfill({ contentType, body, headers: projectHeaders(prefix) })
+    })
+  }
   await page.goto(url)
-  await expect(page.frameLocator("iframe").getByRole("heading")).toHaveText("Confirmed")
+  const frame = page.locator("iframe")
+  await expect(frame).toHaveAttribute("src", `${scenePath}/project/7/index.html`)
+  await expect(frame).toHaveAttribute("sandbox", "allow-scripts")
+  await expect(frame).toHaveAttribute("referrerpolicy", "no-referrer")
+  await expect(frame).toHaveJSProperty("credentialless", true)
+  await expect(page.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveAttribute(
+    "content",
+    "frame-src 'self'",
+  )
+  const heading = frame.contentFrame().getByRole("heading")
+  await expect(heading).toHaveText("Project 7")
+  await expect(heading).toHaveAttribute("data-origin", "null")
+  await expect(heading).toHaveAttribute("data-parent", "SecurityError")
+  await expect(heading).toHaveCSS("color", "rgb(18, 52, 86)")
+  await expect(frame.contentFrame().getByRole("img")).toHaveJSProperty("naturalWidth", 12)
+  await expect(page).toHaveURL(url)
+  await expect(page.locator("a")).toHaveCount(0)
   const canvas = page.locator("#scene-view")
   await expect(canvas).not.toHaveAttribute("data-engine")
   await page.getByRole("button", { name: "Show drawing" }).click()
@@ -454,12 +512,8 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
   const mobile = await mobileContext.newPage()
   await desktop.setViewportSize({ width: 960, height: 640 })
   const viewers = [desktop, mobile]
-  const viewerOrigin = "https://viewer.example"
-  const url = viewerOrigin + scenePath
-  const published = `https://${"ab".repeat(16)}.viewer.example/`
   let revision = 1
-  let projectUrl: string | undefined
-  let projectRevision = 1
+  let projectRevision: number | undefined
   let offline = false
   let withdrawn = false
   const base: ThreeSceneSpec["objects"][number] = {
@@ -496,30 +550,32 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
     const { unexpectedRequests } = await serveViewer(page, () => undefined, viewerOrigin)
     const calls: string[] = []
     requests.set(page, calls)
-    await page.route(`${published}v/*/canvas.html`, async (route) => {
+    await page.route(`${url}/project/*/index.html`, async (route) => {
       expect(await route.request().headerValue("referer")).toBeNull()
+      const prefix = new URL(".", route.request().url()).href
       await route.fulfill({
         contentType: "text/html",
-        headers: {
-          "Content-Security-Policy": `default-src 'none'; frame-ancestors ${viewerOrigin}`,
-        },
-        body: `<h1>Build ${route.request().url().split("/")[4]}</h1>`,
+        headers: projectHeaders(prefix),
+        body: `<h1>Build ${prefix.split("/").at(-2)}</h1>`,
       })
     })
     await page.route(`${url}/*`, async (route) => {
       const request = route.request()
       const endpoint = request.url().slice(url.length)
       calls.push(endpoint)
-      if (request.method() !== "GET" || (await request.headerValue("cookie")))
-        unexpected.push(endpoint)
+      const headers = await request.allHeaders()
+      if (request.method() !== "GET" || headers.cookie || headers.referer) unexpected.push(endpoint)
       if (withdrawn) return route.fulfill({ status: 404 })
       if (offline) return route.abort("internetdisconnected")
-      if (endpoint === "/live")
-        return route.fulfill({ json: { revision, projectUrl, projectRevision } })
+      if (endpoint === "/live") return route.fulfill({ json: { revision, projectRevision } })
       if (endpoint !== "/data") unexpected.push(endpoint)
       return route.fulfill({
         json: revision === 1 ? blank : stage,
-        headers: { "X-Sumire-Live": "1", "X-Sumire-Revision": String(revision) },
+        headers: {
+          "X-Sumire-Live": "1",
+          "X-Sumire-Revision": String(revision),
+          ...(projectRevision && { "X-Sumire-Project-Revision": String(projectRevision) }),
+        },
       })
     })
     await page.goto(url)
@@ -557,15 +613,24 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
       })
     }
 
-    projectUrl = published
+    projectRevision = 1
     for (const page of viewers) {
-      await expect(page.frameLocator("iframe").getByRole("heading")).toHaveText("Build 1")
+      const frame = page.locator("iframe")
+      await expect(frame.contentFrame().getByRole("heading")).toHaveText("Build 1")
+      expect(await frame.boundingBox()).toEqual({ x: 0, y: 0, ...page.viewportSize() })
+      await expect(page).toHaveURL(url)
       await expect(page.locator("#blank-canvas")).toBeHidden()
-      await expect(page.locator("#toggle-project")).toBeHidden()
+      await expect(page.getByRole("button")).toHaveCount(0)
+      await expect(page.locator("a")).toHaveCount(0)
       await expect(page.locator("canvas")).not.toHaveAttribute("data-engine")
     }
 
-    projectUrl = undefined
+    projectRevision = undefined
+    for (const page of viewers) {
+      await expect(page.getByRole("status")).toHaveText("正在創作中…")
+      await expect(page.locator("iframe")).toHaveCount(0)
+      await expect(page.locator("canvas")).not.toHaveAttribute("data-engine")
+    }
     revision = 2
     await Promise.all(
       viewers.map(async (page) => {
@@ -646,14 +711,12 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
     const unchanged = await frames("preserved-view")
     for (const [i, image] of unchanged.entries()) expect(details[i]?.equals(image)).toBe(true)
 
-    projectUrl = published
+    projectRevision = 1
     for (const page of viewers) {
-      const link = page.getByRole("link", { name: "Open full project" })
-      await expect(link).toHaveAttribute("href", published)
-      await expect(link).toHaveAttribute("rel", "noopener noreferrer")
       const frame = page.locator("iframe")
-      await expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-same-origin")
+      await expect(frame).toHaveAttribute("sandbox", "allow-scripts")
       await expect(frame.contentFrame().getByRole("heading")).toHaveText("Build 1")
+      await expect(page.locator("a")).toHaveCount(0)
       await expect(page.locator("canvas")).toBeHidden()
       await page.getByRole("button", { name: "Show drawing" }).click()
       await expect(frame).toHaveCount(0)
@@ -671,8 +734,7 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
       window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })),
     )
     const suspendedCount = requests.get(mobile)?.length
-    projectUrl = undefined
-    await expect(desktop.getByRole("link")).toHaveCount(0)
+    projectRevision = undefined
     await expect(desktop.locator("iframe")).toHaveCount(0)
     await expect(desktop.locator("canvas")).toBeVisible()
     expect(requests.get(mobile)?.length).toBe(suspendedCount)
@@ -687,7 +749,7 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
     for (const page of [...viewers, fresh]) {
       await expect(page.getByRole("status")).toHaveText("This scene is not available.")
       await expect(page.locator("canvas")).toBeHidden()
-      await expect(page.locator("#full-project")).toHaveCount(0)
+      await expect(page.locator("#toggle-project")).toBeHidden()
       await expect(page.locator("iframe")).toHaveCount(0)
       await expect(page.locator("#scene-description")).toBeEmpty()
       await expect(page).toHaveTitle("3D scene | Sumire")

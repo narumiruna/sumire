@@ -23,7 +23,7 @@ import {
   threeProjectIdPattern,
   threeProjectLimits,
 } from "@narumitw/sumire-three-projects/types"
-import type { SceneOwner } from "../scenes/store.js"
+import type { SceneOwner, SceneStore } from "../scenes/store.js"
 import { type ProjectOwner, type ProjectTarget, validProjectOwner } from "./types.js"
 
 const draftLifetime = 24 * 60 * 60 * 1000
@@ -65,6 +65,8 @@ type OperationRow = {
   token: string
   project_id: string
   kind: "publish" | "withdraw"
+  canvas_id: string | null
+  live_request: string | null
   message_id: number
   expected: string | null
   next: string
@@ -164,12 +166,18 @@ export class ThreeProjectStore {
           this.#db.exec("ALTER TABLE drafts ADD COLUMN canvas_id TEXT")
         if (!this.#get("SELECT 1 FROM pragma_table_info('operations') WHERE name='canvas_id'"))
           this.#db.exec("ALTER TABLE operations ADD COLUMN canvas_id TEXT")
+        if (!this.#get("SELECT 1 FROM pragma_table_info('operations') WHERE name='live_request'"))
+          this.#db.exec("ALTER TABLE operations ADD COLUMN live_request TEXT")
         this.#db.exec("CREATE INDEX IF NOT EXISTS release_canvas ON operations(canvas_id)")
       })
     } catch (error) {
       this.#db.close()
       throw error
     }
+  }
+
+  get publicPath(): string {
+    return this.options.publicPath
   }
 
   close(): void {
@@ -227,8 +235,8 @@ export class ThreeProjectStore {
     return this.target(owner, matches[0]?.id)
   }
 
-  /** Resolve the URL and revision together so the canvas cannot mix two releases. */
-  publicReleaseForCanvas(owner: SceneOwner, canvasId: string) {
+  /** Resolve a single committed release. The caller also checks the canvas is still public. */
+  activeCanvasRelease(owner: SceneOwner, canvasId: string) {
     const project = this.#get<{ id: string; state: string }>(
       `SELECT p.id,p.state FROM operations o JOIN projects p ON p.id=o.project_id AND p.state=o.next
        WHERE o.canvas_id=? AND o.kind='publish' AND o.done=1
@@ -240,7 +248,74 @@ export class ThreeProjectStore {
       owner.chatId,
       owner.topicId ?? 0,
     )
-    return project && { url: this.#url(project.id), revision: parseState(project.state).revision }
+    if (!project || readState(this.#projectDir(project.id)) !== project.state) return
+    const { revision, manifest } = parseState(project.state)
+    if (manifest) return { projectId: project.id, revision, manifest }
+  }
+
+  /** Publish only fresh worker output, never a draft saved under the preview contract. */
+  publishCanvas(
+    owner: ProjectOwner,
+    target: ProjectTarget | undefined,
+    requestId: string,
+    artifact: ProjectArtifact,
+    canvasId: string,
+    scenes: Pick<SceneStore, "canvasDelivery" | "publicCanvas">,
+    authorize: () => void,
+  ) {
+    requireOwner(owner)
+    if (!requestId || !threeSceneIdSchema.safeParse(canvasId).success) throw unavailable()
+    const actor = { ...owner, topicId: owner.topicId ?? null }
+    const messageId = scenes.canvasDelivery(actor, canvasId)
+    if (typeof messageId !== "number") throw unavailable()
+    requireMessage(messageId)
+    const check = () => {
+      authorize()
+      if (!scenes.publicCanvas(canvasId) || scenes.canvasDelivery(actor, canvasId) !== messageId)
+        throw unavailable()
+    }
+    check()
+    const request = digest(requestId)
+    const manifest = digest(makeManifest(artifact.files))
+    const receipt = this.#get<OperationRow>(
+      `SELECT o.* FROM operations o JOIN projects p ON p.id=o.project_id
+       WHERE o.live_request=? AND p.user_id=? AND p.chat_id=? AND p.topic_id=?`,
+      request,
+      owner.userId,
+      owner.chatId,
+      owner.topicId ?? 0,
+    )
+    if (receipt) {
+      if (
+        receipt.canvas_id !== canvasId ||
+        receipt.message_id !== messageId ||
+        (target && target.projectId !== receipt.project_id) ||
+        parseState(receipt.next).manifest !== manifest
+      )
+        throw unavailable()
+      this.#requireCurrent(receipt)
+      return { projectId: receipt.project_id, revision: revision(receipt.next) }
+    }
+    this.#pruneDrafts()
+    const op = this.#transaction(() => {
+      const project = target
+        ? this.#owned(owner, target.projectId)
+        : this.#createProject(owner, canvasId)
+      if (
+        target &&
+        (revision(project.state) !== target.revision ||
+          this.canvasForProject(owner, project.id) !== canvasId)
+      )
+        throw unavailable()
+      this.#bind(owner, project.id, messageId, `canvas:${canvasId}`)
+      return this.#intent(project, this.#newToken(), "publish", messageId, {
+        manifest,
+        canvas_id: canvasId,
+        live_request: request,
+      })
+    })
+    this.#advance(op, check, artifact.files)
+    return { projectId: op.project_id, revision: revision(op.next) }
   }
 
   save(
@@ -293,28 +368,12 @@ export class ThreeProjectStore {
           this.#run("DELETE FROM drafts WHERE id=?", existing.id)
         }
         const project = target ? this.#owned(owner, target.projectId) : undefined
-        const projectId = project?.id ?? existing?.project_id ?? id()
+        const projectId =
+          project?.id ?? existing?.project_id ?? this.#createProject(owner, canvasId).id
         if (target && project) {
           this.#checkState(project.id, project.state)
           if (revision(project.state) !== target.revision)
             throw new ApprovalError("Three.js project revision changed; start a new build")
-        }
-        if (!target && !existing) {
-          // Concurrent first builds on the same canvas must not create two project sites.
-          if (canvasId && this.targetForCanvas(owner, canvasId)) throw unavailable()
-          if (
-            this.#count("SELECT count(*) AS count FROM projects WHERE user_id=?", owner.userId) >=
-              projectsPerCreator ||
-            this.#count("SELECT count(*) AS count FROM projects") >= totalProjects
-          )
-            throw new Error("Three.js project limit reached")
-          this.#run(
-            "INSERT INTO projects (id,user_id,chat_id,topic_id) VALUES (?,?,?,?)",
-            projectId,
-            owner.userId,
-            owner.chatId,
-            owner.topicId ?? 0,
-          )
         }
         this.#makeDraftRoom(owner, projectId)
         const manifest = makeManifest(artifact.files)
@@ -582,6 +641,26 @@ export class ThreeProjectStore {
     }
   }
 
+  #createProject(owner: ProjectOwner, canvasId?: string): ProjectRow {
+    // Concurrent first builds on the same canvas must not create two projects.
+    if (canvasId && this.targetForCanvas(owner, canvasId)) throw unavailable()
+    if (
+      this.#count("SELECT count(*) AS count FROM projects WHERE user_id=?", owner.userId) >=
+        projectsPerCreator ||
+      this.#count("SELECT count(*) AS count FROM projects") >= totalProjects
+    )
+      throw new Error("Three.js project limit reached")
+    const projectId = id()
+    this.#run(
+      "INSERT INTO projects (id,user_id,chat_id,topic_id) VALUES (?,?,?,?)",
+      projectId,
+      owner.userId,
+      owner.chatId,
+      owner.topicId ?? 0,
+    )
+    return this.#project(projectId)
+  }
+
   #owned(owner: ProjectOwner, id: string): ProjectRow {
     const project = this.#get<ProjectRow>(
       "SELECT * FROM projects WHERE id=? AND user_id=? AND chat_id=? AND topic_id=?",
@@ -696,27 +775,29 @@ export class ThreeProjectStore {
     token: string,
     kind: OperationRow["kind"],
     messageId: number,
-    draft?: DraftRow,
+    release?: { id?: string; manifest: string; canvas_id: string | null; live_request?: string },
   ): OperationRow {
     if (this.#get("SELECT 1 FROM operations WHERE project_id=? AND done=0", project.id))
       throw new ApprovalError("A Three.js project change is awaiting recovery")
     this.#checkState(project.id, project.state)
     const next = JSON.stringify({
       revision: revision(project.state) + 1,
-      manifest: draft?.manifest ?? null,
+      manifest: release?.manifest ?? null,
     })
     parseState(next)
     this.#run(
-      "INSERT INTO operations (token,project_id,kind,message_id,expected,next,draft_id,withdraw_token,canvas_id) VALUES (?,?,?,?,?,?,?,?,?)",
+      `INSERT INTO operations (token,project_id,kind,message_id,expected,next,draft_id,withdraw_token,canvas_id,live_request)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`,
       token,
       project.id,
       kind,
       messageId,
       project.state,
       next,
-      draft?.id ?? null,
-      draft ? this.#newToken() : null,
-      draft?.canvas_id ?? null,
+      release?.id ?? null,
+      release?.id ? this.#newToken() : null,
+      release?.canvas_id ?? null,
+      release?.live_request ?? null,
     )
     return this.#operation(token)
   }
@@ -738,7 +819,7 @@ export class ThreeProjectStore {
     return draft
   }
 
-  #advance(op: OperationRow, authorize: () => void): void {
+  #advance(op: OperationRow, authorize: () => void, liveFiles?: ProjectFile[]): void {
     const dir = this.#projectDir(op.project_id)
     const state = readState(dir)
     const next = parseState(op.next)
@@ -750,7 +831,10 @@ export class ThreeProjectStore {
     } else {
       this.#checkState(op.project_id, op.expected)
       try {
-        if (next.manifest) this.#stage(op, next.revision)
+        // A restart has no active Telegram turn, signal or fresh build. Never resume an
+        // automatic switch unless the public state above proves it already committed.
+        if (op.live_request && !liveFiles) throw unavailable()
+        if (next.manifest) this.#stage(op, next.revision, liveFiles)
         try {
           authorize()
         } catch (error) {
@@ -759,32 +843,40 @@ export class ThreeProjectStore {
           })
         }
         this.#transaction(() => {
-          if (next.manifest) this.#pendingDraft(op)
+          if (op.draft_id) this.#pendingDraft(op)
           this.#checkState(op.project_id, op.expected)
           writeState(dir, op.next)
           this.#complete(op)
         })
       } catch (error) {
-        if (error instanceof ApprovalError) this.#discard(op)
+        if (error instanceof ApprovalError || (op.live_request && readState(dir) === op.expected))
+          this.#discard(op)
         throw error
       }
     }
     this.#prunePublic(op.project_id)
   }
 
-  #stage(op: OperationRow, next: number): void {
-    const draft = this.#pendingDraft(op)
-    if (draft.manifest !== parseState(op.next).manifest)
-      throw new Error("Three.js intent does not match draft")
-    const files = readArtifact(join(this.options.drafts, draft.id), draft.manifest)
+  #stage(op: OperationRow, next: number, liveFiles?: ProjectFile[]): void {
+    let files = liveFiles
+    if (!files) {
+      const draft = this.#pendingDraft(op)
+      files = readArtifact(join(this.options.drafts, draft.id), draft.manifest)
+    }
     const manifest = makeManifest(files)
-    if (digest(manifest) !== draft.manifest) throw new Error("Three.js draft manifest changed")
+    if (digest(manifest) !== parseState(op.next).manifest)
+      throw new Error("Three.js intent does not match artifact")
     const parent = this.#projectDir(op.project_id)
     ensureDirectory(parent)
     ensureDirectory(join(parent, "revisions"))
     const dir = this.#revisionDir(op.project_id, next)
     rmSync(dir, { recursive: true, force: true })
     writeArtifact(dir, manifest, files)
+    if (op.live_request) {
+      // The standalone display must not serve a canvas release after canvas withdrawal.
+      writeFileSync(join(dir, "canvas-only"), "", { flag: "wx", flush: true })
+      syncDirectory(dir)
+    }
   }
 
   #complete(op: OperationRow): void {
@@ -815,6 +907,7 @@ export class ThreeProjectStore {
     this.#transaction(() => {
       this.#run("UPDATE drafts SET approved=0 WHERE id=?", op.draft_id)
       this.#run("DELETE FROM operations WHERE token=? AND done=0", op.token)
+      if (op.live_request && !op.expected) this.#deleteEmptyProjects("")
     })
     if (op.kind === "publish") {
       const path = op.expected
@@ -861,7 +954,8 @@ export class ThreeProjectStore {
     this.#requireCurrent(op)
     if (!op.withdraw_token) throw new Error("Missing Three.js withdrawal token")
     return {
-      url: this.#url(op.project_id),
+      url: op.canvas_id ? undefined : this.#url(op.project_id),
+      ...(op.canvas_id && { canvasId: op.canvas_id }),
       projectId: op.project_id,
       withdrawToken: op.withdraw_token,
       boundMessageId: op.bound_message_id ?? undefined,
@@ -902,7 +996,8 @@ export class ThreeProjectStore {
 
   #deleteEmptyProjects(except: string): void {
     this.#run(
-      "DELETE FROM projects WHERE id<>? AND state IS NULL AND id NOT IN (SELECT project_id FROM drafts)",
+      `DELETE FROM projects WHERE id<>? AND state IS NULL AND id NOT IN (SELECT project_id FROM drafts)
+       AND id NOT IN (SELECT project_id FROM operations WHERE done=0)`,
       except,
     )
   }

@@ -81,6 +81,7 @@ import {
 import { recoverTelegramResponses } from "./recovery.js"
 import { runScheduledTask } from "./scheduled-task.js"
 import {
+  canvasBuildReply,
   deliverThreeProjectPreview,
   registerThreeProjectCallbacks,
   threeProjectAdmission,
@@ -387,7 +388,8 @@ export function createTelegramAgentBot(
   const projects = dependencies.projectStore
   const authorizeProject = (owner: ProjectOwner) =>
     assertThreeProjectAccess(dependencies.control, owner)
-  if (projects) registerThreeProjectCallbacks(bot, projects, authorizeProject, logger)
+  if (projects)
+    registerThreeProjectCallbacks(bot, projects, authorizeProject, logger, settings.admin.origin)
 
   const createAbortButton = registerAbortButtons(bot, {
     allows: (chatId) => dependencies.control.allows(chatId),
@@ -1602,24 +1604,33 @@ export function createTelegramAgentBot(
       }
       const resultDeliveryMode = result.kind === "completed" ? finalDeliveryMode : "default"
       let projectPreviewMessageId: number | undefined
-      if (
-        projects &&
-        result.kind === "completed" &&
-        result.projectPreview &&
-        result.checkpoint &&
-        sourceMessageId
-      ) {
-        projectPreviewMessageId = await deliverThreeProjectPreview(
-          context,
-          projects,
-          { userId: result.projectPreview.userId, chatId, topicId: result.projectPreview.topicId },
-          result.projectPreview.id,
-          sourceMessageId,
-          isCurrent,
-          authorizeProject,
-          logger,
-        )
-        if (projectPreviewMessageId === undefined) result.text = "Three.js 預覽已失效，請重新建置。"
+      if (result.kind === "completed" && result.projectPreview) {
+        if ("published" in result.projectPreview) {
+          result.text = canvasBuildReply(
+            context,
+            result.projectPreview,
+            result.text,
+            projects,
+            dependencies.scenes,
+          )
+        } else if (projects && result.checkpoint && sourceMessageId) {
+          projectPreviewMessageId = await deliverThreeProjectPreview(
+            context,
+            projects,
+            {
+              userId: result.projectPreview.userId,
+              chatId,
+              topicId: result.projectPreview.topicId,
+            },
+            result.projectPreview.id,
+            sourceMessageId,
+            isCurrent,
+            authorizeProject,
+            logger,
+          )
+          if (projectPreviewMessageId === undefined)
+            result.text = "Three.js 預覽已失效，請重新建置。"
+        }
       }
       if (mediaDelivery) {
         const { answer, checkpoint, sourceMessageId } = mediaDelivery
@@ -1922,7 +1933,9 @@ export function createTelegramAgentBot(
           delivery,
           (await dependencies.recoverChats()).filter((id) => dependencies.control.allows(id)),
           logger,
-          projects ? { store: projects, authorize: authorizeProject } : undefined,
+          projects
+            ? { store: projects, authorize: authorizeProject, scenes: dependencies.scenes }
+            : undefined,
         )
       if (stopping) return
       schedules.start()

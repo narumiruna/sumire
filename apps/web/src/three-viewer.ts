@@ -395,19 +395,14 @@ function loadScene() {
     return
   }
 
-  const project = document.createElement("a")
-  project.id = "full-project"
-  project.textContent = "Open full project"
-  project.target = "_blank"
-  project.rel = "noopener noreferrer"
-  const controls = element("project-controls")
   const toggle = element<HTMLButtonElement>("toggle-project")
   const frame = document.createElement("iframe")
   frame.title = "Published Three.js project"
   frame.referrerPolicy = "no-referrer"
-  // Relative module/asset requests need the project's own origin, never the viewer origin.
-  frame.sandbox.add("allow-scripts", "allow-same-origin")
-  let source: string | undefined
+  // Same-host projects must run with an opaque origin, including after navigation.
+  frame.sandbox.add("allow-scripts")
+  frame.setAttribute("credentialless", "")
+  let projectRevision: number | undefined
   let preferDrawing = false
   let active = true
   const interrupted = element("updates-paused")
@@ -428,17 +423,19 @@ function loadScene() {
     }
   }
   const showProject = () => {
-    const url = preferDrawing ? undefined : source
-    if (url) {
+    const showingProject = projectRevision !== undefined && !preferDrawing
+    if (showingProject) {
       hideInfo()
-      if (frame.src !== url) frame.src = url
+      const source = `${scenePath}/project/${projectRevision}/index.html`
+      if (frame.getAttribute("src") !== source) frame.src = source
       if (!frame.isConnected) viewport.after(frame)
     } else {
       frame.remove()
     }
-    viewport.inert = Boolean(url)
-    toggle.textContent = url ? "Show drawing" : "Show project"
-    view?.setActive(active && !url)
+    viewport.inert = showingProject
+    toggle.hidden = projectRevision === undefined || !blank.hidden
+    toggle.textContent = showingProject ? "Show drawing" : "Show project"
+    view?.setActive(active && !showingProject)
     showDrawing()
   }
   toggle.addEventListener("click", () => {
@@ -452,27 +449,14 @@ function loadScene() {
       title.textContent = data.title
       description.textContent = data.description
       description.hidden = !data.description
-      toggle.hidden = waiting
       blank.hidden = !waiting
-      if (waiting) {
-        viewMessage.hidden = true
-        return
-      }
-      pending = data
-      showDrawing()
+      if (waiting) viewMessage.hidden = true
+      else pending = data
+      showProject()
     },
-    setProject(release) {
-      const next = release && `${release.url}v/${release.revision}/canvas.html`
-      if (source === next) return showDrawing()
-      source = next
-      controls.hidden = !release
-      if (release) {
-        project.href = release.url
-        controls.append(project)
-      } else {
-        project.remove()
-        project.removeAttribute("href")
-      }
+    setProject(revision) {
+      if (projectRevision === revision) return showDrawing()
+      projectRevision = revision
       showProject()
     },
     setInterrupted(paused) {

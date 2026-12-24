@@ -177,6 +177,25 @@ describe("Three.js public display", () => {
     }
   })
 
+  it("queues parallel asset requests within the shared streaming budget", async () => {
+    select(first, 1, stage(first, 1, "first"))
+    const results = await Promise.all(
+      Array.from({ length: 32 }, () => visit(hostFor(first), "/v/1/assets/color.png")),
+    )
+    for (const result of results) {
+      expect(result.status).toBe(200)
+      expect(result.body.toString()).toBe("texture-first")
+    }
+  })
+
+  it("does not expose a canvas-only release through any standalone route", async () => {
+    select(first, 1, stage(first, 1, "first"))
+    writeFileSync(join(publicPath, first, "revisions", "1", "canvas-only"), "")
+    for (const url of ["/", "/v/1/canvas.html", "/v/1/index.html", "/v/1/assets/first.js"]) {
+      expect((await visit(hostFor(first), url)).status).toBe(404)
+    }
+  })
+
   it("requires exactly one project hostname label and canonical allowlisted routes", async () => {
     select(first, 1, stage(first, 1, "first"))
     select(second, 1, stage(second, 1, "second"))

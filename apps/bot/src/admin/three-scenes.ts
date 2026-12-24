@@ -13,12 +13,12 @@ import { AdminError, type AdminStore } from "./store.js"
 export const isPublicThreeScenePath = (pathname: string) =>
   pathname === "/three" || pathname.startsWith("/three/")
 
-export function setPublicThreeSceneHeaders(res: ServerResponse, projectDomain?: string) {
+export function setPublicThreeSceneHeaders(res: ServerResponse, origin: string, live = false) {
   res.setHeader("x-robots-tag", "noindex, nofollow, noarchive")
   res.setHeader(
     "content-security-policy",
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" +
-      (projectDomain ? `; frame-src https://*.${projectDomain}` : ""),
+    `default-src 'none'; script-src ${origin}/assets/; style-src ${origin}/assets/; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'` +
+      (live ? "; frame-src 'self'" : ""),
   )
 }
 
@@ -73,7 +73,7 @@ export function canvasSyncStats(logger?: Logger) {
 export function publicThreeScene(
   scenes: SceneStore | undefined,
   url: URL,
-  projects?: Pick<ThreeProjectStore, "publicReleaseForCanvas">,
+  projects?: Pick<ThreeProjectStore, "activeCanvasRelease">,
 ) {
   const route = /^\/three\/([^/]+)(\/data|\/live)?$/.exec(url.pathname)
   const id = threeSceneIdSchema.safeParse(route?.[1])
@@ -81,21 +81,21 @@ export function publicThreeScene(
   const canvas = scenes?.publicCanvas(id.data)
   const endpoint = route?.[2]
   if (!endpoint && canvas) return { kind: "page" as const, live: true }
-  const release = canvas && projects?.publicReleaseForCanvas(canvas.owner, id.data)
+  const release = canvas && projects?.activeCanvasRelease(canvas.owner, id.data)
   if (endpoint === "/live") {
     if (!canvas) throw new AdminError(404, "Not found")
     return {
       kind: "live" as const,
       data: {
         revision: canvas.revision,
-        projectUrl: release?.url,
         projectRevision: release?.revision,
       },
     }
   }
   const scene = scenes?.readPublicData(id.data)
   if (!scene) throw new AdminError(404, "Not found")
-  if (endpoint === "/data") return { kind: "data" as const, ...scene, release }
+  if (endpoint === "/data")
+    return { kind: "data" as const, ...scene, projectRevision: release?.revision }
   return { kind: "page" as const, live: false }
 }
 

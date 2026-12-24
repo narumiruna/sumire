@@ -1,9 +1,9 @@
 # Three.js worker packaging
 
-The bot snapshots only `index.html`, `src/`, and optional `public/` from the selected chat workspace. It admits one job at a time. It validates build artifacts before rendering and checks both returned PNGs. A preview never publishes a project.
+The bot snapshots only `index.html`, `src/`, and optional `public/` from the selected chat workspace. It admits one job at a time. It validates build artifacts before rendering and checks both returned PNGs. The worker does not publish. For a live canvas the bot publishes after both render checks and a final authorization check.
 
 1. Build: use external JavaScript or TypeScript modules, CSS, relative assets, and the supplied `three` package and its addons. Put GLB or glTF files, their buffers and textures in `public/`. The worker does not install packages or load project build configuration. `build-dependency-lock.mjs` selects Vite and Three.js from the root npm lock.
-2. Render: only the validated artifact enters the render phase. The renderer serves it from loopback under `/v/1/` with the display service's Content Security Policy. Each viewport needs a visible WebGL draw. The locked Playwright Chromium headless shell uses ANGLE with SwiftShader. WebGPU and browser workers are not supported.
+2. Render: only the validated artifact enters the render phase. The renderer serves it from loopback under `/v/1/` with the canvas sandbox policy and credential-free CORS for local assets. Each viewport needs a visible WebGL draw. The locked Playwright Chromium headless shell uses ANGLE with SwiftShader. WebGPU and browser workers are not supported.
 
 ## Isolation
 

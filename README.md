@@ -60,7 +60,7 @@ Set the bot model and thinking level once in **Providers & models**. Review **To
 
 Use **Chats** to approve, pause, resume, or revoke access by Telegram ID. Alternatively, send `/allow` in a private chat or group to request access. The administrator opens the returned link, signs in with a Passkey, and explicitly approves the displayed chat. Confirming a paused chat resumes it. Localhost links must open on the Sumire host. The database controls chat access; environment allowlists do not grant access.
 
-[Interactive Three.js projects](docs/webui.md#threejs-project-publishing) use subdomains of the `SUMIRE_ORIGIN` hostname. Publishing requires wildcard DNS, TLS, and the separate display service. Native builds and previews use an offline Docker worker instead of QEMU. A live canvas at `/three/<id>` displays the confirmed project from its isolated origin. Without a release it shows the JSON drawing.
+[Interactive Three.js projects](docs/webui.md#threejs-project-publishing) publish automatically on the original public canvas at `/three/<id>` after a successful build and render checks. This uses the same HTTPS `SUMIRE_ORIGIN` as the WebUI. No wildcard DNS or second site is required for live canvases.
 
 For coding agents, see [Issues MCP setup](docs/issues-mcp.md) to read feedback and screenshots, or manage issues with OAuth write access.
 

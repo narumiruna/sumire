@@ -515,7 +515,12 @@ export class DurableOutbox {
         answer.inputEntryId = checkpointId(input)
     }
     if (!answer.text && !answer.media?.length)
-      answer.text = entry ? NO_RESPONSE_TEXT : "AI 服務暫時無法使用，請稍後再試。"
+      answer.text =
+        answer.projectPreview && "published" in answer.projectPreview
+          ? "作品已發布到原畫布。"
+          : entry
+            ? NO_RESPONSE_TEXT
+            : "AI 服務暫時無法使用，請稍後再試。"
     const current = (await this.harness.snapshot(OutboxDoc, context))?.pending.find(
       (item) => item.requestId === pending.requestId,
     )

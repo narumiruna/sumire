@@ -21,6 +21,7 @@ import {
 import { AnalysisStore } from "@narumitw/sumire-issues/analysis-store"
 import { IssueError, IssueStore } from "@narumitw/sumire-issues/store"
 import { policySchema } from "@narumitw/sumire-policy"
+import { createCanvasDisplay } from "@narumitw/sumire-three-projects/display"
 import { z } from "zod"
 import type { IssueAnalysisRuntime } from "../issues/runtime.js"
 import type { Logger } from "../logging.js"
@@ -71,7 +72,7 @@ interface AdminServices {
   analysis?: IssueAnalysisRuntime
   logger?: Logger
   scenes?: SceneStore
-  projectStore?: Pick<ThreeProjectStore, "publicReleaseForCanvas">
+  projectStore?: Pick<ThreeProjectStore, "activeCanvasRelease" | "publicPath">
   apply(): Promise<void>
   tools(): string[]
   builtInToolGroups?: Inventory["builtInToolGroups"]
@@ -196,6 +197,8 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
     if (bucket.count > max) throw new AdminError(429, "Too many requests")
   }
   const canvasStats = canvasSyncStats(services.logger)
+  const display =
+    services.projectStore && createCanvasDisplay(services.projectStore.publicPath, config.origin)
   const handlers = new Set<Promise<void>>()
   const server = createServer(
     { maxHeaderSize: 16384, requestTimeout: 15_000, headersTimeout: 10_000 },
@@ -207,7 +210,7 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
         res.setHeader("strict-transport-security", "max-age=31536000")
       res.setHeader(
         "content-security-policy",
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        `default-src 'self'; script-src ${config.origin}/assets/; style-src ${config.origin}/assets/ 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
       )
       res.setHeader("permissions-policy", "camera=(), microphone=(), geolocation=()")
       const handled = handle(req, res)
@@ -255,7 +258,7 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
     const url = new URL(req.url ?? "/", config.origin)
     const method = req.method ?? "GET"
     const isPublicScene = isPublicThreeScenePath(url.pathname)
-    if (isPublicScene) setPublicThreeSceneHeaders(res)
+    if (isPublicScene) setPublicThreeSceneHeaders(res, config.origin)
     if (stopping) throw new AdminError(503, "Server is stopping")
     if (url.origin !== config.origin || req.headers.host !== new URL(config.origin).host)
       throw new AdminError(400, "Invalid host")
@@ -269,6 +272,31 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
       )
       reply(res, 200, { ok: true })
       return
+    }
+    const project =
+      isPublicScene &&
+      /^\/three\/([a-f0-9]{32})\/project\/([1-9][0-9]{0,15})\/(.+)$/u.exec(url.pathname)
+    if (project) {
+      if (method !== "GET" && method !== "HEAD") {
+        res.setHeader("allow", "GET, HEAD")
+        throw new AdminError(405, "Method not allowed")
+      }
+      limited(`project:${req.socket.remoteAddress}`, 2400)
+      const [, id, revision, file] = project
+      if (
+        !display ||
+        !id ||
+        !revision ||
+        !file ||
+        req.url !== url.pathname ||
+        req.headers["service-worker"] ||
+        ["serviceworker", "worker", "sharedworker"].includes(req.headers["sec-fetch-dest"] ?? "")
+      )
+        throw new AdminError(404, "Not found")
+      return display(res, id, revision, file, () => {
+        const canvas = services.scenes?.publicCanvas(id)
+        return canvas && services.projectStore?.activeCanvasRelease(canvas.owner, id)
+      })
     }
     if (isPublicScene && method !== "GET") {
       res.setHeader("allow", "GET")
@@ -290,15 +318,13 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
           canvasStats.observe(res, true)
           res.setHeader("X-Sumire-Live", "1")
           res.setHeader("X-Sumire-Revision", scene.liveRevision)
-          if (scene.release) {
-            res.setHeader("X-Sumire-Project", scene.release.url)
-            res.setHeader("X-Sumire-Project-Revision", scene.release.revision)
-          }
+          if (scene.projectRevision !== undefined)
+            res.setHeader("X-Sumire-Project-Revision", scene.projectRevision)
         }
         reply(res, 200, scene.spec)
       } else {
         if (scene.live && services.projectStore)
-          setPublicThreeSceneHeaders(res, new URL(config.origin).hostname)
+          setPublicThreeSceneHeaders(res, config.origin, true)
         await serveAsset(res, config.assets, "three.html")
       }
       return

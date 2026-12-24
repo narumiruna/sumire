@@ -81,7 +81,7 @@ function expectPublicHeaders(result: Awaited<ReturnType<typeof call>>) {
   })
   expect(result.headers["set-cookie"]).toBeUndefined()
   expect(result.headers["content-security-policy"]).toBe(
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    `default-src 'none'; script-src ${origin}/assets/; style-src ${origin}/assets/; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
   )
 }
 
@@ -126,7 +126,7 @@ afterEach(async () => {
 it("aggregates live transport failures and recoveries without exposing viewer or scene identities", async () => {
   const { id } = scenes.openCanvas(owner, "synthetic")
   const path = `/three/${id}`
-  vi.spyOn(projectStore, "publicReleaseForCanvas").mockImplementationOnce(() => {
+  vi.spyOn(projectStore, "activeCanvasRelease").mockImplementationOnce(() => {
     throw new Error("private detail")
   })
   expect((await call(`${path}/live`)).status).toBe(500)
@@ -188,7 +188,62 @@ it("serves only the pinned viewer and raw published payload on unauthenticated G
   }
 })
 
-it("serves live revisions and only the current approved project URL without caching", async () => {
+it("serves automatic releases until replacement or withdrawal and rechecks visibility after file reads", async () => {
+  const { id } = scenes.openCanvas(owner, "live")
+  scenes.claimCanvas(owner, id)
+  scenes.bindCanvas(owner, id, 43)
+  const publish = (version: string) =>
+    projectStore.publishCanvas(
+      owner,
+      projectStore.targetForCanvas(owner, id),
+      version,
+      {
+        files: [
+          { path: "index.html", bytes: Buffer.from(version) },
+          { path: "texture.png", bytes: Buffer.from("texture") },
+        ],
+        desktop: Buffer.from("desktop"),
+        mobile: Buffer.from("mobile"),
+        browserVersion: "fixture",
+      },
+      id,
+      scenes,
+      () => {},
+    )
+  const root = `/three/${id}/project`
+  const first = publish("one")
+  expect(await call(`${root}/1/index.html`)).toMatchObject({ status: 200, body: "one" })
+  expect(await call(`${root}/1/texture.png`, "HEAD")).toMatchObject({
+    status: 200,
+    body: "",
+    headers: { "content-length": "7" },
+  })
+  publish("two")
+  expect((await call(`${root}/1/texture.png`)).status).toBe(404)
+  expect(await call(`${root}/2/index.html`)).toMatchObject({ status: 200, body: "two" })
+  const file = path.join(
+    projectStore.publicPath,
+    first.projectId,
+    "revisions",
+    "2",
+    "files",
+    "texture.png",
+  )
+  writeFileSync(file, "changed")
+  expect((await call(`${root}/2/texture.png`)).status).toBe(404)
+  const current = scenes.publicCanvas.bind(scenes)
+  const lookup = vi
+    .spyOn(scenes, "publicCanvas")
+    .mockImplementationOnce(current)
+    .mockImplementationOnce((canvasId) => {
+      scenes.unpublish(owner, id, "withdraw-during-read")
+      return current(canvasId)
+    })
+  expect(await call(`${root}/2/index.html`)).toMatchObject({ status: 404, body: "" })
+  expect(lookup).toHaveBeenCalledTimes(2)
+})
+
+it("serves only the active project on its original public canvas, without a project hostname", async () => {
   const { id, spec } = scenes.openCanvas(owner, "private-request")
   const path = `/three/${id}`
   const poll = async () => {
@@ -209,7 +264,7 @@ it("serves live revisions and only the current approved project URL without cach
     status: 200,
     body: html,
     headers: {
-      "content-security-policy": expect.stringContaining("frame-src https://*.scenes.example.test"),
+      "content-security-policy": expect.stringContaining("frame-src 'self'"),
     },
   })
   expect(await poll()).toEqual({ revision: 1 })
@@ -225,7 +280,14 @@ it("serves live revisions and only the current approved project URL without cach
     undefined,
     "private-build",
     {
-      files: [{ path: "index.html", bytes: Buffer.from("<h1>Project</h1>") }],
+      files: [
+        {
+          path: "index.html",
+          bytes: Buffer.from('<script type="module" src="./assets/app.js"></script>'),
+        },
+        { path: "assets/app.js", bytes: Buffer.from('fetch("./model.glb")') },
+        { path: "model.glb", bytes: Buffer.from("model") },
+      ],
       desktop: Buffer.from("desktop"),
       mobile: Buffer.from("mobile"),
       browserVersion: "fixture",
@@ -235,15 +297,69 @@ it("serves live revisions and only the current approved project URL without cach
   )
   const token = projectStore.bindPreview(owner, draft.id, 11)
   expect(await poll()).toEqual({ revision: 2 })
+  const root = `${path}/project/1/`
+  const entry = `${root}index.html`
+  expect((await call(entry)).status).toBe(404)
   const publication = projectStore.confirm(owner, token, 11, () => {})
-  expect(await poll()).toEqual({ revision: 2, projectUrl: publication.url, projectRevision: 1 })
-  expect((await call(`${path}/data`)).headers).toMatchObject({
-    "x-sumire-project": publication.url,
-    "x-sumire-project-revision": "1",
+  expect(await poll()).toEqual({ revision: 2, projectRevision: 1 })
+  const response = await call(`${path}/data`)
+  expect(response.headers["x-sumire-project"]).toBeUndefined()
+  expect(response.headers["x-sumire-project-revision"]).toBe("1")
+  const frame = await call(entry, "GET", auth())
+  expect(frame).toMatchObject({
+    status: 200,
+    body: '<script type="module" src="./assets/app.js"></script>',
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+    },
   })
+  const csp = String(frame.headers["content-security-policy"])
+  for (const directive of [
+    "sandbox allow-scripts",
+    "default-src 'none'",
+    "worker-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    `frame-ancestors ${origin}`,
+    `script-src ${origin}${root}`,
+    `connect-src ${origin}${root} blob: data:`,
+  ])
+    expect(csp.split("; ")).toContain(directive)
+  expect(csp).not.toMatch(/allow-same-origin|unsafe-|'self'|\*/)
+  const script = await call(`${root}assets/app.js`, "GET", { origin: "null" })
+  expect(script).toMatchObject({
+    status: 200,
+    body: 'fetch("./model.glb")',
+    headers: {
+      "content-type": "text/javascript; charset=utf-8",
+      "access-control-allow-origin": "*",
+      "content-security-policy": expect.stringContaining("sandbox; default-src 'none'"),
+    },
+  })
+  expect(script.headers["access-control-allow-credentials"]).toBeUndefined()
+  expect(script.headers["set-cookie"]).toBeUndefined()
+  expect((await call(`${root}assets/app.js`, "GET", { "service-worker": "script" })).status).toBe(
+    404,
+  )
+  expect((await call(entry, "POST")).status).toBe(405)
+  expect(await call(`${root}model.glb`)).toMatchObject({ status: 200, body: "model" })
+  const other = scenes.openCanvas(owner, "different")
+  for (const invalid of [
+    `/three/${other.id}/project/1/index.html`,
+    `${path}/project/2/index.html`,
+    `${path}/project/01/index.html`,
+    `${root}manifest.json`,
+    `${root}assets/../index.html`,
+    `${root}assets/%61pp.js`,
+    `${entry}?draft`,
+  ])
+    expect((await call(invalid)).status).toBe(404)
   expect(await data(2)).toEqual(house)
   scenes.unpublish(owner, id, "hide")
-  for (const suffix of ["", "/data", "/live"]) {
+  for (const suffix of ["", "/data", "/live", "/project/1/index.html", "/project/1/model.glb"]) {
     const response = await call(path + suffix, "GET", auth())
     expect(response.status).toBe(404)
     expectPublicHeaders(response)
@@ -251,10 +367,13 @@ it("serves live revisions and only the current approved project URL without cach
     expect(response.headers["x-sumire-revision"]).toBeUndefined()
   }
   scenes.setVisibility(id, { status: "published", expectedVisibilityRevision: 2 })
-  expect(await poll()).toEqual({ revision: 2, projectUrl: publication.url, projectRevision: 1 })
+  expect(await poll()).toEqual({ revision: 2, projectRevision: 1 })
+  expect((await call(entry)).status).toBe(200)
   projectStore.bindPublication(owner, draft.projectId, publication.withdrawToken, 12)
   projectStore.withdraw(owner, publication.withdrawToken, 12, () => {})
-  expect((await call(`${path}/data`)).headers["x-sumire-project"]).toBeUndefined()
+  expect((await call(`${path}/data`)).headers["x-sumire-project-revision"]).toBeUndefined()
+  expect((await call(entry)).status).toBe(404)
+  expect((await call(`${root}model.glb`)).status).toBe(404)
   expect(await poll()).toEqual({ revision: 2 })
   expect(await data(2)).toEqual(house)
 })
