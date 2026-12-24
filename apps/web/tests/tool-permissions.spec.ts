@@ -396,12 +396,7 @@ test("groups each MCP gate with its tools and keeps zero-tool servers visible", 
   page,
 }) => {
   const polymarket = ["polymarket_discovery_query", "polymarket_handle"]
-  const scenes = [
-    "create_three_scene",
-    "read_three_scene",
-    "update_three_scene",
-    "unpublish_three_scene",
-  ]
+  const scenes = ["open_three_canvas", "build_three_project", "unpublish_three_scene"]
   const builtInTools = ["read", "bash", ...polymarket, ...scenes]
   const fresh = {
     name: "fresh",
@@ -423,7 +418,7 @@ test("groups each MCP gate with its tools and keeps zero-tool servers visible", 
   await navigate(page, "Tool permissions")
   const polymarketGroup = page.getByRole("region", { name: "Polymarket", exact: true })
   const scenesGroup = page.getByRole("region", { name: "Three.js scenes", exact: true })
-  const scenesToggle = scenesGroup.getByRole("button", { name: "Three.js scenes · 4 tools" })
+  const scenesToggle = scenesGroup.getByRole("button", { name: "Three.js scenes · 3 tools" })
   await expect(polymarketGroup.getByRole("button", { name: "Polymarket · 2 tools" })).toBeVisible()
   await expect(scenesToggle).toHaveAttribute("aria-expanded", "false")
   await scenesToggle.click()
@@ -460,7 +455,7 @@ test("groups each MCP gate with its tools and keeps zero-tool servers visible", 
 
   const search = page.getByRole("textbox", { name: "Search tools and servers" })
   await search.fill("Three.js")
-  await expect(scenesGroup.getByRole("listitem")).toHaveCount(4)
+  await expect(scenesGroup.getByRole("listitem")).toHaveCount(3)
   await expect(polymarketGroup).not.toBeVisible()
   await search.fill("MCP: fresh")
   await expect(freshRows).toHaveCount(2)

@@ -140,6 +140,79 @@ it("remembers approval-only tools without changing policy or enabling them later
   }
 })
 
+const formerLiveTools = [
+  "create_three_scene",
+  "read_three_scene",
+  "update_three_scene",
+  "build_three_project",
+  "unpublish_three_scene",
+]
+
+it.each([undefined, ...formerLiveTools])(
+  "replaces the old scene permissions without promoting partial access (missing %s)",
+  async (missing) => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "sumire-canvas-tools-"))
+    const file = path.join(directory, "admin.sqlite")
+    let store = new AdminStore(file, 42)
+    try {
+      const policy = store.snapshot().policy
+      policy.privateUsers = [42]
+      policy.tools = ["read", ...formerLiveTools.filter((name) => name !== missing)]
+      const previous = store.save(policy, 1, "42")
+      store.applied(previous.revision, true)
+      store.close()
+      store = new AdminStore(file, 42)
+      const current = store.snapshot()
+      expect(current).toMatchObject({
+        epoch: previous.epoch,
+        revision: 3,
+        applied: 3,
+        status: "applied",
+      })
+      const expected = ["read", "build_three_project", "unpublish_three_scene"].filter(
+        (name) => name !== missing,
+      )
+      if (!missing) expected.push("open_three_canvas")
+      expect(current.policy.tools).toEqual(expected)
+      expect(store.allowsTool(42, "open_three_canvas")).toBe(!missing)
+      expect(
+        store.listAudit(0).filter((entry) => entry.operation === "tools.live-canvas"),
+      ).toHaveLength(1)
+      store.close()
+      store = new AdminStore(file, 42)
+      expect(store.snapshot()).toEqual(current)
+    } finally {
+      store.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  },
+)
+
+it.each(["pending", "failed", "applied"])(
+  "does not restore denied live access or apply a %s policy during upgrade",
+  async (status) => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "sumire-canvas-tools-"))
+    const file = path.join(directory, "admin.sqlite")
+    let store = new AdminStore(file, 42)
+    try {
+      const policy = store.snapshot().policy
+      policy.privateUsers = [42]
+      policy.tools = [...formerLiveTools]
+      if (status === "applied") store.registerTools(["open_three_canvas"], false)
+      const saved = store.save(policy, 1, "42")
+      if (status !== "pending") store.applied(saved.revision, status === "applied")
+      store.close()
+      store = new AdminStore(file, 42)
+      expect(store.snapshot()).toMatchObject({ status, applied: status === "applied" ? 3 : 0 })
+      expect(store.allowsTool(42, "open_three_canvas")).toBe(false)
+      expect(store.snapshot().policy.tools.includes("open_three_canvas")).toBe(status !== "applied")
+    } finally {
+      store.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  },
+)
+
 it("rolls back first-seen records if policy validation fails", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "sumire-tools-"))
   const store = new AdminStore(path.join(directory, "admin.sqlite"), 42)

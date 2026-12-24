@@ -17,6 +17,7 @@ const server = createServer((request, response) => {
   }
   response.setHeader("Content-Type", entry.mime)
   response.setHeader("Content-Security-Policy", csp)
+  response.setHeader("Access-Control-Allow-Origin", "*")
   response.setHeader("X-Content-Type-Options", "nosniff")
   response.setHeader("Cache-Control", "no-store")
   if (request.method === "HEAD") {

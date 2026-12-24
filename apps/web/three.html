@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="robots" content="noindex, nofollow">
     <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="frame-src 'self'">
     <title>3D scene | Sumire</title>
   </head>
   <body>
@@ -23,9 +24,7 @@
           <p id="status" role="status">This scene needs JavaScript to load.</p>
         </div>
       </div>
-      <nav id="project-controls" aria-label="Published Three.js project" hidden>
-        <button type="button" id="toggle-project">Show drawing</button>
-      </nav>
+      <button type="button" id="toggle-project" hidden>Show drawing</button>
       <p id="updates-paused" role="status" hidden>Live updates paused. Retrying…</p>
       <button id="scene-info-button" type="button" aria-label="Scene information" popovertarget="scene-info" hidden>
         <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">

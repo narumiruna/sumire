@@ -117,23 +117,21 @@ it("preserves observed metadata across repeated actual administration startup", 
             req.end()
           })
         const metadata = (id: number) => get(`/api/chats?id=${id}`)
-        expect(await get("/api/inventory")).toMatchObject({
+        const inventory = await get("/api/inventory")
+        for (const name of ["create_three_scene", "read_three_scene", "update_three_scene"]) {
+          expect(inventory).toMatchObject({ builtInTools: expect.not.arrayContaining([name]) })
+        }
+        expect(inventory).toMatchObject({
           skills: factory.skills,
           builtInTools: expect.arrayContaining([
             ...publicPolymarketToolNames,
-            "create_three_scene",
-            "read_three_scene",
-            "update_three_scene",
+            "open_three_canvas",
+            "build_three_project",
             "unpublish_three_scene",
           ]),
           builtInToolGroups: {
             polymarket: publicPolymarketToolNames,
-            "three-scenes": [
-              "create_three_scene",
-              "read_three_scene",
-              "update_three_scene",
-              "unpublish_three_scene",
-            ],
+            "three-scenes": ["open_three_canvas", "build_three_project", "unpublish_three_scene"],
           },
         })
         expect(factory.skills).toContainEqual(expect.objectContaining({ name: "load-public-url" }))

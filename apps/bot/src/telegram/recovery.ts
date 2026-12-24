@@ -9,11 +9,12 @@ import {
   setSpanError,
   withLogSpan,
 } from "../logging.js"
+import type { SceneStore } from "../scenes/store.js"
 import type { ThreeProjectStore } from "../three-projects/store.js"
 import type { ProjectOwner } from "../three-projects/types.js"
 import type { createTelegramDelivery } from "./delivery.js"
 import { deliverGeneratedResponse, type MediaDeliverySessions } from "./media-delivery.js"
-import { deliverThreeProjectPreview } from "./three-projects.js"
+import { canvasBuildReply, deliverThreeProjectPreview } from "./three-projects.js"
 
 export async function recoverTelegramResponses(
   bot: Bot,
@@ -21,7 +22,11 @@ export async function recoverTelegramResponses(
   delivery: ReturnType<typeof createTelegramDelivery>,
   chatIds: readonly number[],
   logger?: Logger,
-  projects?: { store: ThreeProjectStore; authorize: (owner: ProjectOwner) => void },
+  projects?: {
+    store: ThreeProjectStore
+    authorize: (owner: ProjectOwner) => void
+    scenes?: SceneStore
+  },
 ): Promise<void> {
   await withLogSpan(
     logger,
@@ -85,23 +90,33 @@ export async function recoverTelegramResponses(
                   bot.botInfo,
                 )
                 let previewMessageId: number | undefined
-                if (projects && answer.projectPreview) {
-                  stage = "project_preview"
-                  if (!checkpoint) return finish(false)
-                  previewMessageId = await deliverThreeProjectPreview(
-                    recoveryContext,
-                    projects.store,
-                    { userId: answer.projectPreview.userId, chatId, topicId },
-                    answer.projectPreview.id,
-                    saved.sourceMessageId,
-                    isCurrent,
-                    projects.authorize,
-                    logger,
-                    "recovery",
-                  )
-                  if (previewMessageId === undefined)
-                    answer.text = "Three.js 預覽已失效，請重新建置。"
-                  stage = answer.media?.length ? "media" : "text"
+                if (answer.projectPreview) {
+                  if ("published" in answer.projectPreview) {
+                    answer.text = canvasBuildReply(
+                      recoveryContext,
+                      answer.projectPreview,
+                      answer.text,
+                      projects?.store,
+                      projects?.scenes,
+                    )
+                  } else if (projects) {
+                    stage = "project_preview"
+                    if (!checkpoint) return finish(false)
+                    previewMessageId = await deliverThreeProjectPreview(
+                      recoveryContext,
+                      projects.store,
+                      { userId: answer.projectPreview.userId, chatId, topicId },
+                      answer.projectPreview.id,
+                      saved.sourceMessageId,
+                      isCurrent,
+                      projects.authorize,
+                      logger,
+                      "recovery",
+                    )
+                    if (previewMessageId === undefined)
+                      answer.text = "Three.js 預覽已失效，請重新建置。"
+                    stage = answer.media?.length ? "media" : "text"
+                  }
                 }
                 if (answer.media?.length) {
                   if (!checkpoint) return finish(false)

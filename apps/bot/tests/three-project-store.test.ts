@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { type ProjectArtifact, threeProjectLimits } from "@narumitw/sumire-three-projects/types"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { SceneStore } from "../src/scenes/store.js"
 import { ThreeProjectStore } from "../src/three-projects/store.js"
 
 const fault = vi.hoisted(() => ({ at: "" }))
@@ -21,6 +22,7 @@ vi.mock("@narumitw/sumire-three-projects/artifacts", async (load) => {
     writeState(...args: Parameters<typeof actual.writeState>) {
       if (fault.at === "switch") throw new Error("interrupted before switch")
       actual.writeState(...args)
+      if (fault.at === "receipt") throw new Error("interrupted after switch")
     },
   }
 })
@@ -41,6 +43,15 @@ const fixture = (label: string): ProjectArtifact => ({
 let root: string
 let options: ConstructorParameters<typeof ThreeProjectStore>[0]
 let store: ThreeProjectStore
+let scenes: SceneStore
+const actor = { ...owner, topicId: null }
+
+function deliveredCanvas(messageId = 11) {
+  const canvas = scenes.openCanvas(actor, `canvas:${messageId}`)
+  expect(scenes.claimCanvas(actor, canvas.id)).toBe(true)
+  scenes.bindCanvas(actor, canvas.id, messageId)
+  return canvas.id
+}
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "sumire-three-store-"))
@@ -51,11 +62,13 @@ beforeEach(() => {
     baseDomain: "showcase.example",
   }
   store = new ThreeProjectStore(options)
+  scenes = new SceneStore(join(root, "private", "scenes.sqlite"))
 })
 
 afterEach(() => {
   fault.at = ""
   vi.restoreAllMocks()
+  scenes.close()
   store.close()
   rmSync(root, { force: true, recursive: true })
 })
@@ -71,6 +84,151 @@ function state(project: string) {
 }
 
 describe("Three.js project storage", () => {
+  it("publishes only fresh bytes, binds the canvas for edits, and verifies the current release on replay", () => {
+    const canvas = deliveredCanvas()
+    const draft = store.save(owner, undefined, "first", fixture("private"), undefined, canvas)
+    const token = store.bindPreview(owner, draft.id, 10)
+    const target = store.target(owner, 10)
+    const publish = () =>
+      store.publishCanvas(owner, target, "first", fixture("live"), canvas, scenes, authorize)
+    const first = publish()
+    expect(first).toEqual({ projectId: draft.projectId, revision: 1 })
+    expect(store.target(owner, 11)).toEqual(first)
+    expect(store.publicPath).toBe(options.publicPath)
+    expect(store.activeCanvasRelease(actor, canvas)).toEqual({
+      ...first,
+      manifest: state(first.projectId).manifest,
+    })
+    const dir = join(store.publicPath, first.projectId, "revisions", "1")
+    expect(existsSync(join(dir, "canvas-only"))).toBe(true)
+    expect(readFileSync(join(dir, "files", "index.html"))).toEqual(fixture("live").files[0]?.bytes)
+    expect(() => store.confirm(owner, token, 10, authorize)).toThrow()
+    restart()
+    expect(publish()).toEqual(first)
+    expect(() =>
+      store.publishCanvas(owner, first, "first", fixture("different"), canvas, scenes, authorize),
+    ).toThrow()
+    expect(() =>
+      store.publishCanvas(
+        owner,
+        first,
+        "different-canvas",
+        fixture("edit"),
+        deliveredCanvas(12),
+        scenes,
+        authorize,
+      ),
+    ).toThrow()
+    const second = store.publishCanvas(
+      owner,
+      first,
+      "second",
+      fixture("edit"),
+      canvas,
+      scenes,
+      authorize,
+    )
+    expect(second).toEqual({ ...first, revision: 2 })
+    expect(store.previous(owner, second)).toEqual(fixture("live").files)
+    expect(() => publish()).toThrow()
+    expect(() =>
+      store.publishCanvas(owner, first, "stale", fixture("bad"), canvas, scenes, authorize),
+    ).toThrow()
+    expect(store.activeCanvasRelease(actor, canvas)).toMatchObject(second)
+    expect(store.activeCanvasRelease({ ...actor, userId: 222 }, canvas)).toBeUndefined()
+    writeFileSync(
+      join(store.publicPath, first.projectId, "state.json"),
+      JSON.stringify({ revision: 3, manifest: null }),
+    )
+    expect(store.activeCanvasRelease(actor, canvas)).toBeUndefined()
+  })
+
+  it("requires a delivered, publicly visible owner canvas and checks it again at the switch", () => {
+    const canvas = scenes.openCanvas(actor, "sending").id
+    const publish = (check = authorize) =>
+      store.publishCanvas(owner, undefined, "first", fixture("live"), canvas, scenes, check)
+    expect(() => publish()).toThrow()
+    scenes.claimCanvas(actor, canvas)
+    expect(() => publish()).toThrow()
+    scenes.bindCanvas(actor, canvas, 11)
+    expect(() =>
+      store.publishCanvas(other, undefined, "first", fixture("live"), canvas, scenes, authorize),
+    ).toThrow()
+    const revoke = vi
+      .fn()
+      .mockImplementationOnce(authorize)
+      .mockImplementationOnce(() => {
+        scenes.unpublish(actor, canvas, "withdraw")
+      })
+    expect(() => publish(revoke)).toThrow(/before commit/u)
+    expect(revoke).toHaveBeenCalledTimes(2)
+    expect(() => publish()).toThrow()
+    expect(store.activeCanvasRelease(actor, canvas)).toBeUndefined()
+    expect(store.boundProjectId(owner, 11)).toBeUndefined()
+  })
+
+  it.each(["staging", "switch"])(
+    "keeps the previous canvas release and allows retry after %s failure",
+    (phase) => {
+      const canvas = deliveredCanvas()
+      const publish = (key: string) =>
+        store.publishCanvas(
+          owner,
+          store.target(owner, 11),
+          key,
+          fixture(key),
+          canvas,
+          scenes,
+          authorize,
+        )
+      fault.at = phase
+      expect(() => publish("first")).toThrow(/interrupted/u)
+      expect(store.boundProjectId(owner, 11)).toBeUndefined()
+      fault.at = ""
+      const first = publish("first")
+      const release = store.activeCanvasRelease(actor, canvas)
+      fault.at = phase
+      expect(() => publish("failed")).toThrow(/interrupted/u)
+      expect(store.activeCanvasRelease(actor, canvas)).toEqual(release)
+      fault.at = ""
+      restart()
+      store.recover(authorize)
+      expect(store.activeCanvasRelease(actor, canvas)).toEqual(release)
+      expect(publish("retry")).toEqual({ ...first, revision: 2 })
+    },
+  )
+
+  it("discards an interrupted automatic intent before the switch but recovers a committed switch exactly once", () => {
+    const canvas = deliveredCanvas()
+    const publish = () =>
+      store.publishCanvas(owner, undefined, "request", fixture("live"), canvas, scenes, authorize)
+    const db = new DatabaseSync(options.database)
+    try {
+      db.exec(
+        "CREATE TRIGGER stop_discard BEFORE DELETE ON operations BEGIN SELECT raise(ABORT, 'process stopped'); END;",
+      )
+      fault.at = "switch"
+      expect(() => publish()).toThrow(/process stopped/u)
+      db.exec("DROP TRIGGER stop_discard")
+    } finally {
+      db.close()
+    }
+    fault.at = ""
+    restart()
+    store.recover(authorize)
+    expect(store.activeCanvasRelease(actor, canvas)).toBeUndefined()
+    expect(store.boundProjectId(owner, 11)).toBeUndefined()
+    fault.at = "receipt"
+    expect(() => publish()).toThrow(/after switch/u)
+    expect(store.activeCanvasRelease(actor, canvas)).toBeUndefined()
+    fault.at = ""
+    restart()
+    store.recover(authorize)
+    expect(store.activeCanvasRelease(actor, canvas)).toMatchObject({ revision: 1 })
+    expect(publish()).toEqual(store.target(owner, 11))
+    expect(store.activeCanvasRelease(actor, canvas)?.revision).toBe(1)
+  })
+
   it("binds immutable approvals to the private owner, original message and start revision", () => {
     const first = store.save(owner, undefined, "request-one", fixture("first"))
     expect(store.save(owner, undefined, "request-one", fixture("replay"))).toEqual(first)
@@ -145,8 +303,11 @@ describe("Three.js project storage", () => {
     ).toThrow()
     const token = store.bindPreview(actor, first.id, 11)
     expect(store.canvasForProject(actor, projectId)).toBe(canvas)
-    expect(store.publicReleaseForCanvas(actor, canvas)?.url).toBeUndefined()
-    const { url } = store.confirm(actor, token, 11, authorize)
+    expect(store.activeCanvasRelease(actor, canvas)).toBeUndefined()
+    expect(store.confirm(actor, token, 11, authorize)).toMatchObject({
+      canvasId: canvas,
+      url: undefined,
+    })
     const second = store.save(
       actor,
       store.target(actor, 11),
@@ -157,25 +318,25 @@ describe("Three.js project storage", () => {
     )
     const next = store.bindPreview(actor, second.id, 12)
     expect(store.canvasForProject(actor, projectId)).toBe(canvas)
-    expect(store.publicReleaseForCanvas(actor, canvas)?.url).toBe(url)
-    expect(store.publicReleaseForCanvas(actor, replacement)?.url).toBeUndefined()
+    expect(store.activeCanvasRelease(actor, canvas)).toMatchObject({ projectId, revision: 1 })
+    expect(store.activeCanvasRelease(actor, replacement)).toBeUndefined()
     const publication = store.confirm(actor, next, 12, authorize)
-    expect(store.publicReleaseForCanvas(actor, canvas)?.url).toBeUndefined()
+    expect(store.activeCanvasRelease(actor, canvas)).toBeUndefined()
     store.bindPublication(actor, projectId, publication.withdrawToken, 13)
     for (let n = 0; n < 4; n++) store.save(actor, undefined, `other-${n}`, fixture("other"))
     restart()
     expect(store.canvasForProject(actor, projectId)).toBe(replacement)
-    expect(store.publicReleaseForCanvas(actor, replacement)?.url).toBe(url)
+    expect(store.activeCanvasRelease(actor, replacement)).toMatchObject({ projectId, revision: 2 })
     for (const foreign of [
       { ...actor, userId: 999 },
       { ...actor, chatId: -101 },
       { ...actor, topicId: 13 },
     ]) {
       expect(store.canvasForProject(foreign, projectId)).toBeUndefined()
-      expect(store.publicReleaseForCanvas(foreign, replacement)?.url).toBeUndefined()
+      expect(store.activeCanvasRelease(foreign, replacement)).toBeUndefined()
     }
     store.withdraw(actor, publication.withdrawToken, 13, authorize)
-    expect(store.publicReleaseForCanvas(actor, replacement)?.url).toBeUndefined()
+    expect(store.activeCanvasRelease(actor, replacement)).toBeUndefined()
     expect(store.canvasForProject(actor, projectId)).toBe(replacement)
     const restored = store.save(
       actor,
@@ -186,7 +347,7 @@ describe("Three.js project storage", () => {
       replacement,
     )
     store.confirm(actor, store.bindPreview(actor, restored.id, 14), 14, authorize)
-    expect(store.publicReleaseForCanvas(actor, replacement)?.url).toBe(url)
+    expect(store.activeCanvasRelease(actor, replacement)).toMatchObject({ projectId, revision: 4 })
   })
 
   it("binds group builds, receipts and recovery to one creator, chat and topic", () => {
@@ -435,7 +596,7 @@ describe("Three.js project storage", () => {
       )
       expect(() => store.confirm(owner, token, 11, authorize)).toThrow(/receipt interrupted/u)
       expect(state(draft.projectId)?.revision).toBe(1)
-      expect(store.publicReleaseForCanvas(actor, canvas)?.url).toBeUndefined()
+      expect(store.activeCanvasRelease(actor, canvas)).toBeUndefined()
       db.exec("DROP TRIGGER receipt_failure")
     } finally {
       db.close()
@@ -448,7 +609,10 @@ describe("Three.js project storage", () => {
     expect(revoked).not.toHaveBeenCalled()
     expect(state(draft.projectId)?.revision).toBe(1)
     const retry = store.confirm(owner, token, 11, authorize)
-    expect(store.publicReleaseForCanvas(actor, canvas)?.url).toBe(retry.url)
+    expect(store.activeCanvasRelease(actor, canvas)).toMatchObject({
+      projectId: retry.projectId,
+      revision: 1,
+    })
     expect(store.confirm(owner, token, 11, authorize)).toEqual(retry)
     expect(state(draft.projectId)?.revision).toBe(1)
   })

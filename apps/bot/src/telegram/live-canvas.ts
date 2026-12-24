@@ -3,6 +3,7 @@ import type { AdminStore } from "../admin/store.js"
 import type { SendCanvas } from "../agent/durable/live-canvas.js"
 import type { Logger } from "../logging.js"
 import type { SceneStore } from "../scenes/store.js"
+import { unpublishSceneToolName } from "../three-projects/types.js"
 import { projectOwner } from "./three-projects.js"
 
 const withdraw = /^canvas:withdraw:([a-f0-9]{32})$/u
@@ -11,7 +12,7 @@ export function telegramCanvas(api: Api): SendCanvas {
   return async (owner, source, url, id, signal) => {
     const message = await api.sendMessage(
       owner.chatId,
-      `即時畫布：${url}\n任何取得連結的人都能看到繪圖更新。互動專案會在建立者確認發布後顯示。只有建立者可以撤下畫布。`,
+      `即時畫布：${url}\n作品通過建置和驗證後，會連同素材自動在這裡公開。任何取得連結的人都能查看。只有建立者可以撤下畫布。`,
       {
         ...(owner.topicId !== null ? { message_thread_id: owner.topicId } : {}),
         reply_parameters: { message_id: source },
@@ -39,11 +40,11 @@ export function registerCanvasWithdrawal(
     const owner = actor && { ...actor, topicId: actor.topicId ?? null }
     let removed = false
     try {
-      if (owner && message && control.allowsTool(owner.chatId, "unpublish_three_scene")) {
+      if (owner && message && control.allowsTool(owner.chatId, unpublishSceneToolName)) {
         const id = context.match[1]
         const receipt = id && scenes.canvasDelivery(owner, id)
         // If Telegram accepted a send but its response was lost, allow only
-        // withdrawal via that bot message, never drawing or a repeated send.
+        // withdrawal via that bot message, never publication or a repeated send.
         const accepted =
           receipt === "sending" &&
           message.reply_markup?.inline_keyboard.some((row) =>
@@ -68,7 +69,7 @@ export function registerCanvasWithdrawal(
       )
       if (removed)
         await context.editMessageText(
-          "畫布已撤下。已儲存的副本無法收回。已發布的完整作品須另外撤下。",
+          "畫布已撤下，無法再透過原連結查看作品。已開啟的頁面或已儲存的副本無法收回。",
         )
     } catch {
       logger.warn("Live canvas withdrawal failed", {

@@ -1,6 +1,6 @@
 import type { FileHandle } from "node:fs/promises"
 import { artifactType } from "./artifacts.js"
-import { contentSecurityPolicy } from "./display.js"
+import { canvasPolicy } from "./display.js"
 import { threeProjectLimits as limits, type ProjectFile } from "./types.js"
 import { ThreeProjectWorkerError } from "./worker-progress.js"
 
@@ -15,7 +15,7 @@ export function workerArgs(role: WorkerRole, files: ProjectFile[]) {
       files: files.map(({ path }) => [path, artifactType(path)]),
       views: { desktop: limits.desktop, mobile: limits.mobile },
       maxBytes: limits.previewBytes,
-      csp: contentSecurityPolicy,
+      csp: canvasPolicy("http://127.0.0.1:*/v/1/", "'none'"),
     }),
   ]
 }

@@ -1,3 +1,4 @@
+import { threeSceneUrl } from "@narumitw/sumire-contracts/three-scenes"
 import { decodeImage } from "@narumitw/sumire-imagegen"
 import { threeProjectLimits } from "@narumitw/sumire-three-projects/types"
 import { type Bot, type Context, GrammyError, InputFile } from "grammy"
@@ -9,10 +10,12 @@ import {
   setSpanError,
   withLogSpan,
 } from "../logging.js"
+import type { SceneStore } from "../scenes/store.js"
 import { ApprovalError, type ThreeProjectStore } from "../three-projects/store.js"
 import {
   type ProjectAdmission,
   type ProjectOwner,
+  type ProjectPreviewReceipt,
   validProjectOwner,
 } from "../three-projects/types.js"
 import { telegramImageMethod } from "./media-delivery.js"
@@ -58,10 +61,34 @@ export function threeProjectAdmission(
     replyToBotMessageId !== undefined ? store.boundProjectId(owner, replyToBotMessageId) : undefined
   return {
     userId,
+    liveCanvas: true,
     ...(topicId !== undefined ? { topicId } : {}),
     ...(replyToBotMessageId !== undefined ? { replyToBotMessageId } : {}),
     ...(projectId ? { projectId } : {}),
   }
+}
+
+/** A live receipt is never a preview or an instruction to publish during delivery. */
+export function canvasBuildReply(
+  context: Context,
+  receipt: Extract<ProjectPreviewReceipt, { published: unknown }>,
+  text: string,
+  store?: Pick<ThreeProjectStore, "activeCanvasRelease">,
+  scenes?: Pick<SceneStore, "publicCanvas" | "canvasDelivery">,
+) {
+  const owner = context.message && projectOwner(context.message)
+  const { canvasId, revision } = receipt.published
+  if (owner && owner.userId === receipt.userId && owner.topicId === receipt.topicId) {
+    const actor = { ...owner, topicId: owner.topicId ?? null }
+    if (
+      scenes?.publicCanvas(canvasId) &&
+      typeof scenes.canvasDelivery(actor, canvasId) === "number"
+    ) {
+      const release = store?.activeCanvasRelease(actor, canvasId)
+      if (release?.projectId === receipt.projectId && release.revision === revision) return text
+    }
+  }
+  return "無法確認這個版本仍在原畫布上公開。請查看原畫布的最新狀態。"
 }
 
 function topicOptions(owner: ProjectOwner) {
@@ -299,6 +326,7 @@ export function registerThreeProjectCallbacks(
   store: CallbackStore,
   authorize: (owner: ProjectOwner) => void,
   logger: Logger,
+  origin?: string,
 ): void {
   // The Telegram runner handles updates concurrently. Avoid competing receipt sends
   // and edits in one chat; durable bindings remain the authority across restarts.
@@ -352,7 +380,9 @@ export function registerThreeProjectCallbacks(
         if (publicationId === undefined) {
           const publication = await context.api.sendMessage(
             owner.chatId,
-            `作品已發布：\n${receipt.url}`,
+            receipt.canvasId
+              ? `作品已發布到原畫布。${origin ? `\n${threeSceneUrl(origin, receipt.canvasId)}` : ""}`
+              : `作品已發布：\n${receipt.url}`,
             {
               ...noLinkPreview,
               ...topicOptions(owner),

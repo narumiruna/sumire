@@ -2,80 +2,104 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { request } from "node:http"
 import type { AddressInfo } from "node:net"
 import path from "node:path"
-import type { Transformer } from "grammy"
-import type { Message, Update } from "grammy/types"
+import { text } from "node:stream/consumers"
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context"
 import { afterEach, expect, it, vi } from "vitest"
 import { McpAdmin } from "../src/admin/mcp.js"
 import { ProviderAdmin } from "../src/admin/providers.js"
 import { createAdminServer } from "../src/admin/server.js"
-import { threeSceneToolNames } from "../src/agent/durable/three-scenes.js"
+import {
+  SceneBindingDoc,
+  SceneConversationDoc,
+  sceneStatusKey,
+  sceneTopicKey,
+} from "../src/agent/durable/state.js"
 import { ChatSessionRegistry, type SubmissionOptions } from "../src/agent/session-registry.js"
-import { SceneStore } from "../src/scenes/store.js"
+import { type SceneOwner, SceneStore } from "../src/scenes/store.js"
 import { createTelegramAgentBot } from "../src/telegram/bot.js"
+import { ThreeProjectStore } from "../src/three-projects/store.js"
+import { liveCanvasToolNames } from "../src/three-projects/types.js"
 import { TestAdminStore } from "./helpers/admin-store.js"
 import { createPiFixture } from "./helpers/pi-fixture.js"
 import { createTestSessionFactory } from "./helpers/session-factory.js"
 import { createTelegramBotInfo } from "./helpers/telegram-bot-info.js"
 import { telegramPayloadText } from "./helpers/telegram-payload.js"
+import { house } from "./helpers/three-scene.js"
 
 const origin = "https://scenes.example.test"
-const house = {
-  title: "House",
-  description: "A white house with a red gable roof.",
-  background: "#ccddee",
-  camera: { position: [5, 4, 6], target: [0, 1, 0] },
-  objects: [
-    { shape: "box", position: [0, 1, 0], size: [2, 2, 2], color: "#ffffff" },
-    { shape: "roof", position: [0, 2.5, 0], size: [2.2, 1, 2.2], color: "#cc0000" },
-  ],
-}
-const blueHouse = {
-  ...house,
-  description: "A white house with a blue gable roof.",
-  objects: house.objects.map((item) =>
-    item.shape === "roof" ? { ...item, color: "#0000ff" } : item,
-  ),
-}
+const group = { chatId: -100, userId: 7, topicId: 20 }
+const personal = { chatId: 123, userId: 123, topicId: null }
+const unpublish = "unpublish_three_scene"
+const retired = ["create_three_scene", "read_three_scene", "update_three_scene"]
+const allGrants = [...liveCanvasToolNames, ...retired]
 const cleanups: Array<() => Promise<void> | void> = []
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-async function setup() {
+function submission({ chatId, userId, topicId }: SceneOwner, reply?: number): SubmissionOptions {
+  const sceneActor = { userId, topicId, hasReply: reply !== undefined }
+  if (chatId > 0) return { sceneActor, replyToBotMessageId: reply }
+  return { sceneActor, routing: reply === undefined ? "main" : "reply", replyToMessageId: reply }
+}
+
+async function setup({
+  grants = [unpublish],
+  worker = false,
+  sender = false,
+  sceneStore = true,
+  publicOrigin = origin,
+} = {}) {
   const pi = await createPiFixture()
-  cleanups.push(() => pi.cleanup())
-  const control = new TestAdminStore(path.join(pi.root, "admin.sqlite"), new Set([-100, 123]), 7)
+  cleanups.push(pi.cleanup)
+  const control = new TestAdminStore(
+    path.join(pi.root, "admin.sqlite"),
+    new Set([-100, -200, 123]),
+    7,
+  )
   cleanups.push(() => control.close())
+  const mcp = new McpAdmin(control, pi.settings.botWorkdir)
+  cleanups.push(() => mcp.close())
   const sceneFile = path.join(pi.root, "artifacts", "scenes.sqlite")
   let now = 1_700_000_000_000
   let scenes = new SceneStore(sceneFile, () => now)
   cleanups.push(() => scenes.close())
   const admin = {
     ...pi.settings.admin,
-    origin,
+    origin: publicOrigin,
     host: "127.0.0.1",
     port: 0,
     assets: path.join(pi.root, "assets"),
   }
-  await mkdir(admin.assets)
-  await writeFile(
-    path.join(admin.assets, "three.html"),
-    "<!doctype html><main>Sumire 3D viewer</main>",
-  )
-  const policy = control.snapshot().policy
-  policy.tools = [...threeSceneToolNames]
+  const { policy, revision } = control.snapshot()
+  policy.tools = grants
   policy.models = ["openai/gpt-6.1-sol"]
   policy.model = "openai/gpt-6.1-sol"
-  control.save(policy, 1, "7")
-  control.applied(2, true)
+  control.save(policy, revision, "7")
+  control.applied(revision + 1, true)
+
+  const projects = worker
+    ? new ThreeProjectStore({
+        database: path.join(pi.root, "projects.sqlite"),
+        drafts: path.join(pi.root, "drafts"),
+        publicPath: path.join(pi.root, "public"),
+        baseDomain: "showcase.example",
+      })
+    : undefined
+  if (projects) cleanups.push(() => projects.close())
   const open = async () => {
-    const mcp = new McpAdmin(control, pi.settings.botWorkdir)
     const factory = await createTestSessionFactory(
       { ...pi.settings, admin },
       pi.logger,
       undefined,
       pi.modelRuntime,
-      { store: control, mcp, scenes },
+      {
+        store: control,
+        mcp,
+        scenes: sceneStore ? scenes : undefined,
+        sendCanvas: sender ? async () => 700 : undefined,
+        projects: projects && { store: projects, worker: { build: vi.fn(), preview: vi.fn() } },
+      },
     )
     const registry = new ChatSessionRegistry(
       factory.create,
@@ -86,82 +110,122 @@ async function setup() {
         replyTreeEnabled: true,
       },
     )
-    const http = createAdminServer(admin, {
-      store: control,
-      mcp,
-      scenes,
-      providers: new ProviderAdmin(pi.modelRuntime, control),
-      apply: async () => {},
-      tools: () => [...threeSceneToolNames],
-    })
-    await http.start()
-    return { registry, http }
+    return { registry, factory }
   }
   let services = await open()
+  let http: ReturnType<typeof createAdminServer> | undefined
   const stop = async () => {
     await services.registry.dispose()
-    await services.http.stop()
+    await http?.stop()
+    http = undefined
   }
   cleanups.push(stop)
-  const call = (resource: string, method = "GET", input?: unknown, signedIn = false) => {
-    const session = signedIn ? control.createSession("7") : undefined
-    return new Promise<{ status: number; body: string }>((resolve, reject) => {
+
+  // Only the public-link test needs an HTTP listener. Reopen it against the new store on restart.
+  const call = async (
+    resource: string,
+    visibility?: { status: string; expectedVisibilityRevision: number },
+  ) => {
+    if (!http) {
+      http = createAdminServer(admin, {
+        store: control,
+        mcp,
+        scenes,
+        providers: new ProviderAdmin(pi.modelRuntime, control),
+        apply: async () => {},
+        tools: () => services.factory.toolNames ?? [],
+      })
+      await http.start()
+    }
+    const port = (http.server.address() as AddressInfo).port
+    const session = visibility && control.createSession("7")
+    return new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
       const req = request(
         {
           host: "127.0.0.1",
-          port: (services.http.server.address() as AddressInfo).port,
+          port,
           path: resource,
-          method,
+          method: visibility ? "PUT" : "GET",
           headers: {
             host: new URL(origin).host,
-            ...(session
-              ? {
-                  cookie: `__Host-sumire-session=${session.value}`,
-                  origin,
-                  "x-csrf-token": session.csrf,
-                }
-              : {}),
-            ...(input === undefined ? {} : { "content-type": "application/json" }),
+            ...(session && {
+              cookie: `__Host-sumire-session=${session.value}`,
+              origin,
+              "x-csrf-token": session.csrf,
+              "content-type": "application/json",
+            }),
           },
         },
         (res) => {
-          const chunks: Buffer[] = []
-          res.on("data", (chunk) => chunks.push(Buffer.from(chunk)))
-          res.on("error", reject)
-          res.on("end", () =>
-            resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString() }),
-          )
+          void text(res).then((body) => resolve({ status: res.statusCode, body }), reject)
         },
       )
       req.on("error", reject)
-      req.end(input === undefined ? undefined : JSON.stringify(input))
+      req.end(JSON.stringify(visibility))
     })
   }
-  const lastOutput = () => {
-    const tool = pi.requests.at(-1)?.messages.findLast((message) => message.role === "tool")
-    return typeof tool?.content === "string" ? tool.content : JSON.stringify(tool?.content ?? "")
-  }
-  const tool = (name: string, args: unknown) => {
-    pi.enqueue(name, args, false)
-    pi.enqueueAnswer(({ messages }) => {
-      const output = messages.findLast((item) => item.role === "tool")?.content
-      const match = /https:\/\/scenes\.example\.test\/three\/[0-9a-f]{32}/.exec(
-        typeof output === "string" ? output : JSON.stringify(output ?? ""),
-      )
-      return match ? `Scene ready: ${match[0]}` : "The requested scene action did not succeed."
+
+  let sequence = 0
+  const turn = async (chatId: number, options: SubmissionOptions, prompt: string) => {
+    const sourceMessageId = ++sequence
+    const statusMessageId = 500 + sourceMessageId
+    const result = await services.registry.submit(chatId, prompt, {
+      ...options,
+      delivery: { sourceMessageId, statusMessageId, mode: "default" },
     })
+    if (result.kind !== "completed") throw new Error("Missing Telegram answer")
+    await services.registry.recordDelivery(chatId, result.checkpoint, [statusMessageId])
+    return statusMessageId
+  }
+  const toolOutput = () => {
+    const result = pi.requests.at(-1)?.messages.findLast((message) => message.role === "tool")
+    if (!result) throw new Error("Missing tool output")
+    return typeof result.content === "string" ? result.content : JSON.stringify(result.content)
   }
   return {
     pi,
+    admin,
     control,
     call,
-    tool,
-    lastOutput,
+    turn,
+    toolOutput,
+    sceneTools() {
+      return pi.requests[0]?.tools
+        .map((tool) => tool.function.name)
+        .filter((name) => name.endsWith("_three_scene") || name === "open_three_canvas")
+        .sort()
+    },
+    async withdraw(owner: SceneOwner, { url, reply }: { url?: string; reply?: number } = {}) {
+      pi.enqueue(unpublish, url === undefined ? {} : { url })
+      await turn(owner.chatId, submission(owner, reply), `Withdraw ${url ?? "this drawing"}`)
+      return toolOutput()
+    },
     get registry() {
       return services.registry
     },
     get scenes() {
       return scenes
+    },
+    // Seed the references left by older answers before the registry opens this chat.
+    async remember(owner: SceneOwner, bindings: [messageId: number, sceneId: string][]) {
+      const session = await services.factory.create(owner.chatId)
+      try {
+        const conversation = await session.harness.root(context)
+        await conversation.commit(async (tx) => {
+          const history = await tx.doc(
+            SceneConversationDoc,
+            conversation.id,
+            sceneTopicKey(owner.topicId),
+            null,
+          )
+          for (const [messageId, id] of bindings) {
+            history.sceneIds.push(id)
+            await tx.doc(SceneBindingDoc, sceneStatusKey(owner, messageId), id)
+          }
+        }, context)
+      } finally {
+        await session.dispose()
+      }
     },
     async restart() {
       await stop()
@@ -173,328 +237,176 @@ async function setup() {
   }
 }
 
-const chat = { id: -100, type: "supergroup", title: "Offline scenes" } satisfies Message["chat"]
-const botInfo = createTelegramBotInfo()
+it.each([
+  ["with live delivery", {}, ["open_three_canvas", unpublish]],
+  ["without Telegram canvas delivery", { sender: false }, [unpublish]],
+  ["without the scene store", { sceneStore: false }, []],
+  ["without HTTPS", { publicOrigin: "http://scenes.example.test" }, []],
+] as const)("keeps explicitly granted JSON tools out of Pi %s", async (_, overrides, expected) => {
+  const f = await setup({ grants: allGrants, worker: true, sender: true, ...overrides })
+  f.pi.enqueueAnswer("Checked available tools.")
+  await f.turn(group.chatId, submission(group), "Which drawing tools can I use?")
+  expect(f.sceneTools()).toEqual(expected)
+})
 
-function message(id: number, text: string, reply?: number): Update {
-  return {
-    update_id: id,
-    message: {
-      message_id: id,
-      date: 1_700_000_000,
-      text,
-      chat,
-      from: { id: 7, is_bot: false, first_name: "Creator" },
-      ...(reply === undefined
-        ? {}
-        : {
-            reply_to_message: {
-              message_id: reply,
-              date: 1_700_000_000,
-              chat,
-              from: botInfo,
-              text: "An existing scene",
-              reply_to_message: undefined,
-            },
-          }),
-    },
+it("serves an older drawing at its original link across restarts, Telegram withdrawal and admin restoration", async () => {
+  // An upgraded installation still has the old permissions but no project worker.
+  const f = await setup({ grants: allGrants, sender: true })
+  await mkdir(f.admin.assets)
+  await writeFile(
+    path.join(f.admin.assets, "three.html"),
+    "<!doctype html><main>Sumire 3D viewer</main>",
+  )
+  const { id } = f.scenes.create(group, house, "legacy-publication")
+  const resource = `/three/${id}`
+  const url = `${origin}${resource}`
+  const expectPublished = async () => {
+    expect(await f.call(resource)).toMatchObject({
+      status: 200,
+      body: expect.stringContaining("3D viewer"),
+    })
+    const data = await f.call(`${resource}/data`)
+    expect(data.status).toBe(200)
+    expect(JSON.parse(data.body)).toEqual(house)
   }
-}
+  await expectPublished()
+  await f.restart()
+  await f.registry.reset(group.chatId)
+  await expectPublished()
 
-it("publishes from real Telegram routing, updates the same link by reply, survives reset and restart, and restores publication", async () => {
-  const f = await setup()
-  const telegram = createTelegramAgentBot(
+  const { bot } = createTelegramAgentBot(
     { ...f.pi.settings, botToken: "offline-test-token" },
     f.registry,
     f.pi.logger,
-    {
-      control: f.control,
-      botInfo,
-    },
+    { control: f.control, botInfo: createTelegramBotInfo() },
   )
-  const delivered: Array<{ id: number; text: string }> = []
-  let messageId = 500
-  const transport: Transformer = async (_previous, _method, payload) => {
-    const data = payload as Record<string, unknown>
-    const id = typeof data.message_id === "number" ? data.message_id : messageId++
+  const chat = {
+    id: group.chatId,
+    type: "supergroup",
+    title: "Offline scenes",
+    is_forum: true,
+  } as const
+  const delivered: string[] = []
+  bot.api.config.use(async (_previous, _method, payload) => {
     const text = telegramPayloadText(payload) ?? ""
-    delivered.push({ id, text })
+    delivered.push(text)
     return {
       ok: true,
       result: {
-        message_id: id,
+        message_id: 500,
         chat,
         date: 1_700_000_000,
         text,
         rich_message: { blocks: [{ type: "paragraph", text }] },
       },
     } as never
-  }
-  telegram.bot.api.config.use(transport)
-  f.tool("create_three_scene", { scene: house })
-  await telegram.bot.handleUpdate(message(10, "@test_bot draw a 3D house"))
-  expect(f.lastOutput()).toContain("Anyone with the permanent URL")
-  const [record] = f.scenes.list({}).items
-  if (!record) throw new Error("Scene was not published")
-  const resource = `/three/${record.id}`
-  const first = delivered.findLast((item) => item.text.includes(`${origin}${resource}`))
-  expect(first).toBeDefined()
-  expect(await f.call(resource)).toMatchObject({
-    status: 200,
-    body: expect.stringContaining("3D viewer"),
   })
-  expect(JSON.parse((await f.call(`${resource}/data`)).body)).toEqual(house)
-
-  f.pi.enqueueAnswer("Which part should I change?")
-  await telegram.bot.handleUpdate(message(11, "Can we change the house?", first?.id))
-  const followUp = delivered.findLast((item) => item.text.includes("Which part"))
-  expect(followUp).toBeDefined()
-  f.pi.enqueueAnswer("What color should the roof be?")
-  await telegram.bot.handleUpdate(message(12, "The roof", followUp?.id))
-  const tail = delivered.findLast((item) => item.text.includes("What color"))
-  expect(tail).toBeDefined()
-  f.pi.enqueue("read_three_scene", {}, false)
-  f.tool("update_three_scene", { scene: blueHouse, expectedRevision: 1 })
-  await telegram.bot.handleUpdate(message(13, "Make the roof blue", tail?.id))
-  expect(f.lastOutput()).toContain(`${origin}${resource}`)
-  expect(JSON.parse((await f.call(`${resource}/data`)).body)).toEqual(blueHouse)
-  expect(f.scenes.list({}).items).toHaveLength(1)
-
+  f.pi.enqueue(unpublish, { url }, false)
+  f.pi.enqueueAnswer("The house is no longer public.")
+  await bot.handleUpdate({
+    update_id: 40,
+    message: {
+      message_id: 40,
+      date: 1_700_000_000,
+      chat,
+      from: { id: group.userId, is_bot: false, first_name: "Creator" },
+      is_topic_message: true,
+      message_thread_id: group.topicId,
+      text: `@test_bot withdraw ${url}`,
+    },
+  })
+  expect(f.sceneTools()).toEqual([unpublish])
+  expect(f.toolOutput()).toContain(url)
+  expect(delivered).toContain("The house is no longer public.")
+  expect((await f.call(resource)).status).toBe(404)
+  expect((await f.call(`${resource}/data`)).status).toBe(404)
   await f.restart()
-  await f.registry.reset(-100)
-  expect(JSON.parse((await f.call(`${resource}/data`)).body)).toEqual(blueHouse)
-  const visibility = `/api/three-scenes/${record.id}/visibility`
-  const hidden = await f.call(
-    visibility,
-    "PUT",
-    { status: "unpublished", expectedVisibilityRevision: 1 },
-    true,
-  )
-  expect(hidden.status).toBe(200)
-  expect(await f.call(resource)).toMatchObject({ status: 404 })
-  expect(await f.call(`${resource}/data`)).toMatchObject({ status: 404 })
-  const restored = await f.call(
-    visibility,
-    "PUT",
-    { status: "published", expectedVisibilityRevision: 2 },
-    true,
-  )
+  expect((await f.call(resource)).status).toBe(404)
+  const restored = await f.call(`/api/three-scenes/${id}/visibility`, {
+    status: "published",
+    expectedVisibilityRevision: 2,
+  })
   expect(restored.status).toBe(200)
-  expect(JSON.parse(restored.body).url).toBe(`${origin}${resource}`)
-  expect(JSON.parse((await f.call(`${resource}/data`)).body)).toEqual(blueHouse)
+  expect(JSON.parse(restored.body)).toMatchObject({ url, status: "published" })
+  await expectPublished()
 })
 
-it("pages large scenes, patches original indices and returns complete reads beyond 68 KiB", async () => {
+it("requires an admitted creator in the original chat and topic even with the exact link", async () => {
   const f = await setup()
-  const owner = { chatId: 123, userId: 123, topicId: null }
-  let sourceMessageId = 0
-  const turn = async (tool: string, args: unknown) => {
-    f.tool(tool, args)
-    await f.registry.submit(123, "Edit this scene", {
-      sceneActor: { userId: owner.userId, topicId: null, hasReply: false },
-      delivery: {
-        sourceMessageId: ++sourceMessageId,
-        statusMessageId: 500 + sourceMessageId,
-        mode: "default",
-      },
-    })
-    return f.lastOutput()
-  }
-  const details = (output: string) => JSON.parse(output.split("\n")[0] ?? "")
-  const { id } = details(await turn("create_three_scene", { scene: house }))
-  const objects = Array.from({ length: 1000 }, (_, i) => ({
-    ...house.objects[0],
-    position: [i, 1, 0],
-  }))
-  f.scenes.update(owner, id, 1, { ...house, objects }, "large")
-  const first = details(await turn("read_three_scene", {}))
-  expect(first).toMatchObject({ id, revision: 2, objectCount: 1000, offset: 0, nextOffset: 64 })
-  expect(first.scene.objects).toEqual(objects.slice(0, 64))
-  const page = details(await turn("read_three_scene", { offset: first.nextOffset, limit: 2 }))
-  expect(page).toMatchObject({
-    offset: 64,
-    nextOffset: 66,
-    scene: { objects: objects.slice(64, 66) },
-  })
-  const patch = {
-    background: "#aabbcc",
-    editObjects: [{ index: 65, set: { color: "#112233" } }],
-    removeObjects: [0],
-    addObjects: [house.objects[1]],
-  }
-  for (const args of [{ expectedRevision: 2 }, { expectedRevision: 2, scene: house, patch }]) {
-    expect(await turn("update_three_scene", args)).toContain("Invalid scene tool arguments")
-  }
-  const updated = details(await turn("update_three_scene", { expectedRevision: 2, patch }))
-  expect(updated).toMatchObject({ id, revision: 3, objectCount: 1000 })
-  expect(updated).not.toHaveProperty("scene")
-  expect(await turn("update_three_scene", { expectedRevision: 2, patch })).toContain(
-    "scene changed",
-  )
-  const metadata = details(await turn("read_three_scene", { limit: 0 }))
-  expect(metadata).toMatchObject({
-    revision: 3,
-    objectCount: 1000,
-    scene: { objects: [], background: "#aabbcc" },
-  })
-  const full = await turn("read_three_scene", { limit: 2048 })
-  expect(Buffer.byteLength(full)).toBeGreaterThan(68 * 1024)
-  expect(full).toContain("Anyone with the permanent URL")
-  const latest = details(full)
-  expect(latest).not.toHaveProperty("nextOffset")
-  expect(latest.scene).toEqual(f.scenes.readPublic(id))
-  expect(latest.scene.objects[64]).toEqual({ ...objects[65], color: "#112233" })
-  expect(latest.scene.objects.at(-1)).toEqual(house.objects[1])
-})
-
-it("binds only authorized forks or a single private scene; fails closed without an admitted actor", async () => {
-  const f = await setup()
-  let sequence = 0
-  const turn = async (
-    chatId: number,
-    tool: string,
-    args: unknown,
-    options: SubmissionOptions,
-    expected: string,
-  ) => {
-    const messageId = ++sequence
-    f.tool(tool, args)
-    const result = await f.registry.submit(chatId, "Offline scene request", {
-      delivery: { sourceMessageId: messageId, statusMessageId: 500 + messageId, mode: "default" },
-      ...options,
-    })
-    expect(f.lastOutput()).toContain(expected)
-    if ("checkpoint" in result)
-      await f.registry.recordDelivery(chatId, result.checkpoint, [500 + messageId])
-    return 500 + messageId
-  }
-  const actor = { userId: 7, topicId: 20, hasReply: false }
-  await turn(
-    -100,
-    "create_three_scene",
-    { scene: house },
-    { routing: "main" },
-    "attributable Telegram request",
-  )
-  const group = await turn(
-    -100,
-    "create_three_scene",
-    { scene: house },
-    { routing: "main", sceneActor: actor },
-    "Anyone with the permanent URL",
-  )
-  const [groupScene] = f.scenes.list({}).items
-  if (!groupScene) throw new Error("Group scene missing")
-  const reply = { routing: "reply" as const, replyToMessageId: group }
-  for (const denied of [
-    { ...actor, userId: 8 },
-    { ...actor, topicId: 21 },
+  const { id } = f.scenes.create(group, house, "group")
+  const url = `${origin}/three/${id}`
+  f.pi.enqueue(unpublish, { url })
+  await f.turn(group.chatId, { routing: "main" }, `Withdraw ${url}`)
+  const denied = f.toolOutput()
+  expect(denied).not.toContain(id)
+  for (const actor of [
+    { ...group, userId: 8 },
+    { ...group, chatId: -200 },
+    { ...group, topicId: 21 },
+    { ...group, topicId: null },
   ]) {
-    await turn(
-      -100,
-      "update_three_scene",
-      { scene: blueHouse, expectedRevision: 1 },
-      { ...reply, sceneActor: denied },
-      "Reply to the intended",
-    )
+    expect(await f.withdraw(actor, { url })).toBe(denied)
   }
-  await turn(
-    -100,
-    "read_three_scene",
-    {},
-    { ...reply, replyToMessageId: 99_999, sceneActor: actor },
-    "Reply to the intended",
-  )
-  const branch = { ...reply, sceneActor: { ...actor, hasReply: true } }
-  const alternate = await turn(
-    -100,
-    "create_three_scene",
-    { scene: blueHouse },
-    branch,
-    "Anyone with the permanent URL",
-  )
-  await turn(
-    -100,
-    "read_three_scene",
-    {},
-    { ...branch, replyToMessageId: alternate },
-    "blue gable roof",
-  )
-  await turn(-100, "read_three_scene", {}, branch, "red gable roof")
-
-  f.pi.enqueue("read_three_scene", {}, false)
-  const ambiguous = await turn(
-    -100,
-    "create_three_scene",
-    { scene: blueHouse },
-    branch,
-    "Anyone with the permanent URL",
-  )
-  await turn(
-    -100,
-    "read_three_scene",
-    {},
-    { ...branch, replyToMessageId: ambiguous },
-    "Reply to the intended",
-  )
-  const privateActor = { userId: 123, topicId: null, hasReply: false }
-  const privateOptions = { sceneActor: privateActor }
-  await turn(
-    123,
-    "create_three_scene",
-    { scene: house },
-    privateOptions,
-    "Anyone with the permanent URL",
-  )
-  await turn(123, "read_three_scene", {}, privateOptions, "red gable roof")
-  await turn(
-    123,
-    "create_three_scene",
-    { scene: { ...house, title: "Another house" } },
-    privateOptions,
-    "Anyone with the permanent URL",
-  )
-  await turn(123, "read_three_scene", {}, privateOptions, "Reply to the intended")
-  await turn(
-    123,
-    "unpublish_three_scene",
-    { url: `${origin}/three/${groupScene.id}` },
-    privateOptions,
-    "Reply to the intended",
-  )
-  const scope = { userId: 7, chatId: -100, topicId: 20 }
-  expect(f.scenes.readOwned(scope, groupScene.id)?.revision).toBe(1)
-  expect(f.scenes.readOwned(scope, groupScene.id)?.status).toBe("published")
-  await f.registry.reset(-100)
-  await turn(
-    -100,
-    "unpublish_three_scene",
-    { url: `${origin}/three/${groupScene.id}` },
-    { routing: "main", sceneActor: actor },
-    "This scene is not public",
-  )
-  expect(f.scenes.readOwned(scope, groupScene.id)?.status).toBe("unpublished")
+  expect(f.scenes.readPublic(id)).toEqual(house)
+  expect(await f.withdraw(group, { url })).toContain(url)
+  expect(f.scenes.readOwned(group, id)).toMatchObject({ status: "unpublished", spec: house })
 })
 
-it("keeps the scene on an interrupted progress reply without resuming work under a new policy", async () => {
+it("never falls back to the sole private drawing for an unresolved reply or a noncanonical URL", async () => {
   const f = await setup()
-  const submit = (id: number, reply?: number, userId = 7, topicId = 20) =>
-    f.registry.submit(-100, `Scene request ${id}`, {
-      routing: reply ? "reply" : "main",
-      replyToMessageId: reply,
-      sceneActor: { userId, topicId, hasReply: reply !== undefined },
-      delivery: { sourceMessageId: id, statusMessageId: 500 + id, mode: "default" },
-    })
-  f.tool("create_three_scene", { scene: house })
-  const original = await submit(1)
-  if (original.kind !== "completed") throw new Error("Scene missing")
-  await f.registry.recordDelivery(-100, original.checkpoint, [501])
-  const [saved] = f.scenes.list({}).items
-  if (!saved) throw new Error("Scene was not saved")
+  const { id } = f.scenes.create(personal, house, "personal")
+  await f.remember(personal, [[41, id]])
+  await f.withdraw(personal, { reply: 999 })
+  const url = `${origin}/three/${id}`
+  for (const invalid of [
+    "",
+    `/three/${id}`,
+    `https://elsewhere.example.test/three/${id}`,
+    `${origin}/ignored/../three/${id}`,
+    `${url}?share=1`,
+    `${url}#fragment`,
+    `${url}/data`,
+  ]) {
+    await f.withdraw(personal, { url: invalid })
+    expect(f.scenes.readPublic(id), invalid).toEqual(house)
+  }
+  await f.withdraw(personal)
+  expect(f.scenes.readPublic(id)).toBeUndefined()
+})
 
+it("does not guess between private drawings; a bound reply or an exact URL selects only its target", async () => {
+  const f = await setup()
+  const first = f.scenes.create(personal, house, "first")
+  const second = f.scenes.create(personal, { ...house, title: "Another house" }, "second")
+  await f.remember(personal, [
+    [41, first.id],
+    [42, second.id],
+  ])
+  await f.withdraw(personal)
+  expect(f.scenes.readPublic(first.id)).toEqual(house)
+  expect(f.scenes.readPublic(second.id)).toEqual(second.spec)
+  await f.withdraw(personal, { reply: 42 })
+  expect(f.scenes.readPublic(first.id)).toEqual(house)
+  expect(f.scenes.readPublic(second.id)).toBeUndefined()
+  await f.withdraw(personal, { url: `${origin}/three/${first.id}` })
+  expect(f.scenes.readPublic(first.id)).toBeUndefined()
+})
+
+it("keeps an interrupted reply's drawing without resuming work after a policy change and forgets it on reset", async () => {
+  const f = await setup()
+  const { id } = f.scenes.create(group, house, "group")
+  await f.remember(group, [[41, id]])
+  await f.withdraw(group)
+  await f.withdraw(group, { reply: 999 })
   const release = f.pi.pauseNextRequest()
   const before = f.pi.requests.length
-  const interrupted = submit(2, 501).catch(() => undefined)
+  const progress = 900
+  const interrupted = f.registry
+    .submit(group.chatId, "Discuss this drawing", {
+      ...submission(group, 41),
+      delivery: { mode: "default", sourceMessageId: 50, statusMessageId: progress },
+    })
+    .catch(() => undefined)
   try {
     await vi.waitFor(() => expect(f.pi.requests).toHaveLength(before + 1))
     await f.registry.dispose()
@@ -508,75 +420,61 @@ it("keeps the scene on an interrupted progress reply without resuming work under
   f.control.applied(revision + 1, true)
   await f.restart()
   const deliver = vi.fn(async () => true)
-  await f.registry.recover([-100], deliver)
+  await f.registry.recover([group.chatId], deliver)
   expect(f.pi.requests).toHaveLength(before + 1)
   expect(deliver).not.toHaveBeenCalled()
 
-  for (const [id, user, topic] of [
-    [3, 8, 20],
-    [4, 7, 21],
-  ] as const) {
-    f.tool("read_three_scene", {})
-    await submit(id, 502, user, topic)
-    expect(f.lastOutput()).toContain("Reply to the intended")
-  }
-  f.pi.enqueueAnswer("Ready to continue.")
-  const tail = await submit(5, 502)
-  if (tail.kind !== "completed") throw new Error("Follow-up missing")
-  await f.registry.recordDelivery(-100, tail.checkpoint, [505])
+  await f.withdraw({ ...group, userId: 8 }, { reply: progress })
+  await f.withdraw({ ...group, topicId: 21 }, { reply: progress })
+  expect(f.scenes.readPublic(id)).toEqual(house)
+  f.pi.enqueueAnswer("This is the original house.")
+  const followUp = await f.turn(group.chatId, submission(group, progress), "Which drawing is this?")
   await f.restart()
-  f.tool("update_three_scene", { expectedRevision: 1, scene: blueHouse })
-  await submit(6, 505)
-  expect(f.lastOutput()).toContain(saved.id)
-  expect(f.scenes.readOwned({ userId: 7, chatId: -100, topicId: 20 }, saved.id)?.spec).toEqual(
-    blueHouse,
-  )
+  await f.withdraw(group, { reply: followUp })
+  expect(f.scenes.readPublic(id)).toBeUndefined()
   expect(deliver).not.toHaveBeenCalled()
-  await f.registry.reset(-100)
-  f.tool("read_three_scene", {})
-  await submit(7, 502)
-  expect(f.lastOutput()).toContain("Reply to the intended")
+  f.scenes.setVisibility(id, { status: "published", expectedVisibilityRevision: 2 })
+  await f.registry.reset(group.chatId)
+  await f.withdraw(group, { reply: progress })
+  await f.withdraw(group, { reply: followUp })
+  expect(f.scenes.readPublic(id)).toEqual(house)
 })
 
-it("keeps one publication through a repeated create and recovery of an unacknowledged answer", async () => {
+it("recovers the unacknowledged withdrawal answer without replaying it over a later restoration", async () => {
   const f = await setup()
-  const actor = { userId: 7, topicId: 20, hasReply: false }
-  f.pi.enqueue("create_three_scene", { scene: house }, false)
-  f.tool("create_three_scene", { scene: blueHouse })
-  const first = await f.registry.submit(-100, "Draw a 3D house", {
-    delivery: { mode: "default", sourceMessageId: 1, statusMessageId: 501 },
-    routing: "main",
-    sceneActor: actor,
+  const { id } = f.scenes.create(group, house, "original")
+  const url = `${origin}/three/${id}`
+  const delivery = { mode: "default", sourceMessageId: 1, statusMessageId: 501 } as const
+  const withdraw = vi.spyOn(f.scenes, "unpublish")
+  const answer = "Withdrawal confirmed."
+  f.pi.enqueue(unpublish, { url }, false)
+  f.pi.enqueueAnswer(answer)
+  const result = await f.registry.submit(group.chatId, `Withdraw ${url}`, {
+    ...submission(group),
+    delivery,
   })
-  const [saved] = f.scenes.list({}).items
-  if (!saved) throw new Error("Scene was not committed")
-  const scope = { userId: 7, chatId: -100, topicId: 20 }
-  expect(f.scenes.list({}).items).toHaveLength(1)
-  expect(f.scenes.readOwned(scope, saved.id)?.spec).toEqual(house)
-  expect(first).toMatchObject({ kind: "completed", text: expect.stringContaining(saved.id) })
+  expect(result).toMatchObject({ kind: "completed", text: answer })
+  expect(f.scenes.readPublic(id)).toBeUndefined()
+  f.scenes.setVisibility(id, { status: "published", expectedVisibilityRevision: 2 })
 
-  // No Telegram acknowledgement was committed. Reopening must deliver the saved answer, not run create again.
+  // Telegram did not acknowledge the answer. Only delivery should run again.
   const requestsBefore = f.pi.requests.length
   await f.restart()
   const delivered = vi.fn(async () => true)
-  await f.registry.recover([-100], delivered)
+  await f.registry.recover([group.chatId], delivered)
   await vi.waitFor(() => expect(delivered).toHaveBeenCalledOnce())
   expect(delivered).toHaveBeenCalledWith(
-    -100,
-    expect.objectContaining({ text: expect.stringContaining(saved.id) }),
-    expect.objectContaining({ statusMessageId: 501 }),
+    group.chatId,
+    expect.objectContaining({ text: answer }),
+    delivery,
     expect.objectContaining({ entryId: expect.any(String) }),
     expect.any(Function),
   )
   expect(f.pi.requests).toHaveLength(requestsBefore)
-  expect(f.scenes.list({}).items).toHaveLength(1)
 
-  f.tool("update_three_scene", { expectedRevision: 1, scene: blueHouse })
-  await f.registry.submit(-100, "Make the roof blue", {
-    routing: "reply",
-    replyToMessageId: 501,
-    sceneActor: { ...actor, hasReply: true },
-    delivery: { mode: "default", sourceMessageId: 2, statusMessageId: 502 },
-  })
-  expect(f.scenes.readOwned(scope, saved.id)).toMatchObject({ revision: 2, spec: blueHouse })
+  // Even an explicit retry of the original store invocation must honor the restoration.
+  const invocation = withdraw.mock.calls[0]
+  if (!invocation) throw new Error("Missing withdrawal")
+  expect(f.scenes.unpublish(...invocation)).toMatchObject({ id, status: "published" })
+  expect(f.scenes.readPublic(id)).toEqual(house)
 })

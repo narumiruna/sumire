@@ -2,14 +2,9 @@ import { type ThreeSceneSpec, threeSceneSpecSchema } from "@narumitw/sumire-cont
 
 const pollInterval = 2_000
 
-interface Release {
-  url: string
-  revision: number
-}
-
 interface Viewer {
   display(scene: ThreeSceneSpec, waiting: boolean): void
-  setProject(project?: Release): void
+  setProject(projectRevision?: number): void
   setInterrupted(interrupted: boolean): void
   setActive(active: boolean): void
   unavailable(): void
@@ -17,29 +12,13 @@ interface Viewer {
   dispose(): void
 }
 
-export function publishedProject(value: unknown, hostname: string) {
-  if (typeof value !== "string") return
-  try {
-    const url = new URL(value)
-    const id = url.hostname.split(".")[0]
-    if (!id || !/^[a-f0-9]{32}$/.test(id)) return
-    // Only the canonical, isolated HTTPS root, never a path, credential or alternate port.
-    if (value === `https://${id}.${hostname}/`) return value
-  } catch {
-    return
-  }
-}
-
-function publishedRelease(url: unknown, revision: unknown): Release | undefined {
-  const root = publishedProject(url, window.location.hostname)
-  if (root && typeof revision === "number" && Number.isSafeInteger(revision) && revision > 0)
-    return { url: root, revision }
-}
-
 function revisionNumber(value: unknown) {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)
-    throw new Error("Invalid scene revision")
-  return value
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return value
+}
+
+function headerRevision(value: string | null) {
+  const revision = Number(value)
+  if (value === String(revision)) return revisionNumber(revision)
 }
 
 export function watchScene(path: string, viewer: Viewer) {
@@ -72,6 +51,7 @@ export function watchScene(path: string, viewer: Viewer) {
     const response = await fetch(`${path}/${endpoint}`, {
       mode: "same-origin",
       credentials: "omit",
+      referrerPolicy: "no-referrer",
       cache: "no-store",
       redirect: "error",
       signal,
@@ -87,17 +67,17 @@ export function watchScene(path: string, viewer: Viewer) {
   }
 
   async function sync(signal: AbortSignal) {
-    let project: Release | undefined
+    let projectRevision: number | undefined
     if (displayed) {
       const response = await read("live", signal)
       if (!response) return
       const state = await response.json()
       signal.throwIfAborted()
       const revision = revisionNumber(state.revision)
-      if (revision < latest) throw new Error("Stale scene status")
+      if (!revision || revision < latest) throw new Error("Invalid or stale scene status")
       latest = revision
-      project = publishedRelease(state.projectUrl, state.projectRevision)
-      if (!project) viewer.setProject()
+      projectRevision = revisionNumber(state.projectRevision)
+      if (!projectRevision && displayed < latest) viewer.setProject()
     }
     if (!displayed || displayed < latest) {
       const response = await read("data", signal)
@@ -105,15 +85,10 @@ export function watchScene(path: string, viewer: Viewer) {
       signal.throwIfAborted()
       if (response.headers.get("X-Sumire-Live") === "1") {
         live = true
-        const header = response.headers.get("X-Sumire-Revision")
-        const revision = revisionNumber(Number(header))
-        if (header !== String(revision) || revision < latest) throw new Error("Stale scene data")
+        const revision = headerRevision(response.headers.get("X-Sumire-Revision"))
+        if (!revision || revision < latest) throw new Error("Invalid or stale scene data")
         // Use the release observed with this payload, even if a previous poll saw another.
-        const version = response.headers.get("X-Sumire-Project-Revision")
-        project =
-          version === String(Number(version))
-            ? publishedRelease(response.headers.get("X-Sumire-Project"), Number(version))
-            : undefined
+        projectRevision = headerRevision(response.headers.get("X-Sumire-Project-Revision"))
         latest = revision
       } else if (live) {
         throw new Error("Missing live scene headers")
@@ -121,10 +96,10 @@ export function watchScene(path: string, viewer: Viewer) {
       const data = await response.json()
       signal.throwIfAborted()
       const scene = threeSceneSpecSchema.parse(data)
-      viewer.setProject(project)
+      viewer.setProject(projectRevision)
       viewer.display(scene, latest === 1 && scene.objects.length === 0)
       displayed = latest
-    } else viewer.setProject(project)
+    } else viewer.setProject(projectRevision)
     viewer.setInterrupted(false)
   }
 

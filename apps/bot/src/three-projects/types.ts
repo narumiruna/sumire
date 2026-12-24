@@ -1,4 +1,11 @@
 export const threeProjectToolName = "build_three_project"
+export const openCanvasToolName = "open_three_canvas"
+export const unpublishSceneToolName = "unpublish_three_scene"
+export const liveCanvasToolNames = [
+  openCanvasToolName,
+  threeProjectToolName,
+  unpublishSceneToolName,
+] as const
 export const threeProjectPublicPath = "/var/lib/sumire-three-projects"
 
 type ProjectActor = {
@@ -19,15 +26,18 @@ export function validProjectOwner({ userId, chatId, topicId }: ProjectOwner): bo
 }
 
 export type ProjectAdmission = ProjectActor & {
+  // Absent from requests admitted under the old preview-only contract.
+  liveCanvas?: true
   replyToBotMessageId?: number
   checkpoint?: string
   projectId?: string
 }
 
-export type ProjectPreviewReceipt = ProjectActor & {
-  id: string
-  projectId: string
-}
+// Keep the existing outbox field so old previews retain their original delivery contract.
+export type ProjectPreviewReceipt = ProjectActor & { projectId: string } & (
+    | { id: string }
+    | { published: { canvasId: string; revision: number } }
+  )
 
 export interface ProjectTarget {
   projectId: string

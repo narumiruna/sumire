@@ -626,7 +626,9 @@ export class ChatSessionRegistry {
         (answer.media?.length
           ? ""
           : answer.projectPreview
-            ? "Three.js 預覽已完成。"
+            ? "published" in answer.projectPreview
+              ? "作品已發布到原畫布。"
+              : "Three.js 預覽已完成。"
             : NO_RESPONSE_TEXT),
       ...(answer.projectPreview ? { projectPreview: answer.projectPreview } : {}),
       ...(answer.settlement ? { settlement: answer.settlement } : {}),
