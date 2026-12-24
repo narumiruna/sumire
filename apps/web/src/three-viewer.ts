@@ -398,38 +398,81 @@ function loadScene() {
   project.textContent = "Open full project"
   project.target = "_blank"
   project.rel = "noopener noreferrer"
+  const controls = element("project-controls")
+  const toggle = element<HTMLButtonElement>("toggle-project")
+  const frame = document.createElement("iframe")
+  frame.title = "Published Three.js project"
+  frame.referrerPolicy = "no-referrer"
+  // Relative module/asset requests need the project's own origin, never the viewer origin.
+  frame.sandbox.add("allow-scripts", "allow-same-origin")
+  let source: string | undefined
+  let preferDrawing = false
+  let active = true
   const interrupted = element("updates-paused")
   const title = element("scene-title")
   const description = element("scene-description")
   let view: ReturnType<typeof renderScene> | undefined
+  // Do not allocate a second WebGL renderer just to keep a fallback drawing hidden.
+  let pending: ThreeSceneSpec | undefined
+  const showDrawing = () => {
+    if (!active || frame.isConnected || !pending) return
+    const data = pending
+    pending = undefined
+    if (view) view.replace(data)
+    else {
+      const context = getWebGL2Context()
+      if (context) view = renderScene(data, context)
+      else showMessage("The 3D view needs WebGL 2, which is unavailable in this browser.")
+    }
+  }
+  const showProject = () => {
+    const url = preferDrawing ? undefined : source
+    if (url) {
+      hideInfo()
+      if (frame.src !== url) frame.src = url
+      if (!frame.isConnected) viewport.after(frame)
+    } else {
+      frame.remove()
+    }
+    viewport.inert = Boolean(url)
+    toggle.textContent = url ? "Show drawing" : "Show project"
+    view?.setActive(active && !url)
+    showDrawing()
+  }
+  toggle.addEventListener("click", () => {
+    preferDrawing = !preferDrawing
+    showProject()
+  })
   showMessage("Loading scene…")
   watchScene(scenePath, {
     display(data) {
-      if (view) view.replace(data)
-      else {
-        const context = getWebGL2Context()
-        if (context) view = renderScene(data, context)
-        else showMessage("The 3D view needs WebGL 2, which is unavailable in this browser.")
-      }
+      pending = data
+      showDrawing()
       document.title = `${data.title} | Sumire`
       title.textContent = data.title
       description.textContent = data.description
       description.hidden = !data.description
     },
-    setProject(url) {
-      if (url) {
-        project.href = url
-        if (!project.isConnected) interrupted.after(project)
+    setProject(release) {
+      const next = release && `${release.url}v/${release.revision}/canvas.html`
+      if (source === next) return showDrawing()
+      source = next
+      controls.hidden = !release
+      if (release) {
+        project.href = release.url
+        controls.append(project)
       } else {
         project.remove()
         project.removeAttribute("href")
       }
+      showProject()
     },
     setInterrupted(paused) {
       interrupted.hidden = !paused
     },
-    setActive(active) {
-      view?.setActive(active)
+    setActive(enabled) {
+      active = enabled
+      view?.setActive(active && !frame.isConnected)
     },
     unavailable() {
       document.title = "3D scene | Sumire"
@@ -444,6 +487,7 @@ function loadScene() {
       showMessage("Could not load this scene. Reload the page to try again.")
     },
     dispose() {
+      pending = undefined
       view?.dispose()
       view = undefined
     },

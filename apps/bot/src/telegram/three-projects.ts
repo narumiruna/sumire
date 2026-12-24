@@ -23,7 +23,8 @@ type CallbackStore = Pick<ThreeProjectStore, "confirm" | "bindPublication" | "wi
 type Action = "confirm" | "withdraw"
 const callbackPattern = /^three:(confirm|withdraw):([A-Za-z0-9_-]+)$/u
 const noLinkPreview = { link_preview_options: { is_disabled: true } } as const
-const disclosure = "確認發布後，作品與所有隨包提供的素材都會公開，任何人都可以存取。"
+const disclosure =
+  "確認發布後，作品與所有隨包提供的素材都會公開，任何人都可以存取。若有公開畫布，畫布會直接執行這個版本。"
 
 export function projectOwner(
   message: Message,

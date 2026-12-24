@@ -17,16 +17,56 @@ export function sendFiles(stream: Writable, code: number, files: ProjectFile[]) 
   stream.end()
 }
 
+function decodeHeader(header: string, role: WorkerRole, limit: number) {
+  const invalid = new ThreeProjectWorkerError("unavailable")
+  let value: unknown
+  try {
+    value = JSON.parse(header)
+  } catch {
+    throw invalid
+  }
+  if (!Array.isArray(value) || value.length !== 2) throw invalid
+  const [code, entries] = value
+  checkExit(role, code)
+  if (!Array.isArray(entries) || entries.length > limits.files) throw invalid
+  let size = 0
+  for (const entry of entries) {
+    if (!Array.isArray(entry) || entry.length !== 2) throw invalid
+    const [path, length] = entry
+    if (
+      typeof path !== "string" ||
+      path.length > maxPath ||
+      !path.split("/").every((part) => segment.test(part)) ||
+      !Number.isSafeInteger(length) ||
+      length < 0
+    )
+      throw invalid
+    size += length
+    if (size > limit) throw new ThreeProjectWorkerError("limit")
+  }
+  // Allocate only after checking the complete header. Fill one backing buffer
+  // directly from the socket instead of retaining chunks and concatenating.
+  const payload = Buffer.alloc(size)
+  let offset = 0
+  const files = entries.map(([path, length]) => {
+    const bytes = payload.subarray(offset, offset + length)
+    offset += length
+    return { path, bytes }
+  })
+  return { files, payload }
+}
+
 export async function receiveFiles(
   stream: AsyncIterable<Buffer>,
   role: WorkerRole,
   limit: number,
   progress?: Writable,
 ): Promise<ProjectFile[]> {
-  const chunks: Buffer[] = []
+  const header = Buffer.alloc(maxHeader)
   let progressBytes = 0
-  let size = 0
   let started = false
+  let offset = 0
+  let packet: ReturnType<typeof decodeHeader> | undefined
   for await (let chunk of stream) {
     if (!started) {
       const split = chunk.indexOf(0)
@@ -39,44 +79,22 @@ export async function receiveFiles(
       started = true
       chunk = chunk.subarray(split + 1)
     }
-    size += chunk.length
-    if (size > maxHeader + limit) throw new ThreeProjectWorkerError("limit")
-    chunks.push(chunk)
+    if (!packet) {
+      const end = chunk.indexOf(10)
+      const length = end < 0 ? chunk.length : end
+      if (offset + length >= maxHeader) throw new ThreeProjectWorkerError("limit")
+      offset += chunk.copy(header, offset, 0, length)
+      if (end < 0) continue
+      packet = decodeHeader(header.toString("utf8", 0, offset), role, limit)
+      offset = 0
+      chunk = chunk.subarray(end + 1)
+    }
+    if (offset + chunk.length > packet.payload.length)
+      throw new ThreeProjectWorkerError("unavailable")
+    offset += chunk.copy(packet.payload, offset)
   }
-  const packet = Buffer.concat(chunks, size)
-  const end = packet.indexOf(10)
-  const invalid = new ThreeProjectWorkerError("unavailable")
-  if (end < 0 || end >= maxHeader) throw invalid
-  let header: unknown
-  try {
-    header = JSON.parse(packet.toString("utf8", 0, end))
-  } catch {
-    throw invalid
-  }
-  if (!Array.isArray(header) || header.length !== 2) throw invalid
-  const [code, entries] = header
-  checkExit(role, code)
-  if (!Array.isArray(entries) || entries.length > limits.files) throw invalid
-  let offset = end + 1
-  if (size - offset > limit) throw new ThreeProjectWorkerError("limit")
-  const files: ProjectFile[] = []
-  for (const entry of entries) {
-    if (!Array.isArray(entry) || entry.length !== 2) throw invalid
-    const [path, length] = entry
-    if (
-      typeof path !== "string" ||
-      path.length > maxPath ||
-      !path.split("/").every((part) => segment.test(part)) ||
-      !Number.isSafeInteger(length) ||
-      length < 0 ||
-      length > size - offset
-    )
-      throw invalid
-    files.push({ path, bytes: packet.subarray(offset, offset + length) })
-    offset += length
-  }
-  if (offset !== size) throw invalid
-  return files
+  if (!packet || offset !== packet.payload.length) throw new ThreeProjectWorkerError("unavailable")
+  return packet.files
 }
 
 export async function runNative(

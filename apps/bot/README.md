@@ -333,15 +333,15 @@ Configure an HTTPS `SUMIRE_ORIGIN` and approve `create_three_scene`, `read_three
 
 A failed update or `/cancel` leaves the last saved scene public. Withdrawal cannot recall downloaded copies and does not withdraw a separately published program. If Telegram does not acknowledge the link, Sumire does not resend it automatically or add your drawing. Check the original message before making a new request.
 
-Links have no automatic expiry. The scene and its visibility persist across restarts and `/reset`; `/reset` removes the conversation's editing context, not the published copy. Sumire validates scene data for its built-in viewer. The viewer does not run generated JavaScript or load external objects, textures, or scripts. It needs WebGL 2 to show the scene. Busy private steering and unattended work without an attributable active input cannot publish or mutate scenes.
+Links have no automatic expiry. The scene and its visibility persist across restarts and `/reset`; `/reset` removes the conversation's editing context, not the published copy. Sumire validates scene data for its built-in viewer. The drawing uses only validated geometry and materials. A confirmed [Three.js project](#publish-an-interactive-threejs-project) runs on the canvas in a separate, sandboxed origin. It needs WebGL 2 to show the scene. Busy private steering and unattended work without an attributable active input cannot publish or mutate scenes.
 
 ## Publish an interactive Three.js project
 
 With `BOT_VM_BACKEND=native`, run the `three-native` Compose profile for builds and previews. With `qemu`, the bot starts disposable guests instead. Both use the `three-projects` display profile for published programs. The separate JSON scene viewer needs neither profile.
 
-After [project publishing setup](../../docs/webui.md#threejs-project-publishing), ask Sumire in a private chat or mention it in an approved group. For example: “@your_bot build a Three.js solar system with a speed control.” If the four scene tools are enabled, the first public link shows a simplified scene, not the program or its source. The bot posts desktop and mobile program screenshots in that chat. Group members can see them. Only the creator can confirm publication, edit, or withdraw in the original chat and topic.
+After [project publishing setup](../../docs/webui.md#threejs-project-publishing), ask Sumire in a private chat or mention it in an approved group. For example: “@your_bot build a Three.js solar system with a speed control.” If the four scene tools are enabled, the public link shows the starter or the current drawing until the creator approves a build. An existing published build stays visible while the creator reviews an update. The bot posts desktop and mobile program screenshots in that chat. Group members can see them. Only the creator can confirm publication, edit, or withdraw in the original chat and topic.
 
-After the creator confirms publication, **Open full project** on the canvas links to the separate program site. Withdrawing the program removes that link but leaves the canvas public. If the initial build fails, reply to the failure in the original chat and topic to retry on the same canvas. Reply to the preview, publication notice, or a later bot answer in the same chain to request a change. Confirm the new preview to keep the same public URL. The group workspace is shared; the publication button uses the saved build, not the current workspace.
+After confirmation, the canvas runs the approved files from the project site. Use **Show drawing** to switch back or **Open full project** to open a separate tab. Withdrawing the project restores the drawing; withdrawing the canvas does not withdraw the project. If the initial build fails, reply to the failure in the original chat and topic to retry on the same canvas. Reply to the original public canvas to add a project or edit its existing one. You can also reply to the preview, publication notice, or a later bot answer in the same chain. Confirm the new preview to keep the same public URL. The group workspace is shared; the publication button uses the saved build, not the current workspace.
 
 ## Telegram message length and Morsel
 
@@ -710,6 +710,7 @@ The root [`.env.example`](../../.env.example) lists bot credentials and optional
 | `BOT_ADMIN_ID` | Administrator user ID for private `/admin` setup, WebUI access, and admin context. |
 | `BOT_VM_BACKEND` | `qemu` (local default) or `native` (GitHub Actions deployment default, trusted users only). [Rebuild and review permissions when switching](../../docs/gondolin-sandbox.md#vm-backend). |
 | `SUMIRE_ORIGIN` | Public HTTPS origin for the WebUI, scenes and optional Telegram webhook. Its hostname supplies the base domain for [Three.js projects](../../docs/webui.md#threejs-project-publishing). |
+| `THREE_PROJECT_MAX_MIB` | [Project capacity](../../docs/webui.md#project-capacity) per source tree and output tree, in MiB. Default: 128. Use the same integer (24–512) for all project services. |
 | `ENCRYPTION_KEY` | Host-only 32-byte encryption key as 64 hex characters; back up separately from state. |
 | `FIRECRAWL_API_KEY` | One-time legacy import source for the managed Firecrawl fallback and MCP credential. |
 | `OTTER_TOKEN` | Credential for the Otter expense skill. |
@@ -783,7 +784,26 @@ See [3D scene administration and public viewing](../../docs/webui.md#3d-scenes).
 The existing `create_three_scene`, `read_three_scene`, `update_three_scene`, and
 `unpublish_three_scene` tools retain the same publication, request attribution,
 owner/chat/topic isolation, revision checks, and visibility lifecycle. Create and
-update share the expanded contract; read returns the full extended scene.
+update share the same validation rules. `read_three_scene({})` returns the revision,
+object count, scene fields, and up to 64 objects. Follow `nextOffset` with
+`read_three_scene({offset: nextOffset})`. Restart if the revision changes.
+Use `limit: 0` for metadata or `limit: 2048` at offset zero for the whole drawing.
+
+For example, to recolor the first object without resending the rest, call
+`update_three_scene` with the current revision and a patch:
+
+```json
+{
+  "expectedRevision": 4,
+  "patch": { "editObjects": [{ "index": 0, "set": { "color": "#3366aa" } }] }
+}
+```
+
+`editObjects` and `removeObjects` use unique zero-based indices from the original
+revision. `addObjects` appends complete objects after removals. A patch can also
+set scene fields. Nested values replace the old value; `null` clears an optional
+field. The bot validates the final scene before committing it. Use `scene` instead
+of `patch` only for a complete replacement, never for a single page.
 
 Supported geometry now includes box, sphere, cylinder, roof, cone, capsule, plane,
 circle, ring, torus, torusKnot, tetrahedron, octahedron, icosahedron, dodecahedron,
@@ -811,16 +831,16 @@ Additional lights do not allocate shadow maps. Fully transparent objects do not
 cast shadows; partially transparent objects cast an opaque silhouette. Shared built-in geometry and renderer resources are cleaned
 up when leaving the page.
 
-Limits remain 128 objects and 32 KiB serialized UTF-8 per scene. Each custom mesh
+JSON drawings allow 2,048 objects and 2 MiB of serialized UTF-8 per scene. Each custom mesh
 has at most 2,048 vertices and 4,096 triangles; aggregate custom geometry is capped
 at 8,192 vertices and 16,384 triangles. The byte budget may be reached first.
 Built-in tessellation is fixed rather than caller-controlled. Both the server
 and viewer validate the contract before storage/render allocation.
 
-This is a bounded declarative authoring expansion, **not unrestricted three.js
-execution or a claim to expose every three.js API**. JavaScript, GLSL/TSL, arbitrary
-URLs, external textures, glTF/GLB imports, skeletal/morph animation, custom
-postprocessing, Blender execution, screenshots, and arbitrary project deployment
-are not added. Those require separate asset validation, resource budgets, sandbox
-or origin isolation, and preview/export capabilities. The strict public viewer
-CSP and absence of remote asset fetches are intentionally preserved.
+For image textures, GLB/glTF, custom GLSL shaders, animation clips or interactive
+render loops, edit the workspace files and call `build_three_project` instead of
+recreating the program as JSON. Put local assets in `public/` and load them with
+relative URLs. These projects use a [separate budget](../../packages/three-projects/README.md#project-budget)
+(`THREE_PROJECT_MAX_MIB`, default 128 MiB each for source and output). Only a
+confirmed build runs on a public canvas. The JSON renderer does not accept scripts
+or fetch assets.

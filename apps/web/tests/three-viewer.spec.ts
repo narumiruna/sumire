@@ -79,7 +79,8 @@ async function serveViewer(
             ...file,
             headers: {
               "content-security-policy":
-                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'",
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'" +
+                (viewerOrigin.startsWith("https:") ? `; frame-src https://*.${url.hostname}` : ""),
             },
           })
         }
@@ -399,6 +400,46 @@ test("captures the Fuji terrain with its ridges and snow line", async ({ page },
   expect(unexpectedRequests).toEqual([])
 })
 
+test("opens the confirmed build first without allocating WebGL for the fallback", async ({
+  page,
+}) => {
+  const viewer = "https://viewer.example"
+  const url = viewer + scenePath
+  const project = `https://${"ab".repeat(16)}.viewer.example/`
+  const { unexpectedRequests } = await serveViewer(page, () => undefined, viewer)
+  await page.route(`${url}/data`, (route) =>
+    route.fulfill({
+      json: cabin,
+      headers: {
+        "X-Sumire-Live": "1",
+        "X-Sumire-Revision": "3",
+        "X-Sumire-Project": project,
+        "X-Sumire-Project-Revision": "7",
+      },
+    }),
+  )
+  await page.route(`${url}/live`, (route) =>
+    route.fulfill({
+      json: { revision: 3, projectUrl: project, projectRevision: 7 },
+    }),
+  )
+  await page.route(`${project}v/7/canvas.html`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<h1>Confirmed</h1>",
+      headers: { "Content-Security-Policy": `default-src 'none'; frame-ancestors ${viewer}` },
+    }),
+  )
+  await page.goto(url)
+  await expect(page.frameLocator("iframe").getByRole("heading")).toHaveText("Confirmed")
+  const canvas = page.locator("#scene-view")
+  await expect(canvas).not.toHaveAttribute("data-engine")
+  await page.getByRole("button", { name: "Show drawing" }).click()
+  await expect(canvas).toBeVisible()
+  await expect(canvas).toHaveAttribute("data-engine", /three/i)
+  expect(unexpectedRequests).toEqual([])
+})
+
 test("two anonymous viewers follow live stages, recover and stop on withdrawal", async ({
   page: desktop,
   browser,
@@ -418,6 +459,7 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
   const published = `https://${"ab".repeat(16)}.viewer.example/`
   let revision = 1
   let projectUrl: string | undefined
+  let projectRevision = 1
   let offline = false
   let withdrawn = false
   const base: ThreeSceneSpec["objects"][number] = {
@@ -447,6 +489,16 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
     const { unexpectedRequests } = await serveViewer(page, () => undefined, viewerOrigin)
     const calls: string[] = []
     requests.set(page, calls)
+    await page.route(`${published}v/*/canvas.html`, async (route) => {
+      expect(await route.request().headerValue("referer")).toBeNull()
+      await route.fulfill({
+        contentType: "text/html",
+        headers: {
+          "Content-Security-Policy": `default-src 'none'; frame-ancestors ${viewerOrigin}`,
+        },
+        body: `<h1>Build ${route.request().url().split("/")[4]}</h1>`,
+      })
+    })
     await page.route(`${url}/*`, async (route) => {
       const request = route.request()
       const endpoint = request.url().slice(url.length)
@@ -455,7 +507,8 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
         unexpected.push(endpoint)
       if (withdrawn) return route.fulfill({ status: 404 })
       if (offline) return route.abort("internetdisconnected")
-      if (endpoint === "/live") return route.fulfill({ json: { revision, projectUrl } })
+      if (endpoint === "/live")
+        return route.fulfill({ json: { revision, projectUrl, projectRevision } })
       if (endpoint !== "/data") unexpected.push(endpoint)
       return route.fulfill({
         json: stage,
@@ -568,8 +621,20 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
       const link = page.getByRole("link", { name: "Open full project" })
       await expect(link).toHaveAttribute("href", published)
       await expect(link).toHaveAttribute("rel", "noopener noreferrer")
-      await expect(page.locator("iframe")).toHaveCount(0)
+      const frame = page.locator("iframe")
+      await expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-same-origin")
+      await expect(frame.contentFrame().getByRole("heading")).toHaveText("Build 1")
+      await expect(page.locator("canvas")).toBeHidden()
+      await page.getByRole("button", { name: "Show drawing" }).click()
+      await expect(frame).toHaveCount(0)
+      await expect(page.locator("canvas")).toBeVisible()
+      await page.getByRole("button", { name: "Show project" }).click()
+      await expect(frame.contentFrame().getByRole("heading")).toHaveText("Build 1")
       expect(requests.get(page)?.filter((x) => x === "/data")).toHaveLength(4)
+    }
+    projectRevision = 2
+    for (const page of viewers) {
+      await expect(page.frameLocator("iframe").getByRole("heading")).toHaveText("Build 2")
     }
     await mobile.screenshot({ path: testInfo.outputPath("mobile-published.png"), scale: "css" })
     await mobile.evaluate(() =>
@@ -578,6 +643,8 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
     const suspendedCount = requests.get(mobile)?.length
     projectUrl = undefined
     await expect(desktop.getByRole("link")).toHaveCount(0)
+    await expect(desktop.locator("iframe")).toHaveCount(0)
+    await expect(desktop.locator("canvas")).toBeVisible()
     expect(requests.get(mobile)?.length).toBe(suspendedCount)
     withdrawn = true
     await mobile.evaluate(() =>
@@ -591,6 +658,7 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
       await expect(page.getByRole("status")).toHaveText("This scene is not available.")
       await expect(page.locator("canvas")).toBeHidden()
       await expect(page.locator("#full-project")).toHaveCount(0)
+      await expect(page.locator("iframe")).toHaveCount(0)
       await expect(page.locator("#scene-description")).toBeEmpty()
       await expect(page).toHaveTitle("3D scene | Sumire")
     }

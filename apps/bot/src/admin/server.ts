@@ -71,7 +71,7 @@ interface AdminServices {
   analysis?: IssueAnalysisRuntime
   logger?: Logger
   scenes?: SceneStore
-  projectStore?: Pick<ThreeProjectStore, "publicUrlForCanvas">
+  projectStore?: Pick<ThreeProjectStore, "publicReleaseForCanvas">
   apply(): Promise<void>
   tools(): string[]
   builtInToolGroups?: Inventory["builtInToolGroups"]
@@ -290,9 +290,17 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
           canvasStats.observe(res, true)
           res.setHeader("X-Sumire-Live", "1")
           res.setHeader("X-Sumire-Revision", scene.liveRevision)
+          if (scene.release) {
+            res.setHeader("X-Sumire-Project", scene.release.url)
+            res.setHeader("X-Sumire-Project-Revision", scene.release.revision)
+          }
         }
         reply(res, 200, scene.spec)
-      } else await serveAsset(res, config.assets, "three.html")
+      } else {
+        if (scene.live && services.projectStore)
+          setPublicThreeSceneHeaders(res, new URL(config.origin).hostname)
+        await serveAsset(res, config.assets, "three.html")
+      }
       return
     }
     if (url.pathname === "/healthz" && method === "GET") {

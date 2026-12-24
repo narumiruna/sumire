@@ -87,8 +87,37 @@ h1 {
   margin-block: 1rem 0;
 }
 
+main:has(iframe) {
+  display: flex;
+  flex-direction: column;
+}
+
+.viewport[inert],
+:where(.viewport[inert]) ~ #scene-info-button {
+  display: none;
+}
+
+iframe {
+  flex: 1;
+  min-block-size: 0;
+  inline-size: 100%;
+  border: 0;
+  background: var(--surface-main);
+}
+
+#project-controls:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem 1rem;
+  padding: 0.375rem var(--view-right) max(0.375rem, env(safe-area-inset-bottom)) var(--view-left);
+  font-size: 0.875rem;
+  background: var(--surface-main);
+}
+
 #updates-paused,
-#full-project {
+.viewport:not([inert]) ~ #project-controls {
   position: absolute;
   inset: auto var(--view-right) var(--view-bottom) var(--view-left);
   max-inline-size: fit-content;
@@ -101,6 +130,7 @@ h1 {
 }
 
 #full-project {
+  color: var(--forest-dark);
   font-weight: 600;
   text-underline-offset: 0.2em;
 }

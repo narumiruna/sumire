@@ -145,7 +145,7 @@ describe("Three.js project storage", () => {
     ).toThrow()
     const token = store.bindPreview(actor, first.id, 11)
     expect(store.canvasForProject(actor, projectId)).toBe(canvas)
-    expect(store.publicUrlForCanvas(actor, canvas)).toBeUndefined()
+    expect(store.publicReleaseForCanvas(actor, canvas)?.url).toBeUndefined()
     const { url } = store.confirm(actor, token, 11, authorize)
     const second = store.save(
       actor,
@@ -157,25 +157,25 @@ describe("Three.js project storage", () => {
     )
     const next = store.bindPreview(actor, second.id, 12)
     expect(store.canvasForProject(actor, projectId)).toBe(canvas)
-    expect(store.publicUrlForCanvas(actor, canvas)).toBe(url)
-    expect(store.publicUrlForCanvas(actor, replacement)).toBeUndefined()
+    expect(store.publicReleaseForCanvas(actor, canvas)?.url).toBe(url)
+    expect(store.publicReleaseForCanvas(actor, replacement)?.url).toBeUndefined()
     const publication = store.confirm(actor, next, 12, authorize)
-    expect(store.publicUrlForCanvas(actor, canvas)).toBeUndefined()
+    expect(store.publicReleaseForCanvas(actor, canvas)?.url).toBeUndefined()
     store.bindPublication(actor, projectId, publication.withdrawToken, 13)
     for (let n = 0; n < 4; n++) store.save(actor, undefined, `other-${n}`, fixture("other"))
     restart()
     expect(store.canvasForProject(actor, projectId)).toBe(replacement)
-    expect(store.publicUrlForCanvas(actor, replacement)).toBe(url)
+    expect(store.publicReleaseForCanvas(actor, replacement)?.url).toBe(url)
     for (const foreign of [
       { ...actor, userId: 999 },
       { ...actor, chatId: -101 },
       { ...actor, topicId: 13 },
     ]) {
       expect(store.canvasForProject(foreign, projectId)).toBeUndefined()
-      expect(store.publicUrlForCanvas(foreign, replacement)).toBeUndefined()
+      expect(store.publicReleaseForCanvas(foreign, replacement)?.url).toBeUndefined()
     }
     store.withdraw(actor, publication.withdrawToken, 13, authorize)
-    expect(store.publicUrlForCanvas(actor, replacement)).toBeUndefined()
+    expect(store.publicReleaseForCanvas(actor, replacement)?.url).toBeUndefined()
     expect(store.canvasForProject(actor, projectId)).toBe(replacement)
     const restored = store.save(
       actor,
@@ -186,7 +186,7 @@ describe("Three.js project storage", () => {
       replacement,
     )
     store.confirm(actor, store.bindPreview(actor, restored.id, 14), 14, authorize)
-    expect(store.publicUrlForCanvas(actor, replacement)).toBe(url)
+    expect(store.publicReleaseForCanvas(actor, replacement)?.url).toBe(url)
   })
 
   it("binds group builds, receipts and recovery to one creator, chat and topic", () => {
@@ -435,7 +435,7 @@ describe("Three.js project storage", () => {
       )
       expect(() => store.confirm(owner, token, 11, authorize)).toThrow(/receipt interrupted/u)
       expect(state(draft.projectId)?.revision).toBe(1)
-      expect(store.publicUrlForCanvas(actor, canvas)).toBeUndefined()
+      expect(store.publicReleaseForCanvas(actor, canvas)?.url).toBeUndefined()
       db.exec("DROP TRIGGER receipt_failure")
     } finally {
       db.close()
@@ -448,7 +448,7 @@ describe("Three.js project storage", () => {
     expect(revoked).not.toHaveBeenCalled()
     expect(state(draft.projectId)?.revision).toBe(1)
     const retry = store.confirm(owner, token, 11, authorize)
-    expect(store.publicUrlForCanvas(actor, canvas)).toBe(retry.url)
+    expect(store.publicReleaseForCanvas(actor, canvas)?.url).toBe(retry.url)
     expect(store.confirm(owner, token, 11, authorize)).toEqual(retry)
     expect(state(draft.projectId)?.revision).toBe(1)
   })

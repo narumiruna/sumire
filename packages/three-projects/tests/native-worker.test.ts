@@ -49,10 +49,17 @@ it.each([
 
 it("stops an oversized stream before EOF and enforces the payload limit separately", async () => {
   async function* oversized() {
-    yield Buffer.alloc(64 * 1024)
+    yield Buffer.alloc(128 * 1024)
     throw new Error("Read past the wire limit")
   }
   await expect(channel.receiveFiles(oversized(), "build", 5)).rejects.toMatchObject({
+    code: "limit",
+  })
+  async function* overBudget() {
+    yield Buffer.from('\0[0,[["large.bin",5],["extra.bin",1]]]\n')
+    throw new Error("Read payload before checking total")
+  }
+  await expect(channel.receiveFiles(overBudget(), "build", 5)).rejects.toMatchObject({
     code: "limit",
   })
   const stream = new PassThrough()
@@ -99,6 +106,16 @@ it("validates native preview images in the bot and does not fall back to QEMU", 
   expect(run).toHaveBeenCalledTimes(2)
   expect(events.at(-1)).toMatchObject({ reason: "native_interrupted" })
   expect(JSON.stringify(events)).not.toContain("private")
+})
+
+it("keeps a private snapshot for caller-supplied preview files", async () => {
+  const input = [{ path: "index.html", bytes: Buffer.from("<html>") }]
+  const run = vi.spyOn(channel, "runNative").mockRejectedValueOnce(new Error("offline"))
+  const worker = new ThreeProjectWorker({ backend: "native" })
+  const preview = worker.preview(input, new AbortController().signal)
+  input[0]?.bytes.fill(0)
+  await expect(preview).rejects.toMatchObject({ code: "unavailable" })
+  expect(run.mock.calls[0]?.[1]).toEqual(files)
 })
 
 it("keeps a single slot and cancels the native request on shutdown", async () => {

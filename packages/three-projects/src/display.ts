@@ -9,21 +9,21 @@ import {
   readState,
 } from "./artifacts.js"
 import { validateThreeProjectBaseDomain } from "./domain.js"
-import { threeProjectIdPattern } from "./types.js"
+import { threeProjectIdPattern, threeProjectLimits } from "./types.js"
 
-export const contentSecurityPolicy = [
+const directives = [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self'",
   "img-src 'self' data: blob:",
   "font-src 'self'",
-  "connect-src 'self'",
+  "connect-src 'self' blob: data:",
   "worker-src 'none'",
   "base-uri 'none'",
   "object-src 'none'",
   "form-action 'none'",
-  "frame-ancestors 'none'",
 ].join("; ")
+export const contentSecurityPolicy = `${directives}; frame-ancestors 'none'`
 
 const headers = {
   "Cache-Control": "no-store",
@@ -34,11 +34,12 @@ const headers = {
     "camera=(), microphone=(), geolocation=(), payment=(), usb=(), publickey-credentials-create=(), publickey-credentials-get=()",
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
-  "X-Frame-Options": "DENY",
 }
+const standalone = { ...headers, "X-Frame-Options": "DENY" }
 
 const maxStreamingResponses = 8
-const responseDeadlineMs = 15_000
+// Keep the old 8 × 24 MiB envelope, or admit one entire larger release.
+const maxStreamingBytes = Math.max(192 * 1024 * 1024, threeProjectLimits.artifactBytes)
 
 function findProject(request: IncomingMessage, domain: string): string | undefined {
   const hosts = request.headersDistinct.host
@@ -49,9 +50,10 @@ function findProject(request: IncomingMessage, domain: string): string | undefin
   return threeProjectIdPattern.test(id) ? id : undefined
 }
 
-function findFile(projectDir: string, url: string) {
+function findFile(projectDir: string, url: string, remaining: number) {
   const versioned = /^\/v\/([1-9][0-9]{0,15})\/(.+)$/u.exec(url)
-  const path = url === "/" ? "index.html" : versioned?.[2]
+  const canvas = versioned?.[2] === "canvas.html"
+  const path = url === "/" || canvas ? "index.html" : versioned?.[2]
   const mime = path && artifactType(path)
   if (!path || !mime) return
   const text = readState(projectDir)
@@ -62,26 +64,41 @@ function findFile(projectDir: string, url: string) {
   assertDirectory(dirname(dir))
   const entry = readManifest(dir, manifest).find((entry) => entry.path === path)
   if (!entry) return
+  if (entry.size > remaining) return "busy" as const
   const bytes = readArtifactFile(dir, entry)
   // A concurrent switch can withdraw the file while it is being read.
   if (readState(projectDir) !== text) return
-  return { bytes, mime, location: url === "/" ? `/v/${revision}/${path}` : undefined }
+  return { bytes, mime, canvas, location: url === "/" ? `/v/${revision}/${path}` : undefined }
 }
 
 function empty(response: ServerResponse, status: number, extra?: Record<string, string>): void {
-  response.writeHead(status, { ...headers, ...extra, "Content-Length": "0" })
+  response.writeHead(status, { ...standalone, ...extra, "Content-Length": "0" })
   response.end()
 }
 
 export function createThreeProjectDisplay({
   publicPath,
   baseDomain,
+  canvasOrigin,
 }: {
   publicPath: string
   baseDomain: string
+  canvasOrigin?: string
 }) {
   const domain = validateThreeProjectBaseDomain(baseDomain)
+  const origin = new URL(canvasOrigin ?? `https://${domain}`)
+  if (
+    origin.protocol !== "https:" ||
+    origin.hostname !== domain ||
+    (canvasOrigin !== undefined && origin.origin !== canvasOrigin)
+  )
+    throw new Error("Invalid Three.js canvas origin")
+  const embedded = {
+    ...headers,
+    "Content-Security-Policy": `${directives}; frame-ancestors ${origin.origin}`,
+  }
   let streaming = 0
+  let streamingBytes = 0
   const server = createServer(
     {
       maxHeaderSize: 8192,
@@ -105,25 +122,35 @@ export function createThreeProjectDisplay({
       if (streaming >= maxStreamingResponses) return empty(response, 503, { Connection: "close" })
       let file: ReturnType<typeof findFile>
       try {
-        file = findFile(join(publicPath, projectId), request.url)
+        file = findFile(
+          join(publicPath, projectId),
+          request.url,
+          maxStreamingBytes - streamingBytes,
+        )
       } catch {
         // Invalid paths, absent files and corrupt records are all unavailable to visitors.
         return empty(response, 404)
       }
+      if (file === "busy") return empty(response, 503, { Connection: "close" })
       if (!file) return empty(response, 404)
       if (file.location) return empty(response, 302, { Location: file.location })
       response.writeHead(200, {
-        ...headers,
+        ...(file.canvas ? embedded : standalone),
         "Content-Type": file.mime,
         "Content-Length": String(file.bytes.length),
       })
       if (request.method === "HEAD") {
         response.end()
       } else {
+        const size = file.bytes.length
         streaming++
-        const timeout = setTimeout(() => response.destroy(), responseDeadlineMs).unref()
+        streamingBytes += size
+        response.setTimeout(15_000, () => response.destroy())
+        const deadline = Math.max(15_000, Math.ceil(size / (1024 * 1024)) * 1000)
+        const timeout = setTimeout(() => response.destroy(), deadline).unref()
         response.once("close", () => {
           clearTimeout(timeout)
+          streamingBytes -= size
           streaming--
         })
         response.end(file.bytes)

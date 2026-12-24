@@ -1,7 +1,7 @@
 import { z } from "zod"
 
-export const THREE_SCENE_MAX_OBJECTS = 128
-export const THREE_SCENE_MAX_BYTES = 32 * 1024
+export const THREE_SCENE_MAX_OBJECTS = 2048
+export const THREE_SCENE_MAX_BYTES = 2 * 1024 * 1024
 
 export const threeSceneIdSchema = z
   .string()
@@ -171,6 +171,58 @@ export const threeSceneSpecSchema = z
       ctx.addIssue({ code: "custom", message: "Scene exceeds the byte limit" })
   })
 
+const objectIndex = z
+  .int()
+  .min(0)
+  .max(THREE_SCENE_MAX_OBJECTS - 1)
+const hasChanges = (fields: object) => Object.values(fields).some((value) => value !== undefined)
+const objectChanges = z
+  .strictObject({
+    ...object.shape,
+    rotation: object.shape.rotation.nullable(),
+    geometry: object.shape.geometry.nullable(),
+    material: object.shape.material.nullable(),
+    spin: object.shape.spin.nullable(),
+  })
+  .partial()
+  .refine(hasChanges, "Specify at least one object field")
+  .describe("Replace only these fields. Use null to clear rotation, geometry, material or spin.")
+
+const fields = threeSceneSpecSchema.shape
+export const threeScenePatchSchema = z
+  .strictObject({
+    title: fields.title,
+    description: fields.description,
+    camera: fields.camera,
+    background: fields.background,
+    light: fields.light.nullable(),
+    lights: fields.lights.nullable(),
+    shadows: fields.shadows.nullable(),
+    fog: fields.fog.nullable(),
+    editObjects: z
+      .array(z.strictObject({ index: objectIndex, set: objectChanges }))
+      .min(1)
+      .max(THREE_SCENE_MAX_OBJECTS)
+      .describe("Change selected objects by zero-based index in the expected revision."),
+    removeObjects: z
+      .array(objectIndex)
+      .min(1)
+      .max(THREE_SCENE_MAX_OBJECTS)
+      .describe("Remove original indices. Do not repeat an index or also edit it."),
+    addObjects: z
+      .array(object)
+      .min(1)
+      .max(THREE_SCENE_MAX_OBJECTS)
+      .describe("Append complete objects in order after edits and removals."),
+  })
+  .partial()
+  .refine(hasChanges, "Specify at least one scene change")
+  .refine(({ editObjects = [], removeObjects = [] }) => {
+    const indices = [...editObjects.map(({ index }) => index), ...removeObjects]
+    return new Set(indices).size === indices.length
+  }, "Each original object index can be used only once")
+  .describe("Replace only supplied fields. Use null to clear light, lights, shadows or fog.")
+
 export const threeSceneListQuerySchema = z.strictObject({
   q: z.string().max(120).trim().optional(),
   status: threeSceneStatusSchema.optional(),
@@ -201,6 +253,7 @@ export const threeSceneListSchema = z.strictObject({
 })
 
 export type ThreeSceneSpec = z.infer<typeof threeSceneSpecSchema>
+export type ThreeScenePatch = z.infer<typeof threeScenePatchSchema>
 export type ThreeSceneStatus = z.infer<typeof threeSceneStatusSchema>
 export type ThreeSceneAdminRow = z.infer<typeof threeSceneAdminRowSchema>
 export type ThreeSceneList = z.infer<typeof threeSceneListSchema>

@@ -9,6 +9,7 @@ services:
       - .env
     environment:
       BOT_VM_BACKEND: ${BOT_VM_BACKEND:-qemu}
+      THREE_PROJECT_MAX_MIB: ${THREE_PROJECT_MAX_MIB-128}
       SUMIRE_ORIGIN: ${SUMIRE_ORIGIN:-}
       ADMIN_HOST: 0.0.0.0
       ADMIN_PORT: "17465"
@@ -50,6 +51,8 @@ services:
       dockerfile: Dockerfile
       target: three-native-worker
     image: sumire:three-native-worker
+    environment:
+      THREE_PROJECT_MAX_MIB: ${THREE_PROJECT_MAX_MIB-128}
     read_only: true
     # Drop all Docker defaults except SYS_CHROOT, needed by the Chromium namespace sandbox.
     cap_drop:
@@ -73,10 +76,11 @@ services:
     init: true
     restart: unless-stopped
     cpus: 2
-    mem_limit: 1536m
+    mem_limit: 3072m
     pids_limit: 256
+    # Input + output at the largest supported budget, plus scratch space.
     tmpfs:
-      - /tmp:rw,nosuid,nodev,size=256m
+      - /tmp:rw,nosuid,nodev,size=1280m
     volumes:
       - three-worker-socket:/run/sumire-three
     healthcheck:
@@ -96,6 +100,7 @@ services:
     entrypoint: ["node", "/app/apps/bot/dist/three-projects/display-cli.js"]
     environment:
       SUMIRE_ORIGIN: ${SUMIRE_ORIGIN:-}
+      THREE_PROJECT_MAX_MIB: ${THREE_PROJECT_MAX_MIB-128}
     ports:
       - "127.0.0.1:17467:17467"
     read_only: true

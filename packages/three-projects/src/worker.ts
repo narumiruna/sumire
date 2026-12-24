@@ -16,6 +16,7 @@ import {
   checkExit,
   maxPath,
   readResults,
+  readSizedFile,
   segment,
   type WorkerRole,
   workerArgs,
@@ -100,18 +101,7 @@ async function snapshot(
         throw new ThreeProjectWorkerError("source")
       if (before.size > BigInt(limits.sourceBytes - total))
         throw new ThreeProjectWorkerError("limit")
-      const bytes = Buffer.alloc(Number(before.size))
-      for (let offset = 0; offset < bytes.length; ) {
-        signal.throwIfAborted()
-        const { bytesRead } = await file.read(
-          bytes,
-          offset,
-          Math.min(64 * 1024, bytes.length - offset),
-          offset,
-        )
-        if (!bytesRead) throw new ThreeProjectWorkerError("source")
-        offset += bytesRead
-      }
+      const bytes = await readSizedFile(file, Number(before.size), signal)
       const after = await file.stat({ bigint: true })
       if (before.ctimeNs !== after.ctimeNs || before.size !== after.size)
         throw new ThreeProjectWorkerError("source")
@@ -174,20 +164,20 @@ async function readGuest(
   limit: number,
   signal: AbortSignal,
 ): Promise<Buffer> {
-  const chunks: Buffer[] = []
+  const bytes = Buffer.alloc(limit)
   let size = 0
-  const stream = await vm.fs.readFileStream(path, { signal, chunkSize: 64 * 1024 })
+  const stream = await vm.fs.readFileStream(path, { signal, chunkSize: 256 * 1024 })
   try {
     for await (const chunk of stream) {
       signal.throwIfAborted()
+      if (size + chunk.length > limit) throw new ThreeProjectWorkerError("limit")
+      bytes.set(chunk, size)
       size += chunk.length
-      if (size > limit) throw new ThreeProjectWorkerError("limit")
-      chunks.push(chunk)
     }
   } finally {
     stream.destroy()
   }
-  return Buffer.concat(chunks, size)
+  return bytes.subarray(0, size)
 }
 
 function validateFiles(files: ProjectFile[], code: WorkerCode): void {
@@ -248,7 +238,7 @@ export class ThreeProjectWorker {
           return files
         })
       })
-      return { files, ...(await this.#render(files, signal, report)) }
+      return { files, ...(await this.#render(files, signal, report, "build")) }
     })
   }
 
@@ -257,7 +247,9 @@ export class ThreeProjectWorker {
     signal: AbortSignal,
     onStage?: ReportStage,
   ): Promise<ProjectPreviewImages> {
-    return this.#run(signal, onStage, (signal, report) => this.#render(files, signal, report))
+    return this.#run(signal, onStage, (signal, report) =>
+      this.#render(files, signal, report, "preview"),
+    )
   }
 
   async close(): Promise<void> {
@@ -289,13 +281,17 @@ export class ThreeProjectWorker {
     files: ProjectFile[],
     parent: AbortSignal,
     report: WorkerProgress,
+    source: "build" | "preview",
   ): Promise<ProjectPreviewImages> {
     return this.#phase(limits.previewMs, parent, report, async (signal) => {
       report.start(this.backend === "native" ? "render_native" : "render_vm")
-      validateFiles(files, "preview")
-      // Take a private copy before the first await. Rendering receives only the validated artifact.
-      const snapshot = files.map(({ path, bytes }) => ({ path, bytes: Buffer.from(bytes) }))
-      return this.#withWorker("render", snapshot, signal, report, async (run) => {
+      // Fresh build results are already private and validated. Snapshot
+      // caller-owned preview data before the first await.
+      if (source === "preview") {
+        validateFiles(files, "preview")
+        files = files.map(({ path, bytes }) => ({ path, bytes: Buffer.from(bytes) }))
+      }
+      return this.#withWorker("render", files, signal, report, async (run) => {
         report.start("render_start")
         const markers = renderProgress(report, signal)
         let output: ProjectFile[]
@@ -389,8 +385,10 @@ export class ThreeProjectWorker {
       }
       const { ReadonlyProvider, RealFSProvider, VM } = await import("@earendil-works/gondolin")
       signal.throwIfAborted()
+      // Add space for the output tmpfs or the browser's asset buffers.
+      const mib = limits.artifactBytes / (1024 * 1024)
       vm = new VM({
-        memory: role === "build" ? "768M" : "1536M",
+        memory: `${role === "build" ? 768 + mib : 1536 + 2 * mib}M`,
         cpus: 2,
         startTimeoutMs: 35_000,
         sessionLabel: `sumire Three.js ${role}`,

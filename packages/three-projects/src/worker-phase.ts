@@ -1,3 +1,4 @@
+import type { FileHandle } from "node:fs/promises"
 import { artifactType } from "./artifacts.js"
 import { contentSecurityPolicy } from "./display.js"
 import { threeProjectLimits as limits, type ProjectFile } from "./types.js"
@@ -29,6 +30,22 @@ export function checkExit(role: WorkerRole, code: number | null) {
   throw new ThreeProjectWorkerError("unavailable")
 }
 
+export async function readSizedFile(file: FileHandle, size: number, signal: AbortSignal) {
+  const bytes = Buffer.alloc(size)
+  for (let offset = 0; offset < size; ) {
+    signal.throwIfAborted()
+    const { bytesRead } = await file.read(
+      bytes,
+      offset,
+      Math.min(256 * 1024, size - offset),
+      offset,
+    )
+    if (!bytesRead) throw new Error("Incomplete Three.js worker file")
+    offset += bytesRead
+  }
+  return bytes
+}
+
 export async function readResults(
   role: WorkerRole,
   read: (path: string, limit: number) => Promise<Buffer>,
@@ -43,7 +60,9 @@ export async function readResults(
       { path: "mobile.png", bytes: mobile },
     ]
   }
-  const raw = await read("files.json", limits.files * (maxPath + 3) + 2)
+  // The ephemeral build index records lengths so the host can read each
+  // output directly into a bounded buffer, without a second full-size copy.
+  const raw = await read("files.json", limits.files * (maxPath + 24) + 2)
   let manifest: unknown
   try {
     manifest = JSON.parse(raw.toString("utf8"))
@@ -54,11 +73,16 @@ export async function readResults(
   if (manifest.length > limits.files) throw new ThreeProjectWorkerError("limit")
   const files: ProjectFile[] = []
   let remaining = limits.artifactBytes
-  for (const name of manifest) {
-    if (typeof name !== "string" || !artifactType(name)) throw new ThreeProjectWorkerError("build")
-    const bytes = await read(`result/${name}`, remaining)
-    remaining -= bytes.length
-    files.push({ path: name, bytes })
+  for (const entry of manifest) {
+    if (!Array.isArray(entry) || entry.length !== 2) throw new ThreeProjectWorkerError("build")
+    const [path, size] = entry
+    if (typeof path !== "string" || !artifactType(path) || !Number.isSafeInteger(size) || size < 0)
+      throw new ThreeProjectWorkerError("build")
+    if (size > remaining) throw new ThreeProjectWorkerError("limit")
+    const bytes = await read(`result/${path}`, size)
+    if (bytes.length !== size) throw new ThreeProjectWorkerError("build")
+    remaining -= size
+    files.push({ path, bytes })
   }
   return files
 }

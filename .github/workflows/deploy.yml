@@ -19,6 +19,7 @@ jobs:
     runs-on: self-hosted
     env:
       BOT_VM_BACKEND: ${{ vars.BOT_VM_BACKEND || 'native' }}
+      THREE_PROJECT_MAX_MIB: ${{ vars.THREE_PROJECT_MAX_MIB || '128' }}
 
     steps:
       - name: Checkout repository
@@ -38,12 +39,17 @@ jobs:
           MORSEL_API_KEY: ${{ secrets.MORSEL_API_KEY }}
           OTTER_TOKEN: ${{ secrets.OTTER_TOKEN }}
         run: |
+          if ! [[ "$THREE_PROJECT_MAX_MIB" =~ ^[1-9][0-9]{1,2}$ ]] || (( THREE_PROJECT_MAX_MIB < 24 || THREE_PROJECT_MAX_MIB > 512 )); then
+            echo "THREE_PROJECT_MAX_MIB must be an integer from 24 to 512" >&2
+            exit 1
+          fi
           install -m 600 /dev/null .env
           printf '%s\n' \
             "BOT_TOKEN=${BOT_TOKEN}" \
             "ENCRYPTION_KEY=${ENCRYPTION_KEY}" \
             "BOT_ADMIN_ID=${BOT_ADMIN_ID}" \
             "BOT_VM_BACKEND=${BOT_VM_BACKEND}" \
+            "THREE_PROJECT_MAX_MIB=${THREE_PROJECT_MAX_MIB}" \
             "SUMIRE_ORIGIN=${SUMIRE_ORIGIN}" \
             "FIRECRAWL_API_KEY=${FIRECRAWL_API_KEY}" \
             "LOGFIRE_TOKEN=${LOGFIRE_TOKEN}" \

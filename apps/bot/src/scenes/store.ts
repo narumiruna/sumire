@@ -5,10 +5,12 @@ import { DatabaseSync } from "node:sqlite"
 import {
   type ThreeSceneAdminRow,
   type ThreeSceneListQuery,
+  type ThreeScenePatch,
   type ThreeSceneSpec,
   type ThreeSceneStatus,
   threeSceneIdSchema,
   threeSceneListQuerySchema,
+  threeScenePatchSchema,
   threeSceneSpecSchema,
   threeSceneVisibilitySchema,
 } from "@narumitw/sumire-contracts/three-scenes"
@@ -106,6 +108,31 @@ function record(row: SceneRow): SceneRecord {
     revision: row.revision,
     status: row.status,
   }
+}
+// Only merge strict, parsed fields at one level. No paths or recursive assignments.
+function replaceFields(base: object, fields: object) {
+  return Object.fromEntries(
+    Object.entries({ ...base, ...fields }).filter(([, value]) => value !== null),
+  )
+}
+function applyPatch(spec: ThreeSceneSpec, patch: ThreeScenePatch): ThreeSceneSpec {
+  const { editObjects = [], removeObjects = [], addObjects = [], ...fields } = patch
+  const edits = new Map(editObjects.map(({ index, set }) => [index, set]))
+  const removed = new Set(removeObjects)
+  if ([...edits.keys(), ...removed].some((index) => index >= spec.objects.length))
+    throw new SceneStoreError("invalid", "Object index is outside the scene")
+  const objects = []
+  for (const [index, item] of spec.objects.entries()) {
+    if (removed.has(index)) continue
+    const set = edits.get(index)
+    objects.push(set ? replaceFields(item, set) : item)
+  }
+  objects.push(...addObjects)
+  return validate(
+    threeSceneSpecSchema,
+    { ...replaceFields(spec, fields), objects },
+    "Invalid scene after patch",
+  )
 }
 function summary(row: SummaryRow): SceneSummary {
   return {
@@ -347,12 +374,34 @@ export class SceneStore {
     spec: unknown,
     invocationKey: string,
   ): SceneRecord {
+    const scene = validate(threeSceneSpecSchema, spec, "Invalid scene payload")
+    return this.edit(owner, id, expectedRevision, { scene }, invocationKey)
+  }
+
+  patch(
+    owner: SceneOwner,
+    id: string,
+    expectedRevision: number,
+    input: unknown,
+    invocationKey: string,
+  ): SceneRecord {
+    const patch = validate(threeScenePatchSchema, input, "Invalid scene patch")
+    return this.edit(owner, id, expectedRevision, { patch }, invocationKey)
+  }
+
+  private edit(
+    owner: SceneOwner,
+    id: string,
+    expectedRevision: number,
+    change: { scene: ThreeSceneSpec } | { patch: ThreeScenePatch },
+    invocationKey: string,
+  ): SceneRecord {
     const key = ownerKey(owner)
     validate(threeSceneIdSchema, id, "Invalid scene ID")
     validate(revisionSchema, expectedRevision, "Invalid scene revision")
-    const value = validate(threeSceneSpecSchema, spec, "Invalid scene payload")
-    const payload = JSON.stringify(value)
-    const receipt = invocation(invocationKey, "update", id, expectedRevision, payload)
+    // Preserve existing full-update receipts and identify a patch by its input, not its result.
+    const request = JSON.stringify("scene" in change ? change.scene : change)
+    const receipt = invocation(invocationKey, "update", id, expectedRevision, request)
     return this.transaction(() => {
       const row = this.requireOwned(key, id)
       const canvas = this.db
@@ -367,11 +416,12 @@ export class SceneStore {
           "conflict",
           "Scene changed; read the latest revision before editing",
         )
+      const value = "scene" in change ? change.scene : applyPatch(record(row).spec, change.patch)
       this.db
         .prepare(`UPDATE scenes SET spec=?, title=?, search_title=?, revision=revision+1,
           updated_at=? WHERE id=?`)
         .run(
-          payload,
+          "scene" in change ? request : JSON.stringify(value),
           value.title,
           value.title.toLowerCase(),
           Math.max(this.now(), row.updated_at),

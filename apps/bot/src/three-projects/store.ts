@@ -214,10 +214,23 @@ export class ThreeProjectStore {
     return row?.canvas_id ?? undefined
   }
 
-  /** Only a completed, current release may link out from a matching owner's public canvas. */
-  publicUrlForCanvas(owner: SceneOwner, canvasId: string): string | undefined {
-    const project = this.#get<{ id: string }>(
-      `SELECT p.id FROM operations o JOIN projects p ON p.id=o.project_id AND p.state=o.next
+  targetForCanvas(owner: ProjectOwner, canvasId: string): ProjectTarget | undefined {
+    requireOwner(owner)
+    const owned = this.#all<{ id: string }>(
+      "SELECT id FROM projects WHERE user_id=? AND chat_id=? AND topic_id=?",
+      owner.userId,
+      owner.chatId,
+      owner.topicId ?? 0,
+    )
+    const matches = owned.filter(({ id }) => this.canvasForProject(owner, id) === canvasId)
+    if (matches.length > 1) throw unavailable()
+    return this.target(owner, matches[0]?.id)
+  }
+
+  /** Resolve the URL and revision together so the canvas cannot mix two releases. */
+  publicReleaseForCanvas(owner: SceneOwner, canvasId: string) {
+    const project = this.#get<{ id: string; state: string }>(
+      `SELECT p.id,p.state FROM operations o JOIN projects p ON p.id=o.project_id AND p.state=o.next
        WHERE o.canvas_id=? AND o.kind='publish' AND o.done=1
        AND p.user_id=? AND p.chat_id=? AND p.topic_id=?
        AND NOT EXISTS (SELECT 1 FROM operations WHERE project_id=p.id AND done=0)
@@ -227,7 +240,7 @@ export class ThreeProjectStore {
       owner.chatId,
       owner.topicId ?? 0,
     )
-    return project && this.#url(project.id)
+    return project && { url: this.#url(project.id), revision: parseState(project.state).revision }
   }
 
   save(
@@ -287,6 +300,8 @@ export class ThreeProjectStore {
             throw new ApprovalError("Three.js project revision changed; start a new build")
         }
         if (!target && !existing) {
+          // Concurrent first builds on the same canvas must not create two project sites.
+          if (canvasId && this.targetForCanvas(owner, canvasId)) throw unavailable()
           if (
             this.#count("SELECT count(*) AS count FROM projects WHERE user_id=?", owner.userId) >=
               projectsPerCreator ||

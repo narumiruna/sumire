@@ -126,7 +126,7 @@ afterEach(async () => {
 it("aggregates live transport failures and recoveries without exposing viewer or scene identities", async () => {
   const { id } = scenes.openCanvas(owner, "synthetic")
   const path = `/three/${id}`
-  vi.spyOn(projectStore, "publicUrlForCanvas").mockImplementationOnce(() => {
+  vi.spyOn(projectStore, "publicReleaseForCanvas").mockImplementationOnce(() => {
     throw new Error("private detail")
   })
   expect((await call(`${path}/live`)).status).toBe(500)
@@ -205,7 +205,13 @@ it("serves live revisions and only the current approved project URL without cach
     expect(response.headers["x-sumire-revision"]).toBe(String(revision))
     return JSON.parse(response.body)
   }
-  expect(await call(path)).toMatchObject({ status: 200, body: html })
+  expect(await call(path)).toMatchObject({
+    status: 200,
+    body: html,
+    headers: {
+      "content-security-policy": expect.stringContaining("frame-src https://*.scenes.example.test"),
+    },
+  })
   expect(await poll()).toEqual({ revision: 1 })
   expect(await data(1)).toEqual(spec)
   expect((await call(`${path}/live?projectId=override`)).status).toBe(404)
@@ -230,7 +236,11 @@ it("serves live revisions and only the current approved project URL without cach
   const token = projectStore.bindPreview(owner, draft.id, 11)
   expect(await poll()).toEqual({ revision: 2 })
   const publication = projectStore.confirm(owner, token, 11, () => {})
-  expect(await poll()).toEqual({ revision: 2, projectUrl: publication.url })
+  expect(await poll()).toEqual({ revision: 2, projectUrl: publication.url, projectRevision: 1 })
+  expect((await call(`${path}/data`)).headers).toMatchObject({
+    "x-sumire-project": publication.url,
+    "x-sumire-project-revision": "1",
+  })
   expect(await data(2)).toEqual(house)
   scenes.unpublish(owner, id, "hide")
   for (const suffix of ["", "/data", "/live"]) {
@@ -241,9 +251,10 @@ it("serves live revisions and only the current approved project URL without cach
     expect(response.headers["x-sumire-revision"]).toBeUndefined()
   }
   scenes.setVisibility(id, { status: "published", expectedVisibilityRevision: 2 })
-  expect(await poll()).toEqual({ revision: 2, projectUrl: publication.url })
+  expect(await poll()).toEqual({ revision: 2, projectUrl: publication.url, projectRevision: 1 })
   projectStore.bindPublication(owner, draft.projectId, publication.withdrawToken, 12)
   projectStore.withdraw(owner, publication.withdrawToken, 12, () => {})
+  expect((await call(`${path}/data`)).headers["x-sumire-project"]).toBeUndefined()
   expect(await poll()).toEqual({ revision: 2 })
   expect(await data(2)).toEqual(house)
 })

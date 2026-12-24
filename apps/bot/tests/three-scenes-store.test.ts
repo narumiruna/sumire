@@ -46,6 +46,75 @@ it("keeps the same public ID and latest revision after time advances and storage
   expect(scenes.list({}).items).toHaveLength(1)
 })
 
+it("patches original indices atomically and replays the same request without repeating it", () => {
+  const { id } = scenes.create(owner, house, "create")
+  const patch = {
+    title: "Blue roof",
+    light: null,
+    editObjects: [{ index: 1, set: { color: "#1122ff", spin: { axis: "y", speed: 1 } } }],
+    removeObjects: [0],
+    addObjects: [house.objects[0]],
+  }
+  const first = scenes.patch(owner, id, 1, patch, "edit")
+  const roof = { ...house.objects[1], color: "#1122ff", spin: { axis: "y", speed: 1 } }
+  expect(first).toMatchObject({ id, revision: 2, status: "published" })
+  expect(first.spec).toEqual({
+    ...house,
+    title: "Blue roof",
+    light: undefined,
+    objects: [roof, house.objects[0]],
+  })
+  expect(first.spec).not.toHaveProperty("light")
+  expect(scenes.list({ q: "blue" }).items[0]?.title).toBe("Blue roof")
+  expect(scenes.patch(owner, id, 1, patch, "edit")).toEqual(first)
+  expect(() => scenes.patch(owner, id, 1, patch, "stale")).toThrow(
+    expect.objectContaining({ code: "conflict" }),
+  )
+  expect(() => scenes.patch(owner, id, 1, { title: "Other" }, "edit")).toThrow(
+    expect.objectContaining({ code: "conflict" }),
+  )
+  expect(() => scenes.update(owner, id, 1, first.spec, "edit")).toThrow(
+    expect.objectContaining({ code: "conflict" }),
+  )
+  const latest = scenes.patch(
+    owner,
+    id,
+    2,
+    { editObjects: [{ index: 0, set: { spin: null } }] },
+    "stop",
+  )
+  expect(latest.spec.objects[0]).not.toHaveProperty("spin")
+  scenes.close()
+  scenes = new SceneStore(file)
+  expect(scenes.patch(owner, id, 1, patch, "edit")).toEqual(latest)
+  expect(scenes.readPublic(id)).toEqual(latest.spec)
+})
+
+it("checks the entire patched scene without consuming a revision or receipt on failure", () => {
+  const mesh = {
+    ...house.objects[0],
+    shape: "mesh",
+    geometry: { positions: Array(2046 * 3).fill(0) },
+  }
+  const original = scenes.create(owner, { ...house, objects: Array(4).fill(mesh) }, "create")
+  const edit = (patch: unknown) => scenes.patch(owner, original.id, 1, patch, "edit")
+  for (const patch of [
+    { removeObjects: [4] },
+    { editObjects: [{ index: 4, set: { color: "#112233" } }] },
+    { editObjects: [{ index: 0, set: { shape: "box" } }] },
+    { editObjects: [{ index: 0, set: { geometry: null } }] },
+    { editObjects: [{ index: 0, set: { material: { map: "https://example.test" } } }] },
+    { addObjects: [mesh] },
+    { addObjects: Array(2045).fill(house.objects[0]) },
+  ]) {
+    expect(() => edit(patch)).toThrow(expect.objectContaining({ code: "invalid" }))
+  }
+  expect(scenes.readOwned(owner, original.id)).toEqual(original)
+  const result = edit({ editObjects: [{ index: 0, set: { shape: "box", geometry: null } }] })
+  expect(result.revision).toBe(2)
+  expect(result.spec.objects[0]).toEqual(house.objects[0])
+})
+
 it("keeps the starter, exclusive send claim and Telegram receipt across restarts", () => {
   const opened = scenes.openCanvas(owner, "request")
   const { id } = opened
@@ -55,6 +124,8 @@ it("keeps the starter, exclusive send claim and Telegram receipt across restarts
   expect(scenes.canvasDelivery(owner, id)).toBeUndefined()
   expect(() => scenes.bindCanvas(owner, id, 25)).toThrow()
   const edit = () => scenes.update(owner, id, 1, house, "edit")
+  const patch = (revision: number) => scenes.patch(owner, id, revision, { title: "Late" }, "patch")
+  expect(() => patch(1)).toThrow(expect.objectContaining({ code: "conflict" }))
   expect(edit).toThrow(expect.objectContaining({ code: "conflict" }))
   const concurrent = new SceneStore(file)
   try {
@@ -88,6 +159,7 @@ it("keeps the starter, exclusive send claim and Telegram receipt across restarts
   expect(scenes.canvasByMessage(owner, 25)).toBe(id)
   expect(edit).toThrow()
   expect(() => scenes.update(owner, id, 2, house, "late")).toThrow()
+  expect(() => patch(2)).toThrow(expect.objectContaining({ code: "conflict" }))
   expect(scenes.readPublic(id)).toBeUndefined()
   expect(scenes.publicCanvas(id)).toBeUndefined()
   expect(scenes.list({}).items).toHaveLength(1)
@@ -141,6 +213,9 @@ it("rejects different user, chat, or topic owners without changing the scene", (
     expect(scenes.readOwned(other, created.id)).toBeUndefined()
     expect(scenes.readCreated(other, "creation")).toBeUndefined()
     expect(() => scenes.update(other, created.id, 1, house, "edit")).toThrow(
+      expect.objectContaining({ code: "not_found" }),
+    )
+    expect(() => scenes.patch(other, created.id, 1, { title: "Other" }, "edit")).toThrow(
       expect.objectContaining({ code: "not_found" }),
     )
     expect(() => scenes.unpublish(other, created.id, "hide")).toThrow(

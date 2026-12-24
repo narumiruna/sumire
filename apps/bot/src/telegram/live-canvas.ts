@@ -11,7 +11,7 @@ export function telegramCanvas(api: Api): SendCanvas {
   return async (owner, source, url, id, signal) => {
     const message = await api.sendMessage(
       owner.chatId,
-      `即時畫布：${url}\n任何取得連結的人都能觀看後續繪製過程。只有建立者可以撤下畫布。`,
+      `即時畫布：${url}\n任何取得連結的人都能看到繪圖更新。互動專案會在建立者確認發布後顯示。只有建立者可以撤下畫布。`,
       {
         ...(owner.topicId !== null ? { message_thread_id: owner.topicId } : {}),
         reply_parameters: { message_id: source },
