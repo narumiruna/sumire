@@ -1,6 +1,36 @@
-# Gondolin coding sandbox
+# Coding tools: QEMU and native execution
 
-Sumire's production `read`, `write`, `edit`, and `bash` tools now use Gondolin micro-VMs, including nested CodeMode calls. Docker still packages the trusted bot; it is no longer the only execution boundary between the agent's shell and the bot.
+Both backends expose `read`, `write`, `edit`, and `bash` to Pi. Direct and CodeMode calls use the same backend and permissions. The bot never switches to native execution when a VM fails.
+
+## VM backend
+
+| `BOT_VM_BACKEND` | Execution | WebUI permissions |
+| --- | --- | --- |
+| `qemu` (default, including unset or empty) | Disposable Gondolin VMs | `read`, `write`, `edit`, `bash` |
+| `native` | Pi's Node execution environment, as the bot user | `native_read`, `native_write`, `native_edit`, `native_bash` (off by default) |
+
+**Native is for trusted users only.** In Docker, native tools run in the bot container. Outside Docker, they run directly on the machine. Anyone who can address the bot in any active chat can use the granted tools. An instruction in an untrusted message, page or file could cause the model to misuse them. Do not enable them if any participant cannot be trusted with bot state, credentials, other chats' files and the bot's network access.
+
+- Each native chat starts in `.telegramagent/sessions/<chat-id>/native-workspace`. This directory persists across restarts and is separate from the QEMU workspace. The working directory is **not** a filesystem restriction. Absolute paths, parent paths, processes, the bot home and network are not isolated. CodeMode's QuickJS sandbox does not restrict the host tools it calls.
+- Bash does not inherit the full bot environment. It receives runtime paths, the configured Otter token and the applied GitHub credential when available. Unlike in QEMU, these are real tokens. Filtering environment variables does not prevent access to other same-user data.
+- The native runtime image omits the Gondolin SDK, QEMU and all guest images. The shared build still compiles the TypeScript packages. Native mode disables Three.js project builds, previews and publication controls. WebUI, webhook and JSON scenes can still use `SUMIRE_ORIGIN`.
+
+### Switch or roll back
+
+1. Wait for active requests and deliveries to finish. Pause untrusted chats. Back up state and workspaces together, and retain the previous image. A backend switch cancels pending work when a chat reopens. It does not erase history, migrate workspace files or revoke stored permissions. Review saved grants before switching back.
+2. For Docker Compose, set `BOT_VM_BACKEND=native` or `BOT_VM_BACKEND=qemu` in the root `.env`. Rebuild and recreate from the repository root. To switch to native, disable any project wildcard ingress and run:
+
+   ```sh
+   docker compose build sumire
+   docker compose --profile three-projects stop three-projects
+   docker compose up -d --no-build --force-recreate --wait sumire
+   ```
+
+   To return to QEMU, set `qemu` and run `docker compose up -d --build --force-recreate --wait sumire`. To restore project display, follow [project setup](webui.md#enable-project-publishing). Do not delete volumes. A restart alone does not reload configuration, and a mismatched image refuses startup.
+3. For GitHub Actions, use the existing repository **variable** `BOT_VM_BACKEND`. No new secret is required. The deployment workflow builds the selected target. It runs the display service only for QEMU with a configured `SUMIRE_ORIGIN`; otherwise it stops that service. Published artifacts remain on the volume.
+4. In **Tool permissions**, review the grants for the selected backend and save. For nested calls, also allow `codemode`. On a trusted staging chat, write a temporary file, edit and read it through CodeMode, and check it with Bash. Confirm the expected directory and that a disabled tool is unavailable. For QEMU, also run the [VM checks](#verification-and-rollout-gate) before reopening access.
+
+The remaining sections describe **QEMU only**.
 
 ## Boundary and lifecycle
 
@@ -22,7 +52,7 @@ Sumire's production `read`, `write`, `edit`, and `bash` tools now use Gondolin m
 
 Only `bash` VMs receive a network interface. Outbound connections must use HTTPS to an allowlisted public host. Gondolin uses synthetic DNS and blocks internal ranges. It rejects plain HTTP and allows no SSH, raw TCP, ingress, or WebSocket exceptions. Gondolin policy also applies to redirects and resolved destination IPs.
 
-See the [fixed HTTPS host allowlist](../apps/bot/src/agent/gondolin.ts). It is not set through environment variables. General public URL reading remains a separate trusted host tool with its existing SSRF checks; it does not grant the guest general network access. Use `read_url_content` with the `load-public-url` skill.
+See the [fixed HTTPS host allowlist](../packages/pi-gondolin/src/gondolin.ts). It is not set through environment variables. General public URL reading remains a separate trusted host tool with its existing SSRF checks; it does not grant the guest general network access. Use `read_url_content` with the `load-public-url` skill.
 
 The guest does not inherit the bot's environment, PATH, home or provider credentials. On each shell call:
 
@@ -34,19 +64,13 @@ Secret substitution is not API authorization: an agent with `bash` permission ca
 
 ## Image and deployment
 
-The dependency is pinned to the published `@earendil-works/gondolin@0.14.0`. Its JavaScript controller is **not** the newer, unreleased native-daemon architecture on the upstream `main` branch. This integration does not require or claim to install `gondolind`.
+The [pi-gondolin workspace](../packages/pi-gondolin/README.md) owns the coding VM runtime, adapters and guest resources. The dependency is pinned to the published `@earendil-works/gondolin@0.14.0`. Its JavaScript controller is **not** the newer, unreleased native-daemon architecture on the upstream `main` branch. This integration does not require or claim to install `gondolind`.
 
-### VM backend
+### QEMU guest
 
 Sumire explicitly requests QEMU for every coding-tool VM. The SDK's `GONDOLIN_VMM` variable cannot override this choice. Sumire does not support libkrun because the Gondolin 0.14.0 runner does not guarantee that file-tool VMs stay offline.
 
-Leave `BOT_VM_BACKEND` unset or set it to `qemu`. Blank values are also accepted. Other values, including `libkrun`, stop startup and fail the offline smoke check.
-
-- **Direct run:** After updating `.env`, restart the bot.
-- **Docker Compose:** After updating `.env`, run `docker compose up -d --force-recreate sumire` from the repository root. `docker compose restart` does not reload the container environment.
-- **GitHub Actions:** Remove the repository variable `BOT_VM_BACKEND` or set it to `qemu`. The deployment workflow writes the value to `.env` and recreates the container. No secret is needed.
-
-Docker builds a guest image from `apps/bot/resources/gondolin/image.json`, using the SDK-matched sandbox helpers and Alpine 3.23.7. It includes Bash, Node/npm, Python/uv, curl, Git, GitHub CLI, ripgrep, file utilities, ffmpeg, and the root-lockfile's Otter CLI with its license. On ARM64, the build extracts the raw Linux Image from Alpine's EFI zboot kernel and updates the Gondolin manifest before packaging. Without this step, QEMU 7.2 direct boot never reaches guest readiness. The x86-64 kernel is unchanged.
+Docker builds a guest image from `packages/pi-gondolin/resources/image.json`, using the SDK-matched sandbox helpers and Alpine 3.23.7. It includes Bash, Node/npm, Python/uv, curl, Git, GitHub CLI, ripgrep, file utilities, ffmpeg, and the root-lockfile's Otter CLI with its license. On ARM64, the build extracts the raw Linux Image from Alpine's EFI zboot kernel and updates the Gondolin manifest before packaging. Without this step, QEMU 7.2 direct boot never reaches guest readiness. The x86-64 kernel is unchanged.
 
 The trusted container includes architecture-matched QEMU, `qemu-img`, and the required iPXE device ROMs; it does not receive a privileged flag or Docker socket. Guest assets are copied into `/opt/gondolin/guest`, the fixed path the bot uses. A separate cache volume stores Gondolin image metadata and its private TLS CA, never mounted in the guest.
 
@@ -60,9 +84,9 @@ docker compose exec -T sumire test -w /app/.cache/gondolin
 To build a guest outside Docker, install `cpio`, `lz4`, and `e2fsprogs`, then run from the repository root:
 
 ```sh
-npx gondolin build --config apps/bot/resources/gondolin/image.json --output ./gondolin-guest
+npx gondolin build --config packages/pi-gondolin/resources/image.json --output ./gondolin-guest
 # On ARM64, add --arch aarch64 to the build command. The config defaults to x86_64.
-node apps/bot/resources/gondolin/normalize-kernel.mjs ./gondolin-guest
+node packages/pi-gondolin/resources/normalize-kernel.mjs ./gondolin-guest
 ```
 
 When running the bot directly, install QEMU, `qemu-img`, and the required device ROMs, and make the built guest assets available at `/opt/gondolin/guest`. The standalone smoke check can take a different local directory as an argument.
@@ -79,7 +103,7 @@ This is not protection against a malicious host account, VMM vulnerabilities, si
 
 ## Verification and rollout gate
 
-`tests/gondolin.test.ts` covers real Durable direct/nested dispatch with a mocked VM transport, VM cleanup, failed creation, revocation during setup, late creation after cancellation, shutdown, capacity cancellation, guest path mapping, egress/IP policy, placeholders, and the actual published host provider's symlink rejection. Existing harness/transport fixtures explicitly inject local execution; they do not count as VM execution tests.
+`packages/pi-gondolin/tests/` and `apps/bot/tests/gondolin.test.ts` cover real Durable direct/nested dispatch with a mocked VM transport, VM cleanup, failed creation, revocation during setup, late creation after cancellation, shutdown, capacity cancellation, guest path mapping, egress/IP policy, placeholders, and the actual published host provider's symlink rejection. Existing harness/transport fixtures explicitly inject local execution; they do not count as VM execution tests.
 
 Results on 2026-11-24:
 

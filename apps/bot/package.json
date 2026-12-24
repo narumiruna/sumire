@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "build:dependencies": "npm run build --workspace @narumitw/sumire-issues && npm run build --workspace @narumitw/sumire-github-notifications && npm run build --workspace @narumitw/sumire-runtime-config && npm run build --workspace @narumitw/sumire-imagegen && npm run build --workspace @narumitw/sumire-policy && npm --ignore-scripts run build --workspace @narumitw/sumire-contracts && npm run build --workspace @narumitw/sumire-pi-url-reader && npm run build --workspace @narumitw/sumire-pi-polymarket && npm run build --workspace @narumitw/sumire-progress && npm run build --workspace @narumitw/sumire-three-projects",
+    "build:dependencies": "npm run build --workspace @narumitw/sumire-issues && npm run build --workspace @narumitw/sumire-github-notifications && npm run build --workspace @narumitw/sumire-runtime-config && npm run build --workspace @narumitw/sumire-imagegen && npm run build --workspace @narumitw/sumire-policy && npm --ignore-scripts run build --workspace @narumitw/sumire-contracts && npm run build --workspace @narumitw/sumire-pi-url-reader && npm run build --workspace @narumitw/sumire-pi-gondolin && npm run build --workspace @narumitw/sumire-pi-polymarket && npm run build --workspace @narumitw/sumire-progress && npm run build --workspace @narumitw/sumire-three-projects",
     "dev": "cd ../.. && node --env-file-if-exists=.env --import tsx apps/bot/src/index.ts",
     "start": "cd ../.. && node --env-file-if-exists=.env apps/bot/dist/index.js",
     "format": "biome format --write .",
@@ -28,7 +28,6 @@
   },
   "dependencies": {
     "@earendil-works/chord": "1.10.0",
-    "@earendil-works/gondolin": "0.14.0",
     "@earendil-works/pi-agent-core": "1.10.0",
     "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-codemode": "1.10.0",
@@ -60,7 +59,11 @@
     "typebox": "1.4.9",
     "zod": "4.6.7"
   },
+  "optionalDependencies": {
+    "@narumitw/sumire-pi-gondolin": "0.1.0"
+  },
   "devDependencies": {
+    "@earendil-works/gondolin": "0.14.0",
     "@opentelemetry/sdk-trace": "2.12.1",
     "@types/node": "26.6.12",
     "tsx": "4.23.16",

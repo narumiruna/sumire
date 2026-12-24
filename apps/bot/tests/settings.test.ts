@@ -14,6 +14,7 @@ describe("loadSettings", () => {
     const settings = loadSettings({}, "/workspace/project")
     expect(settings).toMatchObject({
       projectRoot: "/workspace/project",
+      vmBackend: "qemu",
       botWorkdir: "/workspace/project",
       botMcpConfigPath: "/workspace/project/mcp.json",
       botCodemodeTimeoutSeconds: 3_660,
@@ -51,6 +52,16 @@ describe("loadSettings", () => {
 
   it.each([undefined, "", "   ", "qemu", " qemu "])("accepts the QEMU setting %j", (backend) => {
     expect(loadSettings({ BOT_VM_BACKEND: backend })).toEqual(loadSettings())
+  })
+
+  it("keeps the HTTPS origin but disables VM project workers in native mode", () => {
+    const settings = loadSettings({
+      BOT_VM_BACKEND: " native ",
+      SUMIRE_ORIGIN: "https://sumire.example.test",
+    })
+    expect(settings.vmBackend).toBe("native")
+    expect(settings.admin.origin).toBe("https://sumire.example.test")
+    expect(settings.threeProjectsBaseDomain).toBeUndefined()
   })
 
   it.each(["libkrun", " libkrun ", "krun", "QEMU", "invalid"])(

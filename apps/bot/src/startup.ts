@@ -47,6 +47,9 @@ export async function startApplication(): Promise<void> {
         "../../..",
       )
       const settings = loadSettings(process.env, defaultProjectRoot, process.cwd())
+      const target = process.argv.find((arg) => arg.startsWith("--image-backend="))
+      if (target && target !== `--image-backend=${settings.vmBackend}`)
+        throw new Error("BOT_VM_BACKEND does not match the Docker image; rebuild and recreate it")
       if (!settings.botToken) throw new Error("BOT_TOKEN is required")
 
       const store = new AdminStore(

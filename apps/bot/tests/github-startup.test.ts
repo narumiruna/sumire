@@ -22,6 +22,7 @@ const f = vi.hoisted(() => ({
 vi.mock("../src/config/settings.js", () => ({
   loadSettings: () => ({
     botToken: "fixture-token",
+    vmBackend: "qemu",
     projectRoot: "/fixture",
     botSessionLogDir: "/fixture/sessions",
   }),
@@ -127,6 +128,16 @@ afterEach(() => {
   f.error.mockClear()
   f.close.mockClear()
   f.githubAuth.close.mockClear()
+})
+
+it("rejects a mismatched Docker backend before opening state or starting transport", async () => {
+  process.argv.push("--image-backend=native")
+  try {
+    await expect(startApplication()).rejects.toThrow("BOT_VM_BACKEND does not match")
+    expect(f.events).toEqual(["logger-close"])
+  } finally {
+    process.argv.pop()
+  }
 })
 
 it("starts GitHub after applied provider setup and closes it before sessions and the admin store", async () => {

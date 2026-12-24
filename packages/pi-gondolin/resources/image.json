@@ -32,7 +32,7 @@
   "rootfs": { "label": "sumire-sandbox" },
   "postBuild": {
     "copy": [
-      { "src": "../../../../node_modules/@narumitw/otter-cli", "dest": "/opt/otter" },
+      { "src": "../../../node_modules/@narumitw/otter-cli", "dest": "/opt/otter" },
       { "src": "otter", "dest": "/usr/local/bin/otter" }
     ]
   }

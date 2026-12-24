@@ -39,7 +39,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
-  "dependencies": {
+  "optionalDependencies": {
     "@earendil-works/gondolin": "0.14.0"
   },
   "devDependencies": {

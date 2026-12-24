@@ -625,6 +625,7 @@ describe("createPiSessionFactory", () => {
         "pi.instructions_sha256": createHash("sha256").update(basePrompt).digest("hex"),
         "pi.instructions_chars": basePrompt.length,
         "pi.tools": factory.toolNames,
+        "pi.vm_backend": "qemu",
       })
       expect(JSON.stringify(vi.mocked(logger.info).mock.calls)).not.toContain(basePrompt)
       expect(JSON.stringify(vi.mocked(logger.info).mock.calls)).not.toContain("Telegram 機器人助理")

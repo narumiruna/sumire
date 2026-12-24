@@ -9,7 +9,7 @@ import { gzipSync } from "node:zlib"
 import { afterEach, beforeEach, expect, it } from "vitest"
 
 const exec = promisify(execFile)
-const script = fileURLToPath(new URL("../resources/gondolin/normalize-kernel.mjs", import.meta.url))
+const script = fileURLToPath(new URL("../resources/normalize-kernel.mjs", import.meta.url))
 const normalizeGondolinKernel = (directory: string) => exec(process.execPath, [script, directory])
 
 let directory: string

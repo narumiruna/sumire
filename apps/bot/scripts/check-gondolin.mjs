@@ -4,11 +4,12 @@ import assert from "node:assert/strict"
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { GondolinSandbox, SandboxCapacity } from "../dist/agent/gondolin.js"
+import { GondolinSandbox, SandboxCapacity } from "@narumitw/sumire-pi-gondolin"
 import { vmBackendSchema } from "../dist/config/settings.js"
 
 const namedImage = process.argv[2]
 const backend = vmBackendSchema.parse(process.env.BOT_VM_BACKEND)
+assert.equal(backend, "qemu", "The Gondolin smoke test requires BOT_VM_BACKEND=qemu")
 console.log(`VM backend: ${backend}`)
 const directory = await mkdtemp(path.join(tmpdir(), "sumire-gondolin-smoke-"))
 const workspace = path.join(directory, "workspace")
