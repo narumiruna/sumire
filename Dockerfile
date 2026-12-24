@@ -29,6 +29,7 @@ COPY packages/progress/package.json packages/progress/package.json
 COPY packages/imagegen/package.json packages/imagegen/package.json
 COPY packages/github-notifications/package.json packages/github-notifications/package.json
 COPY packages/url-reader/package.json packages/url-reader/package.json
+COPY packages/pi-threejs/package.json packages/pi-threejs/package.json
 COPY packages/pi-url-reader/package.json packages/pi-url-reader/package.json
 COPY packages/pi-gondolin/package.json packages/pi-gondolin/package.json
 COPY packages/pi-polymarket/package.json packages/pi-polymarket/package.json
@@ -98,6 +99,12 @@ COPY packages/url-reader/tsconfig*.json packages/url-reader/
 COPY packages/url-reader/src/ packages/url-reader/src/
 RUN npm run build --workspace @narumitw/sumire-url-reader
 
+FROM dependencies AS pi-threejs-build
+
+COPY packages/pi-threejs/tsconfig*.json packages/pi-threejs/
+COPY packages/pi-threejs/src/ packages/pi-threejs/src/
+RUN npm run build --workspace @narumitw/sumire-pi-threejs
+
 FROM dependencies AS pi-url-reader-build
 
 COPY --from=url-reader-build /build/packages/url-reader/dist /build/packages/url-reader/dist
@@ -125,6 +132,7 @@ COPY --from=github-notifications-build /build/packages/github-notifications/dist
 COPY --from=pi-gondolin-build /build/packages/pi-gondolin/dist /packages/pi-gondolin/dist
 COPY --from=polymarket-build /build/packages/pi-polymarket/dist /packages/pi-polymarket/dist
 COPY --from=url-reader-build /build/packages/url-reader/dist /packages/url-reader/dist
+COPY --from=pi-threejs-build /build/packages/pi-threejs/dist /packages/pi-threejs/dist
 COPY --from=pi-url-reader-build /build/packages/pi-url-reader/dist /packages/pi-url-reader/dist
 COPY --from=three-projects-build /build/packages/three-projects/dist /packages/three-projects/dist
 
@@ -311,6 +319,7 @@ ENV NODE_ENV=production
 ENV PATH="/opt/audio/bin:/app/node_modules/.bin:${PATH}"
 
 COPY --chown=app:app packages/pi-url-reader/skills/ /app/packages/pi-url-reader/skills/
+COPY --chown=app:app packages/pi-threejs/skills/ /app/packages/pi-threejs/skills/
 COPY --chown=app:app instructions/ /app/instructions/
 COPY --chown=app:app skills/ /app/skills/
 COPY --chown=app:app apps/bot/scripts/ /app/apps/bot/scripts/
@@ -321,6 +330,7 @@ RUN node --input-type=module -e "await import('/app/apps/bot/dist/startup.js')"
 
 ENV HOME=/workdir
 USER app
+RUN test -r /app/packages/pi-threejs/skills/create-threejs-project/SKILL.md
 
 # Import image generation offline as the runtime user; do not resolve auth or consume quota.
 RUN --network=none node --input-type=module -e "const m = await import('/app/packages/imagegen/dist/index.js'); if (typeof m.generateImage !== 'function') process.exit(1)"

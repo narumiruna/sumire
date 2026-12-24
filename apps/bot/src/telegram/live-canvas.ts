@@ -12,7 +12,7 @@ export function telegramCanvas(api: Api): SendCanvas {
   return async (owner, source, url, id, signal) => {
     const message = await api.sendMessage(
       owner.chatId,
-      `即時畫布：${url}\n作品通過建置和驗證後，會連同素材自動在這裡公開。任何取得連結的人都能查看。只有建立者可以撤下畫布。`,
+      `即時畫布：${url}\n每次通過驗證的作品（含創作中的版本）和所有隨附素材都會自動公開。任何取得連結的人都能查看。只有建立者可以撤下畫布。`,
       {
         ...(owner.topicId !== null ? { message_thread_id: owner.topicId } : {}),
         reply_parameters: { message_id: source },

@@ -4,8 +4,9 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { type ProjectArtifact, threeProjectLimits } from "@narumitw/sumire-three-projects/types"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { SceneStore } from "../src/scenes/store.js"
+import { type SceneOwner, SceneStore } from "../src/scenes/store.js"
 import { ThreeProjectStore } from "../src/three-projects/store.js"
+import type { ProjectTarget } from "../src/three-projects/types.js"
 
 const fault = vi.hoisted(() => ({ at: "" }))
 vi.mock("@narumitw/sumire-three-projects/artifacts", async (load) => {
@@ -46,11 +47,21 @@ let store: ThreeProjectStore
 let scenes: SceneStore
 const actor = { ...owner, topicId: null }
 
-function deliveredCanvas(messageId = 11) {
-  const canvas = scenes.openCanvas(actor, `canvas:${messageId}`)
-  expect(scenes.claimCanvas(actor, canvas.id)).toBe(true)
-  scenes.bindCanvas(actor, canvas.id, messageId)
+function deliveredCanvas(messageId = 11, creator: SceneOwner = actor) {
+  const canvas = scenes.openCanvas(creator, `canvas:${messageId}`)
+  expect(scenes.claimCanvas(creator, canvas.id)).toBe(true)
+  scenes.bindCanvas(creator, canvas.id, messageId)
   return canvas.id
+}
+
+function publishLive(
+  canvas: string,
+  target: ProjectTarget | undefined,
+  requestId: string,
+  stage: "checkpoint" | "final",
+  artifact = fixture(requestId),
+) {
+  return store.publishCanvas(owner, target, requestId, artifact, canvas, scenes, authorize, stage)
 }
 
 beforeEach(() => {
@@ -135,12 +146,188 @@ describe("Three.js project storage", () => {
       store.publishCanvas(owner, first, "stale", fixture("bad"), canvas, scenes, authorize),
     ).toThrow()
     expect(store.activeCanvasRelease(actor, canvas)).toMatchObject(second)
+    expect(store.canvasReceipt(owner, "first", canvas, "final")).toBeUndefined()
+    expect(store.canvasReceipt(owner, "second", canvas, "final")).toEqual(second)
     expect(store.activeCanvasRelease({ ...actor, userId: 222 }, canvas)).toBeUndefined()
     writeFileSync(
       join(store.publicPath, first.projectId, "state.json"),
       JSON.stringify({ revision: 3, manifest: null }),
     )
     expect(store.activeCanvasRelease(actor, canvas)).toBeUndefined()
+    expect(store.canvasReceipt(owner, "second", canvas, "final")).toBeUndefined()
+  })
+
+  it("keeps a checkpoint-only project bound without making checkpoints rollback targets", () => {
+    const canvas = deliveredCanvas()
+    const first = publishLive(canvas, undefined, "request:checkpoint:1", "checkpoint")
+    expect(store.previous(owner, first)).toBeUndefined()
+    expect(store.canvasForProject(owner, first.projectId)).toBe(canvas)
+    expect(store.targetForCanvas(owner, canvas)).toEqual(first)
+    expect(store.target(owner, 11)).toEqual(first)
+    const second = publishLive(canvas, first, "request:checkpoint:2", "checkpoint")
+    expect(second).toEqual({ ...first, revision: 2 })
+    expect(store.previous(owner, second)).toBeUndefined()
+    const revisions = join(store.publicPath, first.projectId, "revisions")
+    expect(readdirSync(revisions)).toEqual(["2"])
+    expect(existsSync(join(revisions, "2", "canvas-only"))).toBe(true)
+    const final = publishLive(canvas, second, "request:final", "final")
+    expect(final).toEqual({ ...first, revision: 3 })
+    expect(store.previous(owner, final)).toBeUndefined()
+    expect(readdirSync(revisions)).toEqual(["3"])
+    expect(store.activeCanvasRelease(actor, canvas)).toMatchObject(final)
+  })
+
+  it("replays only the matching retry fork, stage and bytes, never a stale operation", () => {
+    const canvas = deliveredCanvas()
+    const fork = deliveredCanvas(12)
+    const publish = () => publishLive(canvas, undefined, "retry", "checkpoint")
+    const first = publish()
+    restart()
+    expect(publish()).toEqual(first)
+    expect(() => publishLive(canvas, undefined, "retry", "final")).toThrow()
+    expect(() => publishLive(canvas, undefined, "retry", "checkpoint", fixture("other"))).toThrow()
+    expect(() => publishLive(fork, undefined, "retry", "checkpoint")).toThrow()
+    expect(store.targetForCanvas(owner, fork)).toBeUndefined()
+    expect(store.canvasReceipt(owner, "retry", canvas, "checkpoint")).toEqual(first)
+    expect(store.canvasReceipt(owner, "retry", canvas, "final")).toBeUndefined()
+    expect(store.canvasReceipt(owner, "retry", fork, "checkpoint")).toBeUndefined()
+    expect(store.canvasReceipt(owner, "other", canvas, "checkpoint")).toBeUndefined()
+    const final = publishLive(canvas, first, "done", "final")
+    expect(publishLive(canvas, first, "done", "final")).toEqual(final)
+    expect(publish).toThrow()
+    expect(store.canvasReceipt(owner, "retry", canvas, "checkpoint")).toBeUndefined()
+    expect(store.targetForCanvas(owner, canvas)).toEqual(final)
+  })
+
+  it("reads live receipts only for the publishing user, chat and topic", () => {
+    const creator = { ...owner, chatId: -100, topicId: 12 }
+    const canvas = deliveredCanvas(11, creator)
+    const first = store.publishCanvas(
+      creator,
+      undefined,
+      "one",
+      fixture("live"),
+      canvas,
+      scenes,
+      authorize,
+      "checkpoint",
+    )
+    expect(store.canvasReceipt(creator, "one", canvas, "checkpoint")).toEqual(first)
+    for (const foreign of [
+      { ...creator, userId: 999 },
+      { ...creator, chatId: -101 },
+      { ...creator, topicId: 13 },
+    ]) {
+      expect(store.canvasReceipt(foreign, "one", canvas, "checkpoint")).toBeUndefined()
+    }
+  })
+
+  it("migrates pre-stage operations as final and keeps their artifacts through recovery", () => {
+    const canvas = deliveredCanvas()
+    const first = store.publishCanvas(
+      owner,
+      undefined,
+      "old",
+      fixture("old"),
+      canvas,
+      scenes,
+      authorize,
+    )
+    const db = new DatabaseSync(options.database)
+    try {
+      db.exec("ALTER TABLE operations DROP COLUMN stage")
+    } finally {
+      db.close()
+    }
+    restart()
+    restart()
+    expect(store.canvasReceipt(owner, "old", canvas, "final")).toEqual(first)
+    expect(() => publishLive(canvas, undefined, "old", "checkpoint")).toThrow()
+    const next = publishLive(canvas, first, "edit", "checkpoint")
+    restart()
+    store.recover(authorize)
+    expect(store.previous(owner, next)).toEqual(fixture("old").files)
+  })
+
+  it.each(["checkpoint", "final"] as const)(
+    "retains the preceding final through two checkpoints and rolls back from a %s",
+    (stage) => {
+      const canvas = deliveredCanvas()
+      const a = publishLive(canvas, undefined, "A", "final")
+      const original = state(a.projectId).manifest
+      const b = publishLive(canvas, a, "B", "checkpoint")
+      fault.at = "receipt"
+      expect(() => publishLive(canvas, b, "C", "checkpoint")).toThrow(/after switch/u)
+      expect(store.canvasReceipt(owner, "B", canvas, "checkpoint")).toBeUndefined()
+      expect(store.canvasReceipt(owner, "C", canvas, "checkpoint")).toBeUndefined()
+      fault.at = ""
+      restart()
+      store.recover(authorize)
+      const c = publishLive(canvas, b, "C", "checkpoint")
+      expect(c).toEqual({ ...a, revision: 3 })
+      const current = stage === "final" ? publishLive(canvas, c, "D", stage) : c
+      const revisions = join(store.publicPath, a.projectId, "revisions")
+      expect(readdirSync(revisions).sort()).toEqual(["1", String(current.revision)])
+      restart()
+      store.recover(authorize)
+      expect(store.targetForCanvas(owner, canvas)).toEqual(current)
+      const files = store.previous(owner, current)
+      expect(files).toEqual(fixture("A").files)
+      if (!files) throw new Error("Missing rollback artifact")
+      const restored = publishLive(canvas, current, "restore", "final", { ...fixture("A"), files })
+      expect(restored).toEqual({ ...a, revision: current.revision + 1 })
+      expect(state(a.projectId).manifest).toBe(original)
+      expect(store.previous(owner, restored)).toEqual(fixture(stage === "final" ? "D" : "A").files)
+      expect(readdirSync(revisions).sort()).toEqual(stage === "final" ? ["4", "5"] : ["1", "4"])
+    },
+  )
+
+  it("keeps a first retry claim and the rollback artifact beyond the recent receipt limit", () => {
+    const canvas = deliveredCanvas()
+    const first = publishLive(canvas, undefined, "retry", "checkpoint")
+    let current = publishLive(canvas, first, "release", "final")
+    for (let i = 0; i < 32; i++) current = publishLive(canvas, current, `edit:${i}`, "checkpoint")
+    restart()
+    store.recover(authorize)
+    const fork = deliveredCanvas(12)
+    expect(() => publishLive(fork, undefined, "retry", "final")).toThrow()
+    expect(store.targetForCanvas(owner, fork)).toBeUndefined()
+    expect(store.previous(owner, current)).toEqual(fixture("release").files)
+    expect(readdirSync(join(store.publicPath, first.projectId, "revisions")).sort()).toEqual([
+      "2",
+      "34",
+    ])
+  })
+
+  it("keeps the last checkpoint and rollback release when a final is aborted or withdrawn", () => {
+    const canvas = deliveredCanvas()
+    const first = publishLive(canvas, undefined, "A", "final")
+    const current = publishLive(canvas, first, "B", "checkpoint")
+    const controller = new AbortController()
+    const check = vi
+      .fn()
+      .mockImplementationOnce(authorize)
+      .mockImplementationOnce(() => {
+        controller.abort()
+        controller.signal.throwIfAborted()
+      })
+    const publish = () =>
+      store.publishCanvas(owner, current, "C", fixture("C"), canvas, scenes, check)
+    expect(publish).toThrow(/before commit/u)
+    restart()
+    store.recover(authorize)
+    expect(store.canvasReceipt(owner, "C", canvas, "final")).toBeUndefined()
+    expect(store.canvasReceipt(owner, "B", canvas, "checkpoint")).toEqual(current)
+    expect(store.previous(owner, current)).toEqual(fixture("A").files)
+    expect(readdirSync(join(store.publicPath, first.projectId, "revisions")).sort()).toEqual([
+      "1",
+      "2",
+    ])
+    scenes.unpublish(actor, canvas, "withdraw")
+    expect(publish).toThrow()
+    expect(() => publishLive(canvas, first, "B", "checkpoint")).toThrow()
+    expect(scenes.publicCanvas(canvas)).toBeUndefined()
+    expect(store.target(owner, 11)).toEqual(current)
   })
 
   it("requires a delivered, publicly visible owner canvas and checks it again at the switch", () => {
@@ -198,36 +385,46 @@ describe("Three.js project storage", () => {
     },
   )
 
-  it("discards an interrupted automatic intent before the switch but recovers a committed switch exactly once", () => {
-    const canvas = deliveredCanvas()
-    const publish = () =>
-      store.publishCanvas(owner, undefined, "request", fixture("live"), canvas, scenes, authorize)
-    const db = new DatabaseSync(options.database)
-    try {
-      db.exec(
-        "CREATE TRIGGER stop_discard BEFORE DELETE ON operations BEGIN SELECT raise(ABORT, 'process stopped'); END;",
-      )
-      fault.at = "switch"
-      expect(() => publish()).toThrow(/process stopped/u)
-      db.exec("DROP TRIGGER stop_discard")
-    } finally {
-      db.close()
-    }
-    fault.at = ""
-    restart()
-    store.recover(authorize)
-    expect(store.activeCanvasRelease(actor, canvas)).toBeUndefined()
-    expect(store.boundProjectId(owner, 11)).toBeUndefined()
-    fault.at = "receipt"
-    expect(() => publish()).toThrow(/after switch/u)
-    expect(store.activeCanvasRelease(actor, canvas)).toBeUndefined()
-    fault.at = ""
-    restart()
-    store.recover(authorize)
-    expect(store.activeCanvasRelease(actor, canvas)).toMatchObject({ revision: 1 })
-    expect(publish()).toEqual(store.target(owner, 11))
-    expect(store.activeCanvasRelease(actor, canvas)?.revision).toBe(1)
-  })
+  it.each(["checkpoint", "final"] as const)(
+    "discards an interrupted %s before the switch but recovers a committed switch exactly once",
+    (stage) => {
+      const canvas = deliveredCanvas()
+      const publish = () => publishLive(canvas, undefined, "request", stage)
+      const receipt = () => store.canvasReceipt(owner, "request", canvas, stage)
+      const db = new DatabaseSync(options.database)
+      try {
+        db.exec(
+          "CREATE TRIGGER stop_discard BEFORE DELETE ON operations BEGIN SELECT raise(ABORT, 'process stopped'); END;",
+        )
+        fault.at = "switch"
+        expect(() => publish()).toThrow(/process stopped/u)
+        expect(receipt()).toBeUndefined()
+        db.exec("DROP TRIGGER stop_discard")
+      } finally {
+        db.close()
+      }
+      fault.at = ""
+      restart()
+      store.recover(authorize)
+      expect(store.activeCanvasRelease(actor, canvas)).toBeUndefined()
+      expect(store.boundProjectId(owner, 11)).toBeUndefined()
+      expect(receipt()).toBeUndefined()
+      fault.at = "receipt"
+      expect(() => publish()).toThrow(/after switch/u)
+      expect(store.activeCanvasRelease(actor, canvas)).toBeUndefined()
+      expect(receipt()).toBeUndefined()
+      fault.at = ""
+      restart()
+      expect(receipt()).toBeUndefined()
+      const policy = vi.fn()
+      store.recover(policy)
+      expect(policy).not.toHaveBeenCalled()
+      expect(store.activeCanvasRelease(actor, canvas)).toMatchObject({ revision: 1 })
+      expect(receipt()).toEqual(store.target(owner, 11))
+      expect(publish()).toEqual(store.target(owner, 11))
+      expect(store.activeCanvasRelease(actor, canvas)?.revision).toBe(1)
+    },
+  )
 
   it("binds immutable approvals to the private owner, original message and start revision", () => {
     const first = store.save(owner, undefined, "request-one", fixture("first"))
@@ -319,6 +516,7 @@ describe("Three.js project storage", () => {
     const next = store.bindPreview(actor, second.id, 12)
     expect(store.canvasForProject(actor, projectId)).toBe(canvas)
     expect(store.activeCanvasRelease(actor, canvas)).toMatchObject({ projectId, revision: 1 })
+    expect(store.canvasReceipt(actor, "new", canvas, "final")).toBeUndefined()
     expect(store.activeCanvasRelease(actor, replacement)).toBeUndefined()
     const publication = store.confirm(actor, next, 12, authorize)
     expect(store.activeCanvasRelease(actor, canvas)).toBeUndefined()
@@ -382,6 +580,7 @@ describe("Three.js project storage", () => {
     }
     expect(store.target(creator, 12)).toEqual(target)
     store.withdraw(creator, publication.withdrawToken, 12, authorize)
+    expect(store.previous(creator, { ...target, revision: 2 })).toEqual(fixture("group").files)
     expect(() =>
       store.withdraw({ ...creator, topicId: 13 }, publication.withdrawToken, 12, authorize),
     ).toThrow()
@@ -483,6 +682,7 @@ describe("Three.js project storage", () => {
     const restoredToken = store.bindPreview(owner, restored.id, 26)
     expect(store.confirm(owner, restoredToken, 26, authorize).url).toBe(current.url)
     expect(state(first.projectId)?.revision).toBe(5)
+    expect(store.previous(owner, { ...target, revision: 5 })).toEqual(fixture("ver-3").files)
     expect(() => store.withdraw(owner, current.withdrawToken, 25, authorize)).toThrow()
   })
 

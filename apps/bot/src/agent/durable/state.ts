@@ -145,6 +145,15 @@ export type PendingResponse = {
   projectAdmission?: ProjectAdmission
   projectRetryReference?: string
   projectBuildFailed?: true
+  checkpointTasks?: string[]
+  projectRollback?: true
+  projectCheckpoint?: { projectId: string; revision: number; path: string }
+  projectPublication?: {
+    key: string
+    canvasId: string
+    stage: "checkpoint" | "final"
+    path?: string
+  }
   projectPreview?: ProjectPreviewReceipt
   sceneIds?: string[]
   canvasId?: string
@@ -203,7 +212,8 @@ async function captureProjectBinding(tx: Tx, pending: PendingResponse, reference
   const admission = pending.projectAdmission
   if (!admission) return
   const key = projectBindingKey(admission, reference)
-  const projectId = pending.projectPreview?.projectId ?? admission.projectId
+  const projectId =
+    pending.projectPreview?.projectId ?? pending.projectCheckpoint?.projectId ?? admission.projectId
   if (projectId) await tx.doc(ProjectBindingDoc, key, { projectId })
   else if (pending.projectBuildFailed) {
     // Status, replacement and later failures share one retry even across restarts.
@@ -225,7 +235,7 @@ export async function captureInterruptedBindings(
 ) {
   if (pending.answerEntryId !== undefined) return
   const status = pending.delivery.statusMessageId
-  if (pending.projectBuildFailed) {
+  if (pending.projectBuildFailed || pending.projectCheckpoint) {
     for (const id of delivered)
       if (id !== status && Number.isSafeInteger(id) && id > 0)
         await captureProjectBinding(tx, pending, id)

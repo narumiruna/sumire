@@ -45,7 +45,7 @@ const sourceTypes = new Set([".js", ".mjs", ".ts", ".css", ".glsl", ".vert", ".f
 const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW
 const fileFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
 
-function projectComponents(input: string): string[] {
+export function projectComponents(input: string): string[] {
   if ([".", "./", "/workspace", "/workspace/"].includes(input)) return []
   const relative = input.replace(/^(?:\/workspace\/|\.\/)/u, "")
   const parts = relative.split("/")

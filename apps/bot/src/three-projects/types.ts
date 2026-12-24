@@ -1,11 +1,9 @@
-export const threeProjectToolName = "threejs_build_project"
-export const openCanvasToolName = "threejs_open_canvas"
-export const unpublishSceneToolName = "threejs_unpublish_scene"
-export const liveCanvasToolNames = [
+export {
+  liveCanvasToolNames,
   openCanvasToolName,
   threeProjectToolName,
   unpublishSceneToolName,
-] as const
+} from "@narumitw/sumire-pi-threejs"
 export const threeProjectPublicPath = "/var/lib/sumire-three-projects"
 
 type ProjectActor = {

@@ -12,6 +12,7 @@ import { createRegistry, defineExtension, Harness, section } from "@earendil-wor
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node"
 import type { Inventory } from "@narumitw/sumire-contracts"
 import { createPolymarketTools, publicPolymarketToolNames } from "@narumitw/sumire-pi-polymarket"
+import { threejsSkillsPath } from "@narumitw/sumire-pi-threejs"
 import { createUrlTool, urlReaderSkillsPath } from "@narumitw/sumire-pi-url-reader"
 import { effectivePolicy, policySchema } from "@narumitw/sumire-policy"
 import type { RuntimeConfigReader } from "@narumitw/sumire-runtime-config"
@@ -48,7 +49,8 @@ import {
   createToolSelectionExtension,
   guardDurableTool,
 } from "./durable/codemode.js"
-import { canvasInstructions, liveCanvas, type SendCanvas } from "./durable/live-canvas.js"
+import { recoverLiveBuilds } from "./durable/live-build.js"
+import { liveCanvas, type SendCanvas } from "./durable/live-canvas.js"
 import { type GeneratedMedia, GeneratedMediaFiles } from "./durable/media.js"
 import { migrateCodemodeStores } from "./durable/migration.js"
 import { createProgressExtension } from "./durable/progress.js"
@@ -108,6 +110,7 @@ export async function createPiSessionFactory(
     agentDir,
     additionalSkillPaths: [
       settings.botSkillsDir,
+      path.join(threejsSkillsPath, "create-threejs-project", "SKILL.md"),
       path.join(urlReaderSkillsPath, "load-public-url", "SKILL.md"),
     ],
     noExtensions: true,
@@ -541,7 +544,6 @@ export async function createPiSessionFactory(
                 ? agent.callable.map((tool) => tool.name).filter((name) => !direct.includes(name))
                 : []
               return [
-                ...(openCanvas ? [canvasInstructions] : []),
                 "This chat's current tool access is listed below. Skills and conversation history describe capabilities, not tool authorization.",
                 `Direct tools: ${direct.join(", ") || "none"}.`,
                 `Additional tools through codemode: ${indirect.join(", ") || "none"}.`,
@@ -676,6 +678,7 @@ export async function createPiSessionFactory(
           authorizeMedia,
           cleanup,
         })
+        if (projects) await recoverLiveBuilds(harness, projects.store, chatId)
         assertSessionPolicy()
         admissionReady = true
         logger.info("Pi chat tool access", {

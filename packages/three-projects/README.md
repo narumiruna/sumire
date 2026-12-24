@@ -2,6 +2,8 @@
 
 This private workspace builds, previews, and serves Three.js projects. It does not depend on the Telegram bot or manage approvals.
 
+The bot uses `projectComponents(path)` from the worker entry point to compare validated workspace-relative directories across builds. The worker still checks the path and opens each directory inside the workspace when it takes the source snapshot.
+
 ## Quick start
 
 From the repository root, install the root workspace dependencies with `npm ci`. Then run:

@@ -114,6 +114,7 @@ it("follows project revisions, withdrawal and recovery without reloading the dra
     .mockResolvedValueOnce(Response.json({ revision: 1 }))
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValueOnce(Response.json({ revision: 1, projectRevision: 3 }))
+    .mockResolvedValueOnce(new Response(null, { status: 410 }))
   await vi.advanceTimersByTimeAsync(2_000)
   expect(view.setProject).toHaveBeenLastCalledWith(2)
   await vi.advanceTimersByTimeAsync(2_000)
@@ -123,6 +124,10 @@ it("follows project revisions, withdrawal and recovery without reloading the dra
   await vi.advanceTimersByTimeAsync(4_000)
   expect(view.setInterrupted).toHaveBeenLastCalledWith(false)
   expect(view.setProject).toHaveBeenLastCalledWith(3)
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(view.setProject.mock.lastCall?.[0]).toBeUndefined()
+  expect(view.unavailable).toHaveBeenCalledOnce()
+  expect(fetch).toHaveBeenCalledTimes(6)
   expect(view.display).toHaveBeenCalledTimes(1)
 })
 

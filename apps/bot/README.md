@@ -10,13 +10,14 @@ Sumire's Telegram bot service, built on Pi and isolated under `./apps/bot`.
 - `@earendil-works/pi-ai`: provider/model and media primitives.
 - `@narumitw/sumire-progress`: repository-owned Pi package for structured multi-step progress.
 - `@narumitw/sumire-pi-url-reader`: repository-owned Pi package for agent-driven public URL loading.
+- [`@narumitw/sumire-pi-threejs`](../../packages/pi-threejs/README.md): Pi Durable tool factories and the `create-threejs-project` skill.
 - grammY: Telegram Bot API.
 - Biome: formatting and linting.
 - `@firecrawl/anydoc`: isolated local document-to-Markdown conversion without hosted OCR.
 - `@narumitw/otter-cli`: non-interactive Otter expense management used by the bundled Agent Skill.
 - Vitest: tests.
 
-There is no custom agent loop and no Vercel AI SDK. Telegram code owns only update routing and the mapping from Telegram chat IDs to Pi sessions.
+There is no custom agent loop and no Vercel AI SDK. The bot handles Telegram routing, per-chat sessions, authorization and delivery.
 
 ## Current implementation
 
@@ -68,7 +69,9 @@ npm run build --workspace @narumitw/sumire
 npm start --workspace @narumitw/sumire
 ```
 
-The scripts run from the repository root and load its `.env`; workspace-local `.env` overrides are not loaded. Paths such as `instructions`, `skills`, and `.telegramagent` resolve against the application root. By default, coding tools use Gondolin's per-chat `/workspace`. For local QEMU runs outside Compose, install the [VM dependencies and guest image](../../docs/gondolin-sandbox.md#image-and-deployment). Outside Docker, `native` runs coding tools directly on your machine. Native Three.js project tools require the packaged Docker runtime; a standalone HTTPS WebUI can still display stored JSON scenes. Pi's default system prompt is preserved. The bot renders `instructions/APPEND_SYSTEM.md` and appends it as an addendum; it does not replace Pi's default instructions. This file must contain exactly one `{{SOUL_SECTION}}` placeholder for `instructions/SOUL.md`. The Durable integration reuses the prompt builder shipped with the pinned Pi Coding Agent package without creating an AgentSession. Skills are discovered from `./skills` and the bundled URL-reader package. The **Skills** page has one switch per skill for all allowed chats. Only selected loaded skills appear in each chat’s model prompt; skills do not grant tool access. Restart the bot after changing skill files.
+The scripts run from the repository root and load its `.env`; workspace-local `.env` overrides are not loaded. Paths such as `instructions`, `skills`, and `.telegramagent` resolve against the application root. By default, coding tools use Gondolin's per-chat `/workspace`. For local QEMU runs outside Compose, install the [VM dependencies and guest image](../../docs/gondolin-sandbox.md#image-and-deployment). Outside Docker, `native` runs coding tools directly on your machine. Native Three.js project tools require the packaged Docker runtime; a standalone HTTPS WebUI can still display stored JSON scenes. Pi's default system prompt is preserved. The bot renders `instructions/APPEND_SYSTEM.md` and appends it as an addendum; it does not replace Pi's default instructions. This file must contain exactly one `{{SOUL_SECTION}}` placeholder for `instructions/SOUL.md`. The Durable integration reuses the prompt builder shipped with the pinned Pi Coding Agent package without creating an AgentSession.
+
+Pi discovers skills from `./skills` and the `pi-url-reader` and `pi-threejs` packages. In [**Skills**](../../docs/webui.md#skills), enable `create-threejs-project` to offer guidance for creating and editing 3D works. The prompt lists selected skills; Pi can read the instructions on demand. Skills do not grant tool access. Restart after changing local skills; rebuild the bot image for bundled changes.
 
 For development:
 
@@ -328,18 +331,24 @@ The reusable Pi login client and `/provider-login` extension remain in `packages
 Complete [project setup](../../docs/webui.md#enable-project-publishing). In **Tool permissions → Three.js scenes**, allow `threejs_open_canvas`, `threejs_build_project` and `threejs_unpublish_scene` only if every authorized user may publish immediately.
 
 1. Ask Sumire for a public 3D work, for example: “Draw a house with a red roof on a public live canvas.” The bot sends a **public Live Canvas** at `https://sumire.example.com/three/<id>`. Anyone with the link can watch without signing in. A light gray grid and **正在創作中…** appear until the first verified project is ready.
-2. Reply to the canvas message or a linked answer to request edits. Only the creator in the original chat and topic can edit. Reply to a failed first build to retry. A failed update or `/cancel` leaves the previous version public. An uncertain link delivery does not authorize publication or a second send.
+2. Reply to the canvas message or a linked answer to request edits. Only the creator in the original chat and topic can edit. Reply to a failed first build to retry. If link delivery is uncertain, Sumire cannot publish or send a replacement link.
 3. Select **撤下畫布** or ask Sumire to unpublish the canvas in the original chat and topic. After a reset, include the exact link for withdrawal. A pasted link does not authorize edits. The administrator can restore public access at the same URL in [3D scenes](../../docs/webui.md#3d-scenes).
 
-Links have no automatic expiry. Restarting the bot or using `/reset` does not withdraw published content. Existing JSON drawings remain viewable and can be withdrawn or restored. Sumire no longer creates, reads back or edits them through Pi tools. A new project on an existing live canvas does not modify the stored drawing.
+Links have no automatic expiry. A failed build, restart, `/cancel` or `/reset` leaves the canvas public, even if it is blank or shows an unfinished version. Existing JSON drawings remain viewable and can be withdrawn or restored. Sumire no longer creates, reads back or edits them through Pi tools. A new project on an existing live canvas does not modify the stored drawing.
 
 ## Publish an interactive Three.js project
 
 Every new 3D work uses a Three.js project, even a single geometric shape. Native Docker builds need the `three-native` worker profile. QEMU uses disposable guests. Users need WebGL 2 to view the project. The canvas does not need a separate display hostname or wildcard DNS.
 
-**Each successful live build publishes the program and every bundled asset automatically.** The worker checks desktop and mobile rendering internally. The bot does not send screenshots or confirmation buttons for live builds. Include only files intended for public access. To roll back, reply to the project and ask to restore the previous release.
+**Each successful live build publishes the program and every bundled asset immediately.** Include only files intended for public access. There are no Telegram screenshots or confirmation buttons for live builds.
 
-Standalone projects without a live canvas retain their own confirmation and withdrawal flow. Withdrawing a canvas does not recall downloaded copies or withdraw a separate standalone publication.
+Simple works can go straight to the final version. For more complex work, Sumire can show intermediate versions (checkpoints) at the same link. Each live request allows up to two checkpoint attempts and one successful final. The worker rebuilds the project and checks rendering on desktop and mobile at each stage. A checkpoint uses one attempt even if the worker fails. A failed final can be retried.
+
+While visible, the canvas checks for updates about every two seconds and can skip versions. Checkpoints trigger no extra Telegram notifications.
+
+To roll back, reply to the canvas and ask to restore the preceding **final** version, even if a checkpoint is currently public. If the project has only checkpoints, there is nothing to restore.
+
+Standalone projects do not support checkpoints. The creator must confirm publication after reviewing the preview. Withdrawing a canvas does not recall downloaded copies or withdraw a separate standalone publication.
 
 ## Telegram message length and Morsel
 
