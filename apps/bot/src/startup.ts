@@ -62,7 +62,11 @@ export async function startApplication(): Promise<void> {
       mcp = new McpAdmin(store, settings.botWorkdir, runtime)
       githubAuth = new GitHubAuth(store, runtime)
       scenes = new SceneStore(path.join(settings.projectRoot, ".telegramagent/three-scenes.sqlite"))
-      if (settings.threeProjectsBaseDomain) {
+      // Standalone native runs do not have the container's publication volume or worker socket.
+      if (
+        settings.threeProjectsBaseDomain &&
+        (settings.vmBackend === "qemu" || target === "--image-backend=native")
+      ) {
         projectStore = new ThreeProjectStore({
           database: path.join(settings.projectRoot, ".telegramagent/three-projects.sqlite"),
           drafts: path.join(settings.projectRoot, ".telegramagent/three-project-drafts"),

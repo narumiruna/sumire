@@ -343,7 +343,7 @@ Project publishing is separate from the **3D scenes** list. The list and `/three
 
 ### Enable project publishing
 
-Both backends support projects. The `three-projects` profile serves confirmed releases. The `three-native` profile runs the offline worker for `BOT_VM_BACKEND=native`. The JSON scene viewer uses neither service.
+Both Docker backends support projects. Standalone native runs do not open the project store or connect to a worker. The `three-projects` profile serves confirmed releases. The `three-native` profile runs the offline worker for `BOT_VM_BACKEND=native`. The JSON scene viewer uses neither service.
 
 1. Use the same `SUMIRE_ORIGIN` as the WebUI. For `https://sumire.example.com`, each project uses `https://<project-id>.sumire.example.com/` on port 443, even if the WebUI uses a custom port. Projects have separate origins but share the WebUI's site. Keep cookies host-only. If you used a dedicated project domain before, update existing links: the old hostname is not served automatically.
 2. Configure wildcard DNS and TLS for `*.sumire.example.com`. Redirect HTTP to HTTPS. Route the exact WebUI hostname to `127.0.0.1:17465` and the project wildcard only to the display service at `127.0.0.1:17467`. Preserve the project hostname in `Host` without a port suffix. Do not cache redirects, pages, assets, or not-found responses. Do not give the display service bot credentials.
