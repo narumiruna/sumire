@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs"
-import path from "node:path"
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context"
 import type { ToolExecutionApi } from "@earendil-works/pi-durable"
 import { expect, it, vi } from "vitest"
@@ -7,7 +5,6 @@ import {
   buildProjectTool,
   openCanvasTool,
   readProjectTool,
-  threejsSkillsPath,
   unpublishSceneTool,
 } from "../src/index.js"
 
@@ -122,33 +119,25 @@ it("does not report a preview or failure as published", async () => {
   })
 })
 
-it("accepts the bundled skill examples and exposes the remaining budget to the model", async () => {
-  const skill = readFileSync(
-    path.join(threejsSkillsPath, "create-threejs-project", "SKILL.md"),
-    "utf8",
-  )
-  const examples = [...skill.matchAll(/\x60(\{"path":[^\x60]+\})\x60/gu)].map((match) =>
-    JSON.parse(match[1] ?? ""),
-  )
+it.each([
+  { input: { path: "shrine" }, expectedStage: "final" },
+  { input: { path: "shrine", stage: "checkpoint" }, expectedStage: "checkpoint" },
+  { input: { path: "shrine", stage: "final" }, expectedStage: "final" },
+])("reports the live build stage and next action for $input", async ({ input, expectedStage }) => {
   const tool = buildProjectTool(true, limits, async ({ stage }) =>
     stage === "checkpoint" ? { revision: 1, remainingCheckpoints: 1 } : { revision: 2 },
   )
-  const stages = []
-  for (const input of examples) {
-    const result = await tool.execute(input, api, context)
-    const part = result.output?.[0]
-    if (part?.type !== "text") throw new Error("Missing response")
-    const payload = JSON.parse(part.text.split("\n")[0] ?? "")
-    expect(payload).toEqual(result.details)
-    stages.push(payload.stage)
-    if (payload.stage === "checkpoint")
-      expect(payload).toMatchObject({
-        published: true,
-        nextAction: "continue",
-        remainingCheckpoints: 1,
-      })
-  }
-  expect(stages).toEqual(["final", "checkpoint", "final"])
+  const result = await tool.execute(input, api, context)
+  const part = result.output?.[0]
+  if (part?.type !== "text") throw new Error("Missing response")
+  expect(JSON.parse(part.text.split("\n")[0] ?? "")).toEqual(result.details)
+  expect(result.details).toEqual({
+    stage: expectedStage,
+    published: true,
+    ...(expectedStage === "checkpoint"
+      ? { revision: 1, remainingCheckpoints: 1, nextAction: "continue" }
+      : { revision: 2, nextAction: "complete" }),
+  })
 })
 
 it("rejects standalone checkpoints and reports exhaustion without claiming a publication", async () => {
