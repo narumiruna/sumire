@@ -238,7 +238,7 @@ export async function createPiSessionFactory(
           available: Boolean(sceneStore && control.sendCanvas && projects),
           reason:
             sceneStore && control.sendCanvas && projects
-              ? "With all three tools enabled, verified projects and bundled assets publish automatically on a public canvas."
+              ? "With all three tools enabled, 3D works and bundled assets are public by default without separate confirmation, even in private chats."
               : "Requires an HTTPS SUMIRE_ORIGIN, Telegram canvas delivery and a configured Three.js project worker.",
         },
         [unpublishSceneToolName]: {

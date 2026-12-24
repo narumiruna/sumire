@@ -392,6 +392,7 @@ async function setup(
     submit,
     publish,
     send,
+    sendText,
   }
 }
 
@@ -419,6 +420,24 @@ it("keeps the original canvas across scripted public requests and does not publi
   await submit("替原畫布加燈", 1002, button.id)
   expect(f.canvas.sent).toHaveBeenCalledOnce()
   expect(f.store.activeCanvasRelease(f.actor, id)?.revision).toBe(2)
+})
+
+it("offers public delivery by default and publishes a scripted 3D request in one turn", async () => {
+  const f = await setup(forum, 42, true)
+  f.pi.enqueue(openCanvasToolName, {}, false)
+  f.pi.enqueue(threeProjectToolName, { path: "demo", stage: "final" }, false)
+  f.pi.enqueueAnswer("")
+  await f.sendText("@test_bot 用照片做貼圖，製作可以旋轉的 3D 展覽")
+
+  const open = f.pi.requests[0]?.tools.find((tool) => tool.function.name === openCanvasToolName)
+  expect(open?.function).toMatchObject({
+    description: expect.stringContaining("Do not ask for separate publication permission"),
+  })
+  const { id } = f.canvasReceipt()
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+  expect(f.canvas.sent).toHaveBeenCalledBefore(f.worker.build)
+  expect(f.store.activeCanvasRelease(f.actor, id)?.revision).toBe(1)
+  expect(f.messages.filter(({ text }) => text === "作品已發布到原畫布。")).toHaveLength(1)
 })
 
 it("requires a project even for a simple house and rejects scene arguments before delivery", async () => {
@@ -488,6 +507,9 @@ it.each([privateChat, group, forum])(
       if (!pending) throw new Error("Missing canvas before delivery")
       expect(f.scenes.readOwned(f.actor, pending.id)).toMatchObject(blankCanvas)
       expect(f.scenes.canvasDelivery(f.actor, pending.id)).toBe("sending")
+      const notice = f.messages.find(({ text }) => text.includes(`/three/${pending.id}`))
+      expect(notice?.text).toContain("畫布一開始是空白的，第一版通過驗證後會自動顯示")
+      expect(notice?.text).toContain("所有隨附素材都會自動公開")
       expect(f.store.activeCanvasRelease(f.actor, pending.id)).toBeUndefined()
       expect(bind).not.toHaveBeenCalled()
       expect(f.worker.build).not.toHaveBeenCalled()
