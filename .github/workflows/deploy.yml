@@ -56,11 +56,17 @@ jobs:
           SUMIRE_ORIGIN: ${{ vars.SUMIRE_ORIGIN }}
         run: |
           docker compose build sumire
-          if [[ "$BOT_VM_BACKEND" == qemu && "$SUMIRE_ORIGIN" =~ [^[:space:]] ]]; then
+          if [[ "$SUMIRE_ORIGIN" =~ [^[:space:]] ]]; then
             export COMPOSE_PROFILES=three-projects
           else
             unset COMPOSE_PROFILES
             docker compose --profile three-projects stop three-projects
+          fi
+          if [[ "$BOT_VM_BACKEND" == native && -n "${COMPOSE_PROFILES:-}" ]]; then
+            export COMPOSE_PROFILES=three-projects,three-native
+            docker compose build three-worker
+          else
+            docker compose --profile three-native stop three-worker
           fi
           docker compose up -d --no-build --remove-orphans --force-recreate --wait --wait-timeout 180
           docker image prune -f

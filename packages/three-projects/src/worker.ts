@@ -5,13 +5,21 @@ import { dirname, extname, join } from "node:path"
 import type { Writable } from "node:stream"
 import type { VM } from "@earendil-works/gondolin"
 import { artifactType, makeManifest } from "./artifacts.js"
-import { contentSecurityPolicy } from "./display.js"
+import { runNative } from "./native-channel.js"
 import {
   threeProjectLimits as limits,
   type ProjectArtifact,
   type ProjectFile,
   type ProjectPreviewImages,
 } from "./types.js"
+import {
+  checkExit,
+  maxPath,
+  readResults,
+  segment,
+  type WorkerRole,
+  workerArgs,
+} from "./worker-phase.js"
 
 import {
   type ReportStage,
@@ -28,11 +36,8 @@ export {
   type WorkerDetails,
 } from "./worker-progress.js"
 
-type WorkerRole = "build" | "render"
-
-const maxPath = 240
+type RunPhase = (stdout?: Writable) => Promise<ProjectFile[]>
 const maxDepth = 8
-const segment = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/u
 const privateName =
   /^(?:node_modules|package(?:-lock)?\.json|npm-shrinkwrap\.json|tsconfig(?:\.|$)|vite\.config(?:\.|$)|postcss\.config(?:\.|$))/iu
 const sourceTypes = new Set([".js", ".mjs", ".ts", ".css", ".glsl", ".vert", ".frag"])
@@ -211,12 +216,18 @@ function checkPng(bytes: Buffer, { width, height }: { width: number; height: num
   return bytes
 }
 
-/** The input staging directory, QEMU process, and writable root disk belong to one phase. */
+/** The bot owns admission, deadlines, input snapshots and output validation on both backends. */
 export class ThreeProjectWorker {
   readonly #stop = new AbortController()
   #active: Promise<unknown> | undefined
 
-  constructor(private readonly imageRoot = "/opt/three-projects") {}
+  private readonly backend: "qemu" | "native"
+  private readonly imageRoot: string
+
+  constructor(options: { backend: "qemu" | "native" } | string = "/opt/three-projects") {
+    this.backend = typeof options === "string" ? "qemu" : options.backend
+    this.imageRoot = typeof options === "string" ? options : "/opt/three-projects"
+  }
 
   build(
     workspace: string,
@@ -228,39 +239,11 @@ export class ThreeProjectWorker {
       const files = await this.#phase(limits.buildMs, signal, report, async (signal) => {
         report.start("source")
         const source = await snapshot(workspace, projectPath, signal)
-        report.start("build_vm")
-        return this.#withGuest("build", source, signal, report, async (vm) => {
+        report.start(this.backend === "native" ? "build_native" : "build_vm")
+        return this.#withWorker("build", source, signal, report, async (run) => {
           report.start("build")
-          await this.#exec(
-            vm,
-            "build",
-            [String(limits.files), String(limits.artifactBytes), String(maxPath)],
-            signal,
-          )
+          const files = await run()
           report.start("artifact")
-          const raw = await readGuest(
-            vm,
-            "/tmp/files.json",
-            limits.files * (maxPath + 3) + 2,
-            signal,
-          )
-          let manifest: unknown
-          try {
-            manifest = JSON.parse(raw.toString("utf8"))
-          } catch {
-            throw new ThreeProjectWorkerError("build")
-          }
-          if (!Array.isArray(manifest)) throw new ThreeProjectWorkerError("build")
-          if (manifest.length > limits.files) throw new ThreeProjectWorkerError("limit")
-          const files: ProjectFile[] = []
-          let remaining = limits.artifactBytes
-          for (const name of manifest) {
-            if (typeof name !== "string" || !artifactType(name))
-              throw new ThreeProjectWorkerError("build")
-            const bytes = await readGuest(vm, `/tmp/result/${name}`, remaining, signal)
-            remaining -= bytes.length
-            files.push({ path: name, bytes })
-          }
           validateFiles(files, "build")
           return files
         })
@@ -291,7 +274,7 @@ export class ThreeProjectWorker {
     this.#stop.signal.throwIfAborted()
     if (this.#active) throw ThreeProjectWorkerError.busy()
     const signal = AbortSignal.any([caller, this.#stop.signal])
-    const work = action(signal, new WorkerProgress(onStage))
+    const work = action(signal, new WorkerProgress(onStage, this.backend))
     this.#active = work
     try {
       const result = await work
@@ -308,44 +291,40 @@ export class ThreeProjectWorker {
     report: WorkerProgress,
   ): Promise<ProjectPreviewImages> {
     return this.#phase(limits.previewMs, parent, report, async (signal) => {
-      report.start("render_vm")
+      report.start(this.backend === "native" ? "render_native" : "render_vm")
       validateFiles(files, "preview")
-      // Take a private copy before the first await. The render guest never receives the source mount.
+      // Take a private copy before the first await. Rendering receives only the validated artifact.
       const snapshot = files.map(({ path, bytes }) => ({ path, bytes: Buffer.from(bytes) }))
-      const params = JSON.stringify({
-        files: snapshot.map(({ path }) => [path, artifactType(path)]),
-        views: { desktop: limits.desktop, mobile: limits.mobile },
-        maxBytes: limits.previewBytes,
-        csp: contentSecurityPolicy,
-      })
-      return this.#withGuest("render", snapshot, signal, report, async (vm) => {
+      return this.#withWorker("render", snapshot, signal, report, async (run) => {
         report.start("render_start")
         const markers = renderProgress(report, signal)
+        let output: ProjectFile[]
         try {
-          await this.#exec(vm, "render", [params], signal, markers.stdout)
+          output = await run(markers.stdout)
         } finally {
           markers.finish()
         }
         if (report.first) throw report.first
         report.start("images")
-        const version = await readGuest(vm, "/tmp/result/browser-version", 32, signal)
-        const browserVersion = version.toString("ascii")
+        const [version, desktop, mobile] = output
+        if (
+          output.length !== 3 ||
+          version?.path !== "browser-version" ||
+          version.bytes.length > 32 ||
+          desktop?.path !== "desktop.png" ||
+          mobile?.path !== "mobile.png"
+        )
+          throw new ThreeProjectWorkerError("preview")
+        if (desktop.bytes.length + mobile.bytes.length > limits.previewBytes)
+          throw new ThreeProjectWorkerError("limit")
+        const browserVersion = version.bytes.toString("ascii")
         if (!/^\d+\.\d+\.\d+\.\d+$/u.test(browserVersion))
           throw new ThreeProjectWorkerError("preview")
-        const desktop = checkPng(
-          await readGuest(vm, "/tmp/result/desktop.png", limits.previewBytes, signal),
-          limits.desktop,
-        )
-        const mobile = checkPng(
-          await readGuest(
-            vm,
-            "/tmp/result/mobile.png",
-            limits.previewBytes - desktop.length,
-            signal,
-          ),
-          limits.mobile,
-        )
-        return { desktop, mobile, browserVersion }
+        return {
+          desktop: checkPng(desktop.bytes, limits.desktop),
+          mobile: checkPng(mobile.bytes, limits.mobile),
+          browserVersion,
+        }
       })
     })
   }
@@ -361,7 +340,7 @@ export class ThreeProjectWorker {
     const signal = AbortSignal.any([parent, timeout])
     const abort = () => {
       if (timeout.aborted) report.fail(new ThreeProjectWorkerError("timeout"), "host_timeout")
-      else report.fail(parent.reason, this.#stop.signal.aborted ? "vm_interrupted" : "cancelled")
+      else report.fail(parent.reason, this.#stop.signal.aborted ? report.interruption : "cancelled")
     }
     signal.addEventListener("abort", abort, { once: true })
     try {
@@ -379,13 +358,16 @@ export class ThreeProjectWorker {
     }
   }
 
-  async #withGuest<T>(
+  async #withWorker<T>(
     role: WorkerRole,
     files: ProjectFile[],
     signal: AbortSignal,
     report: WorkerProgress,
-    action: (vm: VM) => Promise<T>,
+    action: (run: RunPhase) => Promise<T>,
   ): Promise<T> {
+    if (this.backend === "native") {
+      return action((stdout) => runNative(role, files, signal, stdout))
+    }
     const staging = await mkdtemp(join(tmpdir(), "sumire-three-"))
     let vm: VM | undefined
     let closing: Promise<void> | undefined
@@ -425,7 +407,11 @@ export class ThreeProjectWorker {
       })
       await vm.start()
       signal.throwIfAborted()
-      return await action(vm)
+      const guest = vm
+      return await action(async (stdout) => {
+        await this.#exec(guest, role, workerArgs(role, files), signal, stdout)
+        return readResults(role, (path, limit) => readGuest(guest, `/tmp/${path}`, limit, signal))
+      })
     } catch (error) {
       if (!signal.aborted && !report.first) report.fail(error)
       throw error
@@ -465,13 +451,6 @@ export class ThreeProjectWorker {
       { cwd: "/opt/worker", signal, stdout: stdout ?? "ignore", stderr: "ignore" },
     )
     signal.throwIfAborted()
-    if (result.ok) return
-    if (result.exitCode === 11) throw new ThreeProjectWorkerError("limit")
-    if (result.exitCode === 12) throw new ThreeProjectWorkerError("asset")
-    if (result.exitCode === 13) throw new ThreeProjectWorkerError("network")
-    if (result.exitCode === 14) throw new ThreeProjectWorkerError("timeout")
-    if (result.exitCode === 10)
-      throw new ThreeProjectWorkerError(role === "build" ? "build" : "preview")
-    throw new ThreeProjectWorkerError("unavailable")
+    checkExit(role, result.ok ? 0 : result.exitCode || null)
   }
 }

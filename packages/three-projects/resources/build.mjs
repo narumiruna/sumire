@@ -3,11 +3,13 @@ import { mkdir, readdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { build } from "vite"
 
-const root = "/input"
-const result = "/tmp/result"
-const worker = "/opt/worker"
+const native = process.argv.at(-1) === "--native"
+const root = native ? path.join(process.cwd(), "input") : "/input"
+const outputDir = native ? process.cwd() : "/tmp"
+const result = path.join(outputDir, "result")
+const worker = import.meta.dirname
 const dependency = `${worker}/node_modules/three/`
-const [maxFiles, maxBytes, maxPath] = process.argv.slice(2).map(Number)
+const [maxFiles, maxBytes, maxPath] = process.argv.slice(2, 5).map(Number)
 const namePattern = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/u
 const paths = new Set()
 let total = 0
@@ -112,7 +114,7 @@ try {
     }
   }
   await publicAssets(`${root}/public`)
-  await writeFile("/tmp/files.json", JSON.stringify([...paths].sort()))
+  await writeFile(path.join(outputDir, "files.json"), JSON.stringify([...paths].sort()))
 } catch {
   process.exitCode ??= 10
 }

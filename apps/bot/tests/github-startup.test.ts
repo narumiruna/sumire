@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest"
 
 const f = vi.hoisted(() => ({
   events: [] as string[],
+  native: false,
   modelRuntime: {},
   closeFailure: false,
   authCloseFailure: false,
@@ -22,7 +23,8 @@ const f = vi.hoisted(() => ({
 vi.mock("../src/config/settings.js", () => ({
   loadSettings: () => ({
     botToken: "fixture-token",
-    vmBackend: "qemu",
+    vmBackend: f.native ? "native" : "qemu",
+    threeProjectsBaseDomain: f.native ? "sumire.example.test" : undefined,
     projectRoot: "/fixture",
     botSessionLogDir: "/fixture/sessions",
   }),
@@ -41,6 +43,26 @@ vi.mock("../src/admin/store.js", () => ({
   AdminStore: class {
     close() {
       f.events.push("store-close")
+    }
+  },
+}))
+vi.mock("../src/three-projects/store.js", () => ({
+  ThreeProjectStore: class {
+    recover() {
+      f.events.push("project-recover")
+    }
+    close() {
+      f.events.push("project-close")
+    }
+  },
+}))
+vi.mock("@narumitw/sumire-three-projects/worker", () => ({
+  ThreeProjectWorker: class {
+    constructor({ backend }: { backend: string }) {
+      f.events.push(`project-worker-${backend}`)
+    }
+    async close() {
+      f.events.push("project-worker-close")
     }
   },
 }))
@@ -121,6 +143,7 @@ import { startApplication } from "../src/startup.js"
 
 afterEach(() => {
   f.events.length = 0
+  f.native = false
   f.closeFailure = false
   f.authCloseFailure = false
   f.factoryFailure = false
@@ -129,6 +152,25 @@ afterEach(() => {
   f.close.mockClear()
   f.githubAuth.close.mockClear()
 })
+
+it.each([false, true])(
+  "opens native project storage only in the packaged runtime (Docker: %s)",
+  async (docker) => {
+    f.native = true
+    if (docker) process.argv.push("--image-backend=native")
+    try {
+      await expect(startApplication()).rejects.toThrow("fixture transport failure")
+      expect(f.events).toContain("telegram-start")
+      expect(f.events.filter((name) => name.startsWith("project-"))).toEqual(
+        docker
+          ? ["project-recover", "project-worker-native", "project-worker-close", "project-close"]
+          : [],
+      )
+    } finally {
+      if (docker) process.argv.pop()
+    }
+  },
+)
 
 it("rejects a mismatched Docker backend before opening state or starting transport", async () => {
   process.argv.push("--image-backend=native")

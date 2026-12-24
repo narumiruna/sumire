@@ -111,9 +111,7 @@ export function loadSettings(
   return {
     admin,
     vmBackend: parsed.BOT_VM_BACKEND,
-    ...(parsed.BOT_VM_BACKEND === "qemu" && parsed.SUMIRE_ORIGIN
-      ? { threeProjectsBaseDomain: parsed.SUMIRE_ORIGIN.baseDomain }
-      : {}),
+    ...(parsed.SUMIRE_ORIGIN ? { threeProjectsBaseDomain: parsed.SUMIRE_ORIGIN.baseDomain } : {}),
     projectRoot: root,
     botWorkdir: path.resolve(workdir),
     botToken: parsed.BOT_TOKEN,

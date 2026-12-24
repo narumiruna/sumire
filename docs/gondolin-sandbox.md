@@ -13,21 +13,13 @@ Both backends expose `read`, `write`, `edit`, and `bash` to Pi. Direct and CodeM
 
 - Each native chat starts in `.telegramagent/sessions/<chat-id>/native-workspace`. This directory persists across restarts and is separate from the QEMU workspace. The working directory is **not** a filesystem restriction. Absolute paths, parent paths, processes, the bot home and network are not isolated. CodeMode's QuickJS sandbox does not restrict the host tools it calls.
 - Bash does not inherit the full bot environment. It receives runtime paths, the configured Otter token and the applied GitHub credential when available. Unlike in QEMU, these are real tokens. Filtering environment variables does not prevent access to other same-user data.
-- The native runtime image omits the Gondolin SDK, QEMU and all guest images. The shared build still compiles the TypeScript packages. Native mode disables Three.js project builds, previews and publication controls. WebUI, webhook and JSON scenes can still use `SUMIRE_ORIGIN`.
+- The native runtime image omits the Gondolin SDK, QEMU and all guest images. The shared build still compiles the TypeScript packages. [Native Three.js builds and previews](webui.md#enable-project-publishing) run in a separate offline container, not in the bot's shell. The WebUI, webhook and JSON scenes do not need that worker.
 
 ### Switch or roll back
 
 1. Wait for active requests and deliveries to finish. Pause untrusted chats. Back up state and workspaces together, and retain the previous image. A backend switch cancels pending work when a chat reopens. It does not erase history, migrate workspace files or revoke stored permissions. Review saved grants before switching back.
-2. For Docker Compose, set `BOT_VM_BACKEND=native` or `BOT_VM_BACKEND=qemu` in the root `.env`. Rebuild and recreate from the repository root. To switch to native, disable any project wildcard ingress and run:
-
-   ```sh
-   docker compose build sumire
-   docker compose --profile three-projects stop three-projects
-   docker compose up -d --no-build --force-recreate --wait sumire
-   ```
-
-   To return to QEMU, set `qemu` and run `docker compose up -d --build --force-recreate --wait sumire`. To restore project display, follow [project setup](webui.md#enable-project-publishing). Do not delete volumes. A restart alone does not reload configuration, and a mismatched image refuses startup.
-3. For GitHub Actions, `deploy.yml` uses `native` when the repository **variable** `BOT_VM_BACKEND` is unset or empty. Set it to `qemu` before deploying to keep VM isolation and project publishing. No new secret is required. The deployment workflow builds the selected target. It runs the display service only for QEMU with a configured `SUMIRE_ORIGIN`; otherwise it stops that service. Published artifacts remain on the volume.
+2. For Docker Compose, set `BOT_VM_BACKEND=native` or `BOT_VM_BACKEND=qemu` in the root `.env`. Rebuild and recreate from the repository root. For a bot without project hosting, run `docker compose up -d --build --force-recreate --wait sumire`. For projects, follow [project setup](webui.md#enable-project-publishing) for the selected backend. When returning to QEMU, stop the unused native worker with `docker compose --profile three-native stop three-worker`. Do not delete volumes. A restart alone does not reload configuration, and a mismatched image refuses startup.
+3. For GitHub Actions, `deploy.yml` uses `native` when the repository **variable** `BOT_VM_BACKEND` is unset or empty. Set it to `qemu` to keep VM isolation for coding tools. With `SUMIRE_ORIGIN` set, deployment starts the display service for both backends and the offline worker only for native. It stops unused services without deleting published artifacts. Review existing grants and wildcard routing before upgrading: an active route can make previously published projects reachable again.
 4. In **Tool permissions**, review the grants for the selected backend and save. For nested calls, also allow `codemode`. On a trusted staging chat, write a temporary file, edit and read it through CodeMode, and check it with Bash. Confirm the expected directory and that a disabled tool is unavailable. For QEMU, also run the [VM checks](#verification-and-rollout-gate) before reopening access.
 
 The remaining sections describe **QEMU only**.

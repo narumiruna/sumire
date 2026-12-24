@@ -264,6 +264,26 @@ RUN case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1
         || exit 1; \
       done
 
+# Native previews run outside the bot, with only the locked worker dependencies.
+FROM runtime-dependencies AS three-native-worker
+WORKDIR /opt/worker
+COPY package-lock.json /sumire-lock.json
+COPY packages/three-projects/resources/build-dependency-lock.mjs /lock.mjs
+RUN --mount=type=cache,target=/root/.npm \
+    node /lock.mjs /sumire-lock.json \
+    && npm ci --ignore-scripts --legacy-peer-deps --no-audit --no-fund \
+    && node --input-type=module -e "await import('vite'); await import('three')" \
+    && command -v unshare \
+    && groupadd --system app && useradd --system --gid app --home-dir /tmp app \
+    && install -d -m 0700 -o app -g app /run/sumire-three
+COPY --from=three-browser /three-browser/opt/browser /opt/browser
+COPY --from=dependencies /build/node_modules/playwright-core /opt/worker/node_modules/playwright-core
+COPY packages/three-projects/resources/build.mjs packages/three-projects/resources/render.mjs ./
+COPY packages/three-projects/package.json /opt/worker/dist/package.json
+COPY --from=three-projects-build /build/packages/three-projects/dist /opt/worker/dist
+USER app
+ENTRYPOINT ["node", "/opt/worker/dist/native-server.js"]
+
 FROM runtime-dependencies AS runtime-base
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
@@ -280,7 +300,8 @@ RUN groupadd --system app \
     && mkdir -p /app/.telegramagent /app/.events /app/instructions /app/skills \
       /app/.cache/whisper /app/.cache/transformers /app/.cache/gondolin \
     && chown -R app:app /app /workdir \
-    && install -d -m 0755 -o app -g app /var/lib/sumire-three-projects
+    && install -d -m 0755 -o app -g app /var/lib/sumire-three-projects \
+    && install -d -m 0700 -o app -g app /run/sumire-three
 
 COPY --from=browser-download --chown=app:app /ms-playwright /ms-playwright
 COPY --from=audio-dependencies /opt/audio /opt/audio
@@ -293,6 +314,7 @@ COPY --chown=app:app packages/pi-url-reader/skills/ /app/packages/pi-url-reader/
 COPY --chown=app:app instructions/ /app/instructions/
 COPY --chown=app:app skills/ /app/skills/
 COPY --chown=app:app apps/bot/scripts/ /app/apps/bot/scripts/
+COPY --chown=app:app packages/three-projects/scripts/ /app/packages/three-projects/scripts/
 
 # Check startup again in the complete runtime image.
 RUN node --input-type=module -e "await import('/app/apps/bot/dist/startup.js')"
@@ -330,7 +352,6 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
 COPY --from=runtime-application --chown=app:app /qemu /app
 COPY --from=gondolin-image /gondolin-guest /opt/gondolin/guest
 COPY --from=three-project-images /three-guests /opt/three-projects
-COPY --chown=app:app packages/three-projects/scripts/ /app/packages/three-projects/scripts/
 USER app
 RUN --network=none cd /app && node --input-type=module -e "await import('@narumitw/sumire-pi-gondolin')"
 ENTRYPOINT ["node", "/app/apps/bot/dist/index.js", "--image-backend=qemu"]

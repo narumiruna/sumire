@@ -18,10 +18,12 @@ it("recreates the container with the current policy and waits for health before 
   expect(workflow).toContain(`"SENTRY_DSN=\${SENTRY_DSN}"`)
   expect(workflow).toContain(`SUMIRE_ORIGIN: \${{ vars.SUMIRE_ORIGIN }}`)
   expect(workflow).toContain(`"SUMIRE_ORIGIN=\${SUMIRE_ORIGIN}"`)
-  expect(workflow).toContain(
-    'if [[ "$BOT_VM_BACKEND" == qemu && "$SUMIRE_ORIGIN" =~ [^[:space:]] ]]; then',
-  )
+  expect(workflow).toContain('if [[ "$SUMIRE_ORIGIN" =~ [^[:space:]] ]]; then')
   expect(workflow).toContain("docker compose build sumire")
+  expect(workflow).toMatch(
+    /if \[\[ "\$BOT_VM_BACKEND" == native && -n "\$\{COMPOSE_PROFILES:-\}" \]\]; then\s+export COMPOSE_PROFILES=three-projects,three-native\s+docker compose build three-worker/,
+  )
+  expect(workflow).toContain("docker compose --profile three-native stop three-worker")
   expect(workflow).not.toMatch(/ADMIN_ORIGIN|THREE_PROJECTS_BASE_DOMAIN/)
   expect(workflow).toContain("export COMPOSE_PROFILES=three-projects")
   expect(workflow).toContain("docker compose --profile three-projects stop three-projects")
@@ -29,6 +31,35 @@ it("recreates the container with the current policy and waits for health before 
   expect(compose).toContain(`target: runtime-\${BOT_VM_BACKEND:-qemu}`)
   expect(compose).toContain(`BOT_VM_BACKEND: \${BOT_VM_BACKEND:-qemu}`)
   expect(compose).toContain("profiles: [three-projects]")
+  const worker = compose.split("\n  three-worker:\n")[1]?.split("\n  three-projects:\n")[0]
+  expect(worker).toContain("profiles: [three-native]")
+  expect(worker).toContain("network_mode: none")
+  expect(worker).toContain("read_only: true")
+  expect(worker).toContain("no-new-privileges:true")
+  expect(worker).toContain("seccomp=./apps/bot/resources/chromium/seccomp-profile.json")
+  expect(worker?.match(/^ {6}- [A-Z_]+$/gm)?.map((line) => line.trim().slice(2))).toEqual([
+    "AUDIT_WRITE",
+    "CHOWN",
+    "DAC_OVERRIDE",
+    "FOWNER",
+    "FSETID",
+    "KILL",
+    "MKNOD",
+    "NET_BIND_SERVICE",
+    "NET_RAW",
+    "SETFCAP",
+    "SETGID",
+    "SETPCAP",
+    "SETUID",
+  ])
+  expect(worker).toContain("mem_limit: 1536m")
+  expect(worker).toContain("cpus: 2")
+  expect(worker).toContain("pids_limit: 256")
+  expect(worker).toContain("three-worker-socket:/run/sumire-three")
+  expect(worker).not.toMatch(
+    /env_file:|environment:|three-project-public|\.telegramagent|docker\.sock|workdir:|ports:/,
+  )
+  expect(compose).toContain("three-worker-socket:/run/sumire-three:ro")
   expect(compose).not.toMatch(/ADMIN_ORIGIN|THREE_PROJECTS_BASE_DOMAIN/)
   const display = compose.split("\n  three-projects:\n")[1]
   expect(display).toContain(`SUMIRE_ORIGIN: \${SUMIRE_ORIGIN:-}`)
