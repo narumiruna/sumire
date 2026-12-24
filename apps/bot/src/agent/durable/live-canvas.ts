@@ -62,6 +62,7 @@ export function liveCanvas(
           !project ||
           request.projectPreview ||
           request.projectCheckpoint ||
+          request.projectPublication ||
           actor.userId !== project.userId ||
           actor.topicId !== (project.topicId ?? null)
         )

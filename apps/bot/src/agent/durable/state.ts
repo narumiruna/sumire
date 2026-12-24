@@ -152,6 +152,7 @@ export type PendingResponse = {
     key: string
     canvasId: string
     stage: "checkpoint" | "final"
+    base?: { projectId: string; revision: number }
     path?: string
   }
   projectPreview?: ProjectPreviewReceipt

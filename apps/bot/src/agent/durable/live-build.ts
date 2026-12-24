@@ -1,5 +1,6 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context"
 import type { Harness, Tx } from "@earendil-works/pi-durable"
+import { checkpointLimit } from "@narumitw/sumire-pi-threejs"
 import type { ThreeProjectStore } from "../../three-projects/store.js"
 import type { ProjectTarget } from "../../three-projects/types.js"
 import { activeProjectRetry, OutboxDoc, type PendingResponse } from "./state.js"
@@ -25,6 +26,12 @@ export function recordPublication(pending: PendingResponse, release: ProjectTarg
   pending.canvasId = canvasId
   if (!pending.sceneIds?.includes(canvasId))
     pending.sceneIds = [...(pending.sceneIds ?? []), canvasId].slice(0, 2)
+  return {
+    revision: release.revision,
+    ...(stage === "checkpoint"
+      ? { remainingCheckpoints: checkpointLimit - (pending.checkpointTasks?.length ?? 0) }
+      : {}),
+  }
 }
 
 export function completeProjectBinding(
@@ -52,21 +59,25 @@ export async function reconcilePublication(
   const actor = pending.projectAdmission
   if (!operation || !actor) return
   const { key, canvasId, stage } = operation
-  const receipt = store.canvasReceipt(
-    { chatId, userId: actor.userId, topicId: actor.topicId },
-    key,
-    canvasId,
-    stage,
-  )
+  const owner = { chatId, userId: actor.userId, topicId: actor.topicId }
+  const receipt = store.canvasReceipt(owner, key, canvasId, stage)
   if (!receipt) {
-    delete pending.projectPublication
+    // A newer reply may have displaced an already committed switch. Only
+    // release this reservation if the original target is unchanged.
+    const current = store.targetForCanvas(owner, canvasId)
+    if (
+      current?.projectId === operation.base?.projectId &&
+      current?.revision === operation.base?.revision
+    )
+      delete pending.projectPublication
     return
   }
   const retry = pending.projectRetryReference
     ? await activeProjectRetry(tx, actor, pending.projectRetryReference)
     : undefined
-  recordPublication(pending, receipt)
+  const result = recordPublication(pending, receipt)
   completeProjectBinding(pending, receipt.projectId, retry)
+  return result
 }
 
 export async function recoverLiveBuilds(

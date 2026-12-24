@@ -83,6 +83,11 @@ export function createThreeProjectTool(
         if (pending.projectPublication) {
           await reconcilePublication(tx, pending, store, chatId)
           if (pending.projectPreview) return
+          if (pending.projectPublication)
+            return rejected(
+              "superseded",
+              "The canvas changed. Stop and reply to the current canvas.",
+            )
         }
         if (checkpoint && (!admission.liveCanvas || !openCanvas))
           return rejected(
@@ -110,9 +115,21 @@ export function createThreeProjectTool(
         )
           return undefined
         check()
-        const retry = pending.projectRetryReference
+        let retry = pending.projectRetryReference
         const retryBinding = retry ? await activeProjectRetry(tx, admission, retry) : undefined
         if (retry !== undefined && !retryBinding) return undefined
+        // A creator can fix a failed first build by replying to the original
+        // canvas instead of the failure notice. Both replies now target that project.
+        if (retryBinding?.canvasId && admission.liveCanvas && openCanvas) {
+          const bound = store.targetForCanvas(owner, retryBinding.canvasId)
+          if (bound && bound.revision > 0) {
+            if (pending.canvasId && pending.canvasId !== retryBinding.canvasId) return
+            pending.canvasId = retryBinding.canvasId
+            admission.projectId = bound.projectId
+            completeProjectBinding(pending, bound.projectId, retryBinding)
+            retry = undefined
+          }
+        }
         // A Telegram reply identifies the owner-bound receipt. Never infer a target from a URL.
         const repliedCanvas =
           openCanvas &&
@@ -246,6 +263,7 @@ export function createThreeProjectTool(
               : pending.requestId,
             canvasId: live,
             stage,
+            ...(target ? { base: target } : {}),
             ...(projectPath ? { path: projectPath } : {}),
           }
           return "reserved"
@@ -319,14 +337,9 @@ export function createThreeProjectTool(
             () => check(true),
             stage,
           )
-          recordPublication(pending, release)
+          const publication = recordPublication(pending, release)
           completeProjectBinding(pending, release.projectId, retry)
-          return {
-            revision: release.revision,
-            ...(checkpoint
-              ? { remainingCheckpoints: checkpointLimit - (pending.checkpointTasks?.length ?? 0) }
-              : {}),
-          }
+          return publication
         }
         const retryKey = retry || pending.projectBuildFailed ? projectRetryKey(pending) : undefined
         const saved = store.save(
@@ -357,10 +370,24 @@ export function createThreeProjectTool(
             : ""
         return failure(workerErrorMessages[error.code] + asset)
       }
-      if (step === "publish")
+      if (step === "publish") {
+        // A normal answer can acknowledge and remove the outbox before a restart.
+        // Check for a committed switch now; never submit the build a second time.
+        const recovered = await api
+          .commit(async (tx) => {
+            const pending = await livePendingRequest(tx, api)
+            if (!pending || pending.requestId !== requestId || !pending.projectPublication) return
+            check(true)
+            if (!scenes?.publicCanvas(pending.projectPublication.canvasId)) return
+            return reconcilePublication(tx, pending, store, chatId)
+          }, context)
+          .catch(() => undefined)
+        signal.throwIfAborted()
+        if (recovered) return recovered
         return failure(
           "Publication on the original canvas could not be verified. Do not report success or send another link.",
         )
+      }
       return failure(
         step === "canvas"
           ? "The public canvas could not be opened. Check access and scene limits."

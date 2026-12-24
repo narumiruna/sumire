@@ -1361,6 +1361,10 @@ it.each(["checkpoint", "final"] as const)(
       publish(...args)
       throw new Error("Synthetic interruption after publication")
     })
+    // The process stops before it can read the receipt in this turn.
+    vi.spyOn(f.store, "canvasReceipt").mockImplementationOnce(() => {
+      throw new Error("Interrupted")
+    })
     f.pi.enqueue(threeProjectToolName, { path: "demo", stage }, false)
     f.pi.enqueueAnswer("")
     await liveRequest(f.registry, 5030)
@@ -1391,6 +1395,64 @@ it("does not admit a checkpoint for an old standalone request even when live too
   expect(result).not.toHaveProperty("projectPreview")
   expect(f.worker.build).not.toHaveBeenCalled()
   expect(f.canvas.sent).not.toHaveBeenCalled()
+})
+
+it("does not rebase a lost checkpoint receipt over a newer public edit", async () => {
+  const f = await setup(forum, 42, true)
+  const reply = await f.publish()
+  const { id } = f.canvasReceipt()
+  const publish = f.store.publishCanvas.bind(f.store)
+  vi.spyOn(f.store, "publishCanvas").mockImplementationOnce((...args) => {
+    const checkpoint = publish(...args)
+    const [owner, , , artifact, canvas, scenes, authorize] = args
+    publish(owner, checkpoint, "newer-reply", artifact, canvas, scenes, authorize)
+    throw new Error("Lost acknowledgement of the earlier checkpoint")
+  })
+  f.pi.enqueue(threeProjectToolName, milestone, false)
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  await f.send(reply)
+  expect(f.store.activeCanvasRelease(f.actor, id)?.revision).toBe(3)
+  expect(f.worker.build).toHaveBeenCalledTimes(2)
+})
+
+it.each(["checkpoint", "final"] as const)(
+  "binds a committed %s before normal Telegram acknowledgement even when the store response is lost",
+  async (stage) => {
+    const f = await setup(forum, 42, true)
+    const publish = f.store.publishCanvas.bind(f.store)
+    vi.spyOn(f.store, "publishCanvas").mockImplementationOnce((...args) => {
+      publish(...args)
+      throw new Error("Lost store response")
+    })
+    f.pi.enqueue(threeProjectToolName, { path: "demo", stage }, false)
+    f.pi.enqueueAnswer("The canvas changed.")
+    await f.send()
+    const { id } = f.canvasReceipt()
+    const first = f.store.activeCanvasRelease(f.actor, id)
+    expect(first?.revision).toBe(1)
+    await f.publish(f.latest("The canvas changed."))
+    expect(f.store.activeCanvasRelease(f.actor, id)).toMatchObject({
+      projectId: first?.projectId,
+      revision: 2,
+    })
+    expect(f.canvas.sent).toHaveBeenCalledOnce()
+  },
+)
+
+it("resolves an earlier failed-build reply after a direct canvas checkpoint", async () => {
+  const f = await setup(forum, 42, true)
+  const failure = await f.failBuild()
+  const { id, button } = f.canvasReceipt()
+  f.pi.enqueue(threeProjectToolName, milestone)
+  await f.send(button.id)
+  const first = f.store.activeCanvasRelease(f.actor, id)
+  expect(first?.revision).toBe(1)
+  await f.publish(failure)
+  expect(f.store.activeCanvasRelease(f.actor, id)).toMatchObject({
+    projectId: first?.projectId,
+    revision: 2,
+  })
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
 })
 
 it("pins the successful checkpoint revision instead of rebasing a final onto a newer reply", async () => {
