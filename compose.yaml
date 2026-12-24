@@ -3,10 +3,12 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: runtime-${BOT_VM_BACKEND:-qemu}
     image: sumire:local
     env_file:
       - .env
     environment:
+      BOT_VM_BACKEND: ${BOT_VM_BACKEND:-qemu}
       SUMIRE_ORIGIN: ${SUMIRE_ORIGIN:-}
       ADMIN_HOST: 0.0.0.0
       ADMIN_PORT: "17465"

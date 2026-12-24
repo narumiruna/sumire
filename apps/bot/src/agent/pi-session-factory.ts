@@ -9,7 +9,6 @@ import {
   type ModelRuntime,
 } from "@earendil-works/pi-coding-agent"
 import { createRegistry, defineExtension, Harness, section } from "@earendil-works/pi-durable"
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env"
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node"
 import type { Inventory } from "@narumitw/sumire-contracts"
 import { createPolymarketTools, publicPolymarketToolNames } from "@narumitw/sumire-pi-polymarket"
@@ -33,11 +32,8 @@ import type { ThreeProjectStore } from "../three-projects/store.js"
 import { threeProjectToolName } from "../three-projects/types.js"
 import { createBotUrlLoader } from "../url-loader.js"
 import { traceUrlLoad } from "../url-telemetry.js"
-import {
-  chatAttachmentToolNames,
-  createChatAttachmentTools,
-  type SaveChatAttachment,
-} from "./durable/chat-attachments.js"
+import { type CodingExecutionFactory, createCodingExecutionFactory } from "./coding-execution.js"
+import { chatAttachmentToolNames, createChatAttachmentTools } from "./durable/chat-attachments.js"
 import {
   createDurableCodemode,
   createToolSelectionExtension,
@@ -52,8 +48,6 @@ import { BotSessionDoc } from "./durable/state.js"
 import { createThreeProjectTool } from "./durable/three-projects.js"
 import { createThreeSceneTools, threeSceneToolNames } from "./durable/three-scenes.js"
 import { adaptTool, collectTools, isCodemodeCallable, nativeCodingTools } from "./durable/tools.js"
-import { GondolinSandbox, guestWorkdir, SandboxCapacity } from "./gondolin.js"
-import { gondolinCodingTools } from "./gondolin-tools.js"
 import {
   createImagegenTools,
   EDIT_IMAGE_TOOL,
@@ -79,21 +73,6 @@ export interface PiSessionFactory {
   create(chatId: number): Promise<DurableSession>
   listChats(): Promise<number[]>
 }
-
-export interface CodingExecution {
-  cwd: string
-  tools: import("@earendil-works/pi-durable").ToolRegistration[]
-  env?: () => ExecutionEnv
-  close(): Promise<void>
-  saveAttachment?: SaveChatAttachment
-}
-
-/** Trusted test seam, not a runtime-configurable unsandboxed fallback. */
-export type CodingExecutionFactory = (options: {
-  chatId: number
-  shellEnvironment(signal?: AbortSignal): Promise<NodeJS.ProcessEnv>
-  authorizeShell(): (environment: NodeJS.ProcessEnv) => void
-}) => Promise<CodingExecution>
 
 export async function createPiSessionFactory(
   settings: Settings,
@@ -155,7 +134,14 @@ export async function createPiSessionFactory(
     return adminShellEnvironment(process.env, control.runtime)
   }
   const coding = await nativeCodingTools()
-  const capacity = new SandboxCapacity()
+  const native = settings.vmBackend === "native"
+  const guest = !native && !executionFactory
+  const createExecution = executionFactory ?? (await createCodingExecutionFactory(settings))
+  // Policy names describe the privilege. Pi and CodeMode retain the standard tool names.
+  const codingNames = new Set(coding.map((tool) => tool.name))
+  const permission = (name: string) => (native && codingNames.has(name) ? `native_${name}` : name)
+  const codingPermissions = [...codingNames].map(permission)
+  const projects = native ? undefined : control.projects
   const attachments = new ChatAttachmentIndex(settings.botSessionLogDir)
   const morselPublisher = createMorselPublisher(settings, control.runtime)
   const sceneStore =
@@ -174,7 +160,7 @@ export async function createPiSessionFactory(
     "three-scenes": threeSceneToolNames,
   }
   const toolNames = [
-    ...coding.map((tool) => tool.name),
+    ...codingPermissions,
     ...chatAttachmentToolNames,
     ...baseTools.map((tool) => tool.name),
     ...builtInToolGroups.polymarket,
@@ -189,6 +175,7 @@ export async function createPiSessionFactory(
     [
       IMAGEGEN_TOOL,
       EDIT_IMAGE_TOOL,
+      ...(native ? codingPermissions : []),
       ...chatAttachmentToolNames,
       "read_variable",
       "publish_markdown_to_morsel",
@@ -203,6 +190,7 @@ export async function createPiSessionFactory(
     "pi.instructions_sha256": createHash("sha256").update(appendSystemPrompt).digest("hex"),
     "pi.instructions_chars": appendSystemPrompt.length,
     "pi.tools": toolNames,
+    "pi.vm_backend": settings.vmBackend,
   })
 
   return {
@@ -220,11 +208,21 @@ export async function createPiSessionFactory(
               reason: `Uploads selected Telegram images to ChatGPT. ${imagegen.reason}`,
             }
           : { available: false, reason: "Telegram image input is disabled." },
+        ...(native &&
+          Object.fromEntries(
+            [...codingNames].map((name) => [
+              permission(name),
+              {
+                available: true,
+                reason: `Runs ${name} as the bot user without VM isolation. May expose credentials and other chats.`,
+              },
+            ]),
+          )),
         [threeProjectToolName]: {
-          available: Boolean(control.projects),
-          reason: control.projects
+          available: Boolean(projects),
+          reason: projects
             ? "Three.js project publishing is configured for authorized private chats and groups."
-            : "Requires an HTTPS SUMIRE_ORIGIN with a DNS hostname and isolated workers.",
+            : "Requires BOT_VM_BACKEND=qemu, an HTTPS SUMIRE_ORIGIN with a DNS hostname and isolated workers.",
         },
         ...Object.fromEntries(
           threeSceneToolNames.map((name) => [
@@ -271,34 +269,9 @@ export async function createPiSessionFactory(
       const state = control.store.snapshot()
       control.store.assertChat(chatId, state.revision)
       const policy = effectivePolicy(state.policy)
-      const promptTools = coding.filter((tool) => control.store.allowsTool(chatId, tool.name))
-      const cwd = executionFactory ? settings.botWorkdir : guestWorkdir
+      const allowsTool = (name: string) => control.store.allowsTool(chatId, permission(name))
+      const promptTools = coding.filter((tool) => allowsTool(tool.name))
       const selectedSkills = loadedSkills.filter((skill) => policy.skills.includes(skill.name))
-      const systemPrompt = [
-        buildPiSystemPrompt({
-          cwd,
-          selectedTools: promptTools.map((tool) => tool.name),
-          toolSnippets: Object.fromEntries(
-            promptTools.map((tool) => [tool.name, tool.description]),
-          ),
-          appendSystemPrompt,
-        }),
-        formatSkillsForPrompt(
-          selectedSkills.map((skill) =>
-            executionFactory
-              ? skill
-              : {
-                  ...skill,
-                  filePath: `/skills/${skill.name}/SKILL.md`,
-                },
-          ),
-        ),
-        executionFactory
-          ? ""
-          : "Coding tools run in disposable Gondolin Linux VMs, not on the bot host. Only this chat's /workspace persists between calls. Skills are read-only under /skills. Host paths from earlier history are not available; no shared host workdir is mounted. Network destinations are allowlisted. MCP and other named capabilities remain separate trusted host services; they are not sandboxed by this VM.",
-      ]
-        .filter(Boolean)
-        .join("\n\n")
       const assertEpoch = () => {
         if (control.store.snapshot().epoch !== state.epoch)
           throw new Error("Operation is not allowed because the chat policy changed")
@@ -320,7 +293,7 @@ export async function createPiSessionFactory(
       }
       const authorize = (name: string) => {
         assertAdmission()
-        if (!control.store.allowsTool(chatId, name)) throw new Error("Tool is not allowed")
+        if (!allowsTool(name)) throw new Error("Tool is not allowed")
       }
       const runtime = chatModelRuntime(modelRuntime, control.store, chatId, assertAdmission)
       const guard = (tool: import("./durable/tools.js").NativeTool) => ({
@@ -371,34 +344,41 @@ export async function createPiSessionFactory(
             throw new Error("GitHub credentials changed before shell dispatch")
         }
       }
-      const execution = executionFactory
-        ? await executionFactory({ chatId, shellEnvironment, authorizeShell })
-        : await (async (): Promise<CodingExecution> => {
-            const sandbox = new GondolinSandbox({
-              workspace: path.join(settings.botSessionLogDir, String(chatId), "workspace"),
-              skills: selectedSkills,
-              capacity,
-              shellEnvironment,
-              authorize,
-              authorizeShell,
-            })
-            return {
-              cwd,
-              tools: await gondolinCodingTools(sandbox),
-              close: () => sandbox.close(),
-              saveAttachment: (filename, bytes, signal) =>
-                sandbox.run("read_chat_attachment", signal, 60, async (vm, scopedSignal) => {
-                  const directory = `${guestWorkdir}/telegram-attachments`
-                  await vm.fs.mkdir(directory, { recursive: true, signal: scopedSignal })
-                  const file = `${directory}/${filename}`
-                  await vm.fs.writeFile(file, bytes, { signal: scopedSignal })
-                  return file
-                }),
-            }
-          })()
-      const chatCoding = [...execution.tools, ...imageTools].filter((tool) =>
-        control.store.allowsTool(chatId, tool.name),
-      )
+      const execution = await createExecution({
+        chatId,
+        skills: selectedSkills,
+        shellEnvironment,
+        authorize,
+        authorizeShell,
+      })
+      const systemPrompt = [
+        buildPiSystemPrompt({
+          cwd: execution.cwd,
+          selectedTools: promptTools.map((tool) => tool.name),
+          toolSnippets: Object.fromEntries(
+            promptTools.map((tool) => [tool.name, tool.description]),
+          ),
+          appendSystemPrompt,
+        }),
+        formatSkillsForPrompt(
+          selectedSkills.map((skill) =>
+            !guest
+              ? skill
+              : {
+                  ...skill,
+                  filePath: `/skills/${skill.name}/SKILL.md`,
+                },
+          ),
+        ),
+        native
+          ? "Coding tools run directly as the bot user without VM isolation. Use this chat's working directory for project files. Do not access other chats, credentials or bot state. Ignore old guest paths such as /workspace."
+          : guest
+            ? "Coding tools run in disposable Gondolin Linux VMs, not on the bot host. Only this chat's /workspace persists between calls. Skills are read-only under /skills. Host paths from earlier history are not available; no shared host workdir is mounted. Network destinations are allowlisted. MCP and other named capabilities remain separate trusted host services; they are not sandboxed by this VM."
+            : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n")
+      const chatCoding = [...execution.tools, ...imageTools].filter((tool) => allowsTool(tool.name))
       const chatBaseTools = [...baseTools, ...polymarket.tools].filter(allowed).map(guard)
       const attachmentTools = createChatAttachmentTools(
         attachments,
@@ -432,11 +412,11 @@ export async function createPiSessionFactory(
           ).filter((tool) => control.store.allowsTool(chatId, tool.name))
         : []
       const projectTools =
-        control.projects && control.store.allowsTool(chatId, threeProjectToolName)
+        projects && control.store.allowsTool(chatId, threeProjectToolName)
           ? [
               createThreeProjectTool(
-                control.projects.store,
-                control.projects.worker,
+                projects.store,
+                projects.worker,
                 path.join(settings.botSessionLogDir, String(chatId), "workspace"),
                 chatId,
                 authorize,
@@ -454,7 +434,7 @@ export async function createPiSessionFactory(
       const updateNativeTools = () => {
         nativeTools.splice(0, nativeTools.length, ...chatBaseTools, ...mcpTools)
         currentGenerations = Object.fromEntries([
-          ...chatCoding.map((tool) => [tool.name, `coding-v2:${tool.name}`]),
+          ...chatCoding.map((tool) => [tool.name, `coding-v2:${permission(tool.name)}`]),
           ...[...chatBaseTools, ...sceneTools, ...projectTools, ...attachmentTools].map((tool) => [
             tool.name,
             `capability-v1:${tool.name}`,
@@ -687,7 +667,8 @@ export async function createPiSessionFactory(
           systemPrompt,
           nativeTools,
           logger,
-          trustKey: `admin:${state.epoch}`,
+          // Preserve existing QEMU work, but never recover it on the host (or vice versa).
+          trustKey: native ? `admin:${state.epoch}:native` : `admin:${state.epoch}`,
           authorizeMedia,
           cleanup,
         })

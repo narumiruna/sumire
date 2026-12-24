@@ -3,7 +3,7 @@ import { lstat, mkdir, mkdtemp, open, opendir, rm, writeFile } from "node:fs/pro
 import { tmpdir } from "node:os"
 import { dirname, extname, join } from "node:path"
 import type { Writable } from "node:stream"
-import { ReadonlyProvider, RealFSProvider, VM } from "@earendil-works/gondolin"
+import type { VM } from "@earendil-works/gondolin"
 import { artifactType, makeManifest } from "./artifacts.js"
 import { contentSecurityPolicy } from "./display.js"
 import {
@@ -405,6 +405,7 @@ export class ThreeProjectWorker {
         await mkdir(dirname(target), { recursive: true, mode: 0o700 })
         await writeFile(target, bytes, { flag: "wx", mode: 0o600, signal })
       }
+      const { ReadonlyProvider, RealFSProvider, VM } = await import("@earendil-works/gondolin")
       signal.throwIfAborted()
       vm = new VM({
         memory: role === "build" ? "768M" : "1536M",

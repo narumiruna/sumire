@@ -30,6 +30,7 @@ COPY packages/imagegen/package.json packages/imagegen/package.json
 COPY packages/github-notifications/package.json packages/github-notifications/package.json
 COPY packages/url-reader/package.json packages/url-reader/package.json
 COPY packages/pi-url-reader/package.json packages/pi-url-reader/package.json
+COPY packages/pi-gondolin/package.json packages/pi-gondolin/package.json
 COPY packages/pi-polymarket/package.json packages/pi-polymarket/package.json
 COPY packages/three-projects/package.json packages/three-projects/package.json
 RUN --mount=type=cache,target=/root/.npm \
@@ -79,6 +80,12 @@ COPY packages/github-notifications/tsconfig*.json packages/github-notifications/
 COPY packages/github-notifications/src/ packages/github-notifications/src/
 RUN npm run build --workspace @narumitw/sumire-github-notifications
 
+FROM dependencies AS pi-gondolin-build
+
+COPY packages/pi-gondolin/tsconfig*.json packages/pi-gondolin/
+COPY packages/pi-gondolin/src/ packages/pi-gondolin/src/
+RUN npm run build --workspace @narumitw/sumire-pi-gondolin
+
 FROM dependencies AS polymarket-build
 
 COPY packages/pi-polymarket/tsconfig*.json packages/pi-polymarket/
@@ -115,6 +122,7 @@ COPY --from=issues-build /build/packages/issues/dist /packages/issues/dist
 COPY --from=progress-build /build/packages/progress/dist /packages/progress/dist
 COPY --from=imagegen-build /build/packages/imagegen/dist /packages/imagegen/dist
 COPY --from=github-notifications-build /build/packages/github-notifications/dist /packages/github-notifications/dist
+COPY --from=pi-gondolin-build /build/packages/pi-gondolin/dist /packages/pi-gondolin/dist
 COPY --from=polymarket-build /build/packages/pi-polymarket/dist /packages/pi-polymarket/dist
 COPY --from=url-reader-build /build/packages/url-reader/dist /packages/url-reader/dist
 COPY --from=pi-url-reader-build /build/packages/pi-url-reader/dist /packages/pi-url-reader/dist
@@ -156,19 +164,27 @@ COPY --from=compiled-packages /packages /app/packages
 COPY --from=build /build/apps/bot/dist /app/apps/bot/dist
 COPY --from=admin-build /build/apps/web/dist /app/apps/web/dist
 
-# Import without credentials or network access; do not start the bot.
+# Split out the optional VM packages before copying /app into the shared runtime.
+# Keep relative workspace and CLI symlinks intact for the QEMU overlay.
+RUN set -eu; \
+    for dep in packages/pi-gondolin node_modules/@narumitw/sumire-pi-gondolin \
+        node_modules/@earendil-works/gondolin* node_modules/.bin/gondolin*; do \
+      mkdir -p "/qemu/$(dirname "$dep")"; mv "$dep" "/qemu/$dep"; \
+    done
+
+# Import without VM packages, credentials or network access; do not start the bot.
 RUN --network=none node --input-type=module -e "await import('/app/apps/bot/dist/startup.js')"
 
 # Build the guest independently from bot source; no host credentials enter its rootfs.
 FROM dependencies AS gondolin-image
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates cpio lz4 e2fsprogs
-COPY apps/bot/resources/gondolin/image.json apps/bot/resources/gondolin/otter apps/bot/resources/gondolin/
+COPY packages/pi-gondolin/resources/image.json packages/pi-gondolin/resources/otter packages/pi-gondolin/resources/
 RUN case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1 ;; esac \
     && node node_modules/@earendil-works/gondolin/dist/bin/gondolin.js build \
-      --arch "$arch" --config apps/bot/resources/gondolin/image.json --output /gondolin-guest
-COPY apps/bot/resources/gondolin/normalize-kernel.mjs apps/bot/resources/gondolin/
-RUN node apps/bot/resources/gondolin/normalize-kernel.mjs /gondolin-guest
+      --arch "$arch" --config packages/pi-gondolin/resources/image.json --output /gondolin-guest
+COPY packages/pi-gondolin/resources/normalize-kernel.mjs packages/pi-gondolin/resources/
+RUN node packages/pi-gondolin/resources/normalize-kernel.mjs /gondolin-guest
 
 FROM node:26.15.1-bookworm-slim AS audio-dependencies
 
@@ -199,8 +215,7 @@ RUN rm -f /etc/apt/apt.conf.d/docker-clean
 RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
     apt-get update \
-    && case "$TARGETARCH" in amd64) qemu=qemu-system-x86 ;; arm64) qemu=qemu-system-arm ;; *) exit 1 ;; esac \
-    && apt-get install -y --no-install-recommends ca-certificates git gh openssh-client python3 ffmpeg libcurl4 qemu-utils ipxe-qemu "$qemu"
+    && apt-get install -y --no-install-recommends ca-certificates git gh openssh-client python3 ffmpeg libcurl4 bash
 
 # Resolve OS dependencies with the exact same locked CLI as the browser download.
 RUN --mount=type=bind,from=dependencies,source=/build/node_modules,target=/build/node_modules \
@@ -245,11 +260,11 @@ RUN case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1
     && for role in build render; do \
         node node_modules/@earendil-works/gondolin/dist/bin/gondolin.js build \
           --arch "$arch" --config "/three-images/$role-image.json" --output "/three-guests/$role" \
-        && node apps/bot/resources/gondolin/normalize-kernel.mjs "/three-guests/$role" \
+        && node packages/pi-gondolin/resources/normalize-kernel.mjs "/three-guests/$role" \
         || exit 1; \
       done
 
-FROM runtime-dependencies AS runtime
+FROM runtime-dependencies AS runtime-base
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 ENV XDG_CACHE_HOME=/app/.cache
@@ -257,8 +272,6 @@ ENV IMPER_DOWNLOAD_LIBCURL=0
 ENV LIBCURL_PATH=/opt/curl-impersonate/libcurl-impersonate.so
 
 COPY --from=curl-impersonate /opt/curl-impersonate /opt/curl-impersonate
-COPY --from=gondolin-image /gondolin-guest /opt/gondolin/guest
-COPY --from=three-project-images /three-guests /opt/three-projects
 
 WORKDIR /workdir
 
@@ -280,7 +293,6 @@ COPY --chown=app:app packages/pi-url-reader/skills/ /app/packages/pi-url-reader/
 COPY --chown=app:app instructions/ /app/instructions/
 COPY --chown=app:app skills/ /app/skills/
 COPY --chown=app:app apps/bot/scripts/ /app/apps/bot/scripts/
-COPY --chown=app:app packages/three-projects/scripts/ /app/packages/three-projects/scripts/
 
 # Check startup again in the complete runtime image.
 RUN node --input-type=module -e "await import('/app/apps/bot/dist/startup.js')"
@@ -303,4 +315,25 @@ RUN --network=none node /app/apps/bot/scripts/check-url-failures.mjs
 # Fail the build if Git, GitHub CLI, or SSH tools are unavailable to the bot user.
 RUN --network=none git --version && gh --version && ssh -V && command -v ssh-keygen
 
-ENTRYPOINT ["node", "/app/apps/bot/dist/index.js"]
+# BuildKit skips the QEMU packages and all guest stages for this target.
+FROM runtime-base AS runtime-native
+ENTRYPOINT ["node", "/app/apps/bot/dist/index.js", "--image-backend=native"]
+
+FROM runtime-base AS runtime-qemu
+USER root
+ARG TARGETARCH
+RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
+    apt-get update \
+    && case "$TARGETARCH" in amd64) qemu=qemu-system-x86 ;; arm64) qemu=qemu-system-arm ;; *) exit 1 ;; esac \
+    && apt-get install -y --no-install-recommends qemu-utils ipxe-qemu "$qemu"
+COPY --from=runtime-application --chown=app:app /qemu /app
+COPY --from=gondolin-image /gondolin-guest /opt/gondolin/guest
+COPY --from=three-project-images /three-guests /opt/three-projects
+COPY --chown=app:app packages/three-projects/scripts/ /app/packages/three-projects/scripts/
+USER app
+RUN --network=none cd /app && node --input-type=module -e "await import('@narumitw/sumire-pi-gondolin')"
+ENTRYPOINT ["node", "/app/apps/bot/dist/index.js", "--image-backend=qemu"]
+
+# Preserve the standalone default and the existing runtime target.
+FROM runtime-qemu AS runtime

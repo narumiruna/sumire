@@ -18,6 +18,7 @@ describe("container application packaging", () => {
       ["progress-build", "progress"],
       ["imagegen-build", "imagegen"],
       ["github-notifications-build", "github-notifications"],
+      ["pi-gondolin-build", "pi-gondolin"],
       ["polymarket-build", "pi-polymarket"],
       ["url-reader-build", "url-reader"],
       ["pi-url-reader-build", "pi-url-reader"],
@@ -53,14 +54,14 @@ describe("container application packaging", () => {
     expect(application).toContain(
       "RUN --network=none node --input-type=module -e \"await import('/app/apps/bot/dist/startup.js')\"",
     )
-    const runtime = dockerfile.split("FROM runtime-dependencies AS runtime\n")[1]
+    const runtime = dockerfile.split("FROM runtime-dependencies AS runtime-base\n")[1]
     expect(runtime).toContain("COPY --from=runtime-application --chown=app:app /app /app")
     expect(runtime).not.toContain("COPY --from=production-dependencies")
   })
 
   it("creates runtime data directories and takes application directories from the copied artifact", async () => {
     const dockerfile = await readFile(dockerfileUrl, "utf8")
-    const runtime = dockerfile.split("FROM runtime-dependencies AS runtime\n")[1]
+    const runtime = dockerfile.split("FROM runtime-dependencies AS runtime-base\n")[1]
     expect(runtime).toContain("WORKDIR /workdir")
     const directories = runtime
       ?.match(/&& mkdir -p ([\s\S]+?)\s+&& chown -R app:app/)?.[1]
@@ -85,7 +86,7 @@ describe("container application packaging", () => {
     const dependencies = dockerfile.split(" AS runtime-dependencies\n")[1]?.split("\nFROM ")[0]
     expect(dependencies).toMatch(/apt-get install[^\n]*\bgh\b/)
 
-    const runtime = dockerfile.split("FROM runtime-dependencies AS runtime\n")[1]
+    const runtime = dockerfile.split("FROM runtime-dependencies AS runtime-base\n")[1]
     const runtimeUser = runtime?.split("\nUSER app\n")[1]
     expect(runtimeUser).toContain(
       "RUN --network=none git --version && gh --version && ssh -V && command -v ssh-keygen",
@@ -140,9 +141,39 @@ describe("container application packaging", () => {
     expect(check).not.toMatch(/await\s+(?:transformers\.)?pipeline\(/)
   })
 
+  it("keeps the QEMU installation and all VM images outside the native build graph", async () => {
+    const dockerfile = await readFile(dockerfileUrl, "utf8")
+    const base = dockerfile
+      .split("FROM runtime-dependencies AS runtime-base\n")[1]
+      ?.split("\nFROM ")[0]
+    const deps = dockerfile.split(" AS runtime-dependencies\n")[1]?.split("\nFROM ")[0]
+    for (const stage of [base, deps]) {
+      expect(stage).toBeDefined()
+      expect(stage).not.toMatch(/qemu|--from=gondolin-image|--from=three-project-images/)
+    }
+    expect(dockerfile).toContain("packages/pi-gondolin/resources/image.json")
+    expect(dockerfile).toContain("node_modules/@earendil-works/gondolin*")
+    const native = dockerfile.split("FROM runtime-base AS runtime-native\n")[1]?.split("\nFROM ")[0]
+    expect(native).toContain('"--image-backend=native"')
+    expect(native).not.toMatch(/COPY|qemu/)
+    const qemu = dockerfile.split("FROM runtime-base AS runtime-qemu\n")[1]?.split("\nFROM ")[0]
+    expect(qemu).toContain("qemu-utils ipxe-qemu")
+    expect(qemu).toContain("COPY --from=runtime-application --chown=app:app /qemu /app")
+    expect(qemu).toContain("COPY --from=gondolin-image")
+    expect(qemu).toContain("COPY --from=three-project-images")
+    expect(qemu).toContain('"--image-backend=qemu"')
+    expect(dockerfile.trimEnd()).toMatch(/FROM runtime-qemu AS runtime$/)
+  })
+
   it("builds the same application target in CI when Docker inputs change", async () => {
     const workflow = await readFile(ciUrl, "utf8")
-    for (const input of ["Dockerfile", ".dockerignore", "scripts/**", "apps/web/**"])
+    for (const input of [
+      "Dockerfile",
+      ".dockerignore",
+      "scripts/**",
+      "apps/web/**",
+      "packages/pi-gondolin/**",
+    ])
       expect(workflow.split(`- "${input}"`)).toHaveLength(3)
     const container = workflow.split("\n  container:\n")[1]
     expect(container).toMatch(/uses: docker\/build-push-action@[a-f0-9]{40}\b/)

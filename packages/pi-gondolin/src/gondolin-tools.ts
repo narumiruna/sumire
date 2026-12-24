@@ -5,6 +5,7 @@ import {
   createEditToolDefinition,
   createWriteToolDefinition,
   type EditToolInput,
+  type ToolDefinition,
   truncateHead,
   type WriteToolInput,
 } from "@earendil-works/pi-coding-agent"
@@ -15,7 +16,7 @@ import {
   createReadTool,
   DEFAULT_IMAGE_LIMITS,
 } from "@earendil-works/pi-durable/tools"
-import { adaptTool, type NativeTool } from "./durable/tools.js"
+import type { TSchema } from "typebox"
 import {
   boundedFile,
   type GondolinSandbox,
@@ -93,7 +94,10 @@ async function textRange(
 }
 
 /** Preserve Pi schemas and edit semantics without giving the Harness a host ExecutionEnv. */
-export async function gondolinCodingTools(sandbox: GondolinSandbox): Promise<ToolRegistration[]> {
+export async function gondolinCodingTools(
+  sandbox: GondolinSandbox,
+  adaptTool: (tool: ToolDefinition<TSchema>) => ToolRegistration,
+): Promise<ToolRegistration[]> {
   const images = await createNodePhotonImages({ worker: false })
   const read = defineTool({
     ...createReadTool({ images }),
@@ -137,7 +141,7 @@ export async function gondolinCodingTools(sandbox: GondolinSandbox): Promise<Too
     createWriteToolDefinition(guestWorkdir),
     createEditToolDefinition(guestWorkdir),
   ].map((definition) => {
-    const native: NativeTool = {
+    const native: ToolDefinition<TSchema> = {
       name: definition.name,
       label: definition.label,
       description: definition.description,

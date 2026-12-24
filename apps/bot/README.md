@@ -31,7 +31,7 @@ Available now:
 - `/t` market-data queries for Yahoo Finance stocks/crypto, TWSE stocks, MAX crypto pairs, Frankfurter reference rates, and Bank of Taiwan TWD quotes
 - isolated Pi Durable SQLite storage per Telegram chat, with restart recovery
 - Pi-managed retry, compaction, steering, follow-up, abort, tool loop, and persistence
-- Pi's native `read`, `bash`, `edit`, and `write` coding tools in every chat session
+- Pi's `read`, `bash`, `edit`, and `write` coding tools in authorized chats
 - default Pi codemode for JavaScript tool orchestration with a host-owned deadline
 - `instructions/APPEND_SYSTEM.md`, `instructions/SOUL.md`, and filtered Agent Skills, including Otter expense management
 - bounded Telegram image, document, and locally transcribed voice/audio input
@@ -68,7 +68,7 @@ npm run build --workspace @narumitw/sumire
 npm start --workspace @narumitw/sumire
 ```
 
-The scripts run from the repository root and load its `.env`; workspace-local `.env` overrides are not loaded. Paths such as `instructions`, `skills`, and `.telegramagent` resolve against the application root. Coding tools use Gondolin's per-chat `/workspace`. For local runs outside Compose, install the [VM dependencies and guest image](../../docs/gondolin-sandbox.md#image-and-deployment) before using the coding tools. Pi's default system prompt is preserved. The bot renders `instructions/APPEND_SYSTEM.md` and appends it as an addendum; it does not replace Pi's default instructions. This file must contain exactly one `{{SOUL_SECTION}}` placeholder for `instructions/SOUL.md`. The Durable integration reuses the prompt builder shipped with the pinned Pi Coding Agent package without creating an AgentSession. Skills are discovered from `./skills` and the bundled URL-reader package. The **Skills** page has one switch per skill for all allowed chats. Only selected loaded skills appear in each chat’s model prompt; skills do not grant tool access. Restart the bot after changing skill files.
+The scripts run from the repository root and load its `.env`; workspace-local `.env` overrides are not loaded. Paths such as `instructions`, `skills`, and `.telegramagent` resolve against the application root. By default, coding tools use Gondolin's per-chat `/workspace`. For local QEMU runs outside Compose, install the [VM dependencies and guest image](../../docs/gondolin-sandbox.md#image-and-deployment). Outside Docker, `native` runs directly on your machine. Pi's default system prompt is preserved. The bot renders `instructions/APPEND_SYSTEM.md` and appends it as an addendum; it does not replace Pi's default instructions. This file must contain exactly one `{{SOUL_SECTION}}` placeholder for `instructions/SOUL.md`. The Durable integration reuses the prompt builder shipped with the pinned Pi Coding Agent package without creating an AgentSession. Skills are discovered from `./skills` and the bundled URL-reader package. The **Skills** page has one switch per skill for all allowed chats. Only selected loaded skills appear in each chat’s model prompt; skills do not grant tool access. Restart the bot after changing skill files.
 
 For development:
 
@@ -219,7 +219,7 @@ After input preparation, the bot sends a `處理中…` reply before submitting 
 
 Input validation, downloads, and transcription happen before the model pending reply. Article-source loading has its own early status.
 
-Production coding tools run in [Gondolin micro-VMs](../../docs/gondolin-sandbox.md). Use the chat's `/workspace` for files that must persist. The guest does not mount the bot's `/app` or `/workdir`. MCP and other trusted host tools run outside the VM; allow only capabilities appropriate for every active chat.
+The default [Gondolin backend](../../docs/gondolin-sandbox.md) mounts the chat's `/workspace`, not the bot's `/app` or `/workdir`. With `BOT_VM_BACKEND=native`, grant `native_read`, `native_bash`, `native_edit`, and `native_write` separately. These permissions give every active chat access as the bot user. Native working directories do not isolate chats. MCP and other trusted host tools run outside the VM; allow only capabilities appropriate for every active chat.
 
 The repository vendors the reviewed `otter-manage-expenses` skill from [narumiruna/otter](https://github.com/narumiruna/otter) and installs `@narumitw/otter-cli` as a pinned runtime dependency. The production image adds its npm binary directory to `PATH`; Compose passes `OTTER_TOKEN` from the ignored root `.env` without copying it into the image.
 
@@ -245,7 +245,7 @@ Use `polymarket_api` to inspect an action before calling it. Handles are local t
 
 Pi's native `codemode` tool is available to allowed chats when the shared tool list permits it, with or without MCP servers. No enable environment variable is required. Sumire uses `mode: "on"`, so existing tools remain directly available. Codemode does not enable `tool_search`, classifier models, or image generation. The script's `models` namespace is unavailable.
 
-Scripts run in Pi's QuickJS sandbox with no Node APIs, filesystem, network, or timers. They can reach registered callable tools through `tools.<name>(args)`, use `Promise.allSettled()` for independent calls, and filter results before returning them to the model. Only output explicitly returned or emitted by the script reaches the model; nested results are not independent transcript messages. Do not run dependent writes or publication operations in parallel. `store()` holds small JSON values on the current Pi branch and survives session reload. Nested coding calls use the same per-chat VM workspace as direct calls.
+Scripts run in Pi's QuickJS sandbox with no Node APIs, filesystem, network, or timers. They can reach registered callable tools through `tools.<name>(args)`, use `Promise.allSettled()` for independent calls, and filter results before returning them to the model. Only output explicitly returned or emitted by the script reaches the model; nested results are not independent transcript messages. Do not run dependent writes or publication operations in parallel. `store()` holds small JSON values on the current Pi branch and survives session reload. Nested coding calls use the same backend, permissions and working directory as direct calls. QuickJS does not isolate the underlying tools.
 
 The per-script host deadline is fixed at 3,660 seconds, leaving room for a full URL load and cleanup. The host starts this deadline for each script, including nested tool work, and combines it with Pi's cancellation signal. A script's `// @options:` may shorten its deadline but cannot extend the host limit. The deadline does not cover model requests or the whole conversation turn. Abort-aware tools begin cancellation at expiry; cleanup may outlast the deadline. `/cancel` and `/reset` use the existing Pi cancellation path. Errors, timeouts, and cancellation do **not** undo completed file modifications, network requests, or publication. Inspect side effects before retrying a failed script; do not assume it is safe to replay.
 
@@ -336,6 +336,8 @@ A failed update or `/cancel` leaves the last saved scene public. Withdrawal cann
 Links have no automatic expiry. The scene and its visibility persist across restarts and `/reset`; `/reset` removes the conversation's editing context, not the published copy. Sumire validates scene data for its built-in viewer. The viewer does not run generated JavaScript or load external objects, textures, or scripts. It needs WebGL 2 to show the scene. Busy private steering and unattended work without an attributable active input cannot publish or mutate scenes.
 
 ## Publish an interactive Three.js project
+
+This feature requires `BOT_VM_BACKEND=qemu`. Native deployments can still use the separate JSON scene viewer.
 
 After [project publishing setup](../../docs/webui.md#threejs-project-publishing), ask Sumire in a private chat or mention it in an approved group. For example: “@your_bot build a Three.js solar system with a speed control.” If the four scene tools are enabled, the first public link shows a simplified scene, not the program or its source. The bot posts desktop and mobile program screenshots in that chat. Group members can see them. Only the creator can confirm publication, edit, or withdraw in the original chat and topic.
 
@@ -692,7 +694,7 @@ docker compose up -d --build
 
 See [Troubleshooting Sumire](../../TROUBLESHOOTING.md) to check Docker logs and Logfire traces. To stop the service, run `docker compose down`.
 
-The image includes Git, GitHub CLI (`gh`), OpenSSH client tools (`ssh`, `ssh-keygen`), and CA certificates for HTTPS cloning. The build checks these tools offline as the non-root bot user. Configure GitHub.com authentication through **Secrets & variables → Secrets → Connect GitHub**, using a deployment-owned OAuth App with Device Flow enabled. Its public Client ID is stored through the WebUI, not an environment variable. The verified account is saved only after explicit confirmation; expiring tokens refresh before shell execution. Manual `GH_TOKEN` PAT controls remain available, and credential changes take effect after application without restart. See [GitHub CLI setup and trust limits](../../docs/runtime-config.md#github-cli-authentication). The coding VM does not use SSH credentials. When `bash` is allowed, every active chat can use the configured GitHub account over HTTPS. Review all chat approvals before enabling it.
+The image includes Git, GitHub CLI (`gh`), OpenSSH client tools (`ssh`, `ssh-keygen`), and CA certificates for HTTPS cloning. The build checks these tools offline as the non-root bot user. Configure GitHub.com authentication through **Secrets & variables → Secrets → Connect GitHub**, using a deployment-owned OAuth App with Device Flow enabled. Its public Client ID is stored through the WebUI, not an environment variable. The verified account is saved only after explicit confirmation; expiring tokens refresh before shell execution. Manual `GH_TOKEN` PAT controls remain available, and credential changes take effect after application without restart. See [GitHub CLI setup and trust limits](../../docs/runtime-config.md#github-cli-authentication). The coding VM does not use SSH credentials. Native shell commands receive the actual applied GitHub credential, not a VM placeholder. When `bash` is allowed, every active chat can use the configured GitHub account over HTTPS. Review all chat approvals before enabling it.
 
 The image builds the local URL tool and URL content workspace packages, includes the AnyDoc Linux native adapter, and installs Playwright Chromium with its runtime dependencies. Docker Compose mounts the bot's working directory at `/workdir` and persists service state separately. Do not use `docker compose down -v`: it removes named volumes, including bot state. See [what persists in the coding sandbox](../../docs/gondolin-sandbox.md#boundary-and-lifecycle) for workspace backups and migration.
 
@@ -706,6 +708,7 @@ The root [`.env.example`](../../.env.example) lists bot credentials and optional
 | --- | --- |
 | `BOT_TOKEN` | Required Telegram bot credential. |
 | `BOT_ADMIN_ID` | Administrator user ID for private `/admin` setup, WebUI access, and admin context. |
+| `BOT_VM_BACKEND` | `qemu` (local default) or `native` (GitHub Actions deployment default, trusted users only). [Rebuild and review permissions when switching](../../docs/gondolin-sandbox.md#vm-backend). |
 | `SUMIRE_ORIGIN` | Public HTTPS origin for the WebUI, scenes and optional Telegram webhook. Its hostname supplies the base domain for [Three.js projects](../../docs/webui.md#threejs-project-publishing). |
 | `ENCRYPTION_KEY` | Host-only 32-byte encryption key as 64 hex characters; back up separately from state. |
 | `FIRECRAWL_API_KEY` | One-time legacy import source for the managed Firecrawl fallback and MCP credential. |
@@ -749,7 +752,7 @@ Keep `.telegramagent/github/` on persistent storage for per-account checkpoints,
 Durable transcripts, and reply recovery. The channel exposes no shell, file, MCP, or publication
 tools. It does not mark notifications read. See [setup, privacy, supported sources, and limits](../../packages/github-notifications/README.md).
 No new host environment variables are required. If `bash` is allowed, every active chat can
-use the shared GitHub account through the Gondolin credential proxy.
+use the shared GitHub account through the Gondolin credential proxy or directly in native mode.
 
 ### Yahoo session-aware quote details
 

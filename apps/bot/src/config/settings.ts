@@ -21,7 +21,7 @@ const optionalTelegramUserId = z.preprocess(
     .optional(),
 )
 
-export const vmBackendSchema = optionalString.pipe(z.literal("qemu").default("qemu"))
+export const vmBackendSchema = optionalString.pipe(z.enum(["qemu", "native"]).default("qemu"))
 
 export const sumireOriginSchema = optionalString.transform((value) => {
   if (!value) return undefined
@@ -43,6 +43,7 @@ const environmentSchema = z.object({
 
 export interface Settings {
   admin: AdminConfig
+  vmBackend: z.infer<typeof vmBackendSchema>
   threeProjectsBaseDomain?: string
   projectRoot: string
   botWorkdir: string
@@ -109,7 +110,10 @@ export function loadSettings(
   }
   return {
     admin,
-    ...(parsed.SUMIRE_ORIGIN ? { threeProjectsBaseDomain: parsed.SUMIRE_ORIGIN.baseDomain } : {}),
+    vmBackend: parsed.BOT_VM_BACKEND,
+    ...(parsed.BOT_VM_BACKEND === "qemu" && parsed.SUMIRE_ORIGIN
+      ? { threeProjectsBaseDomain: parsed.SUMIRE_ORIGIN.baseDomain }
+      : {}),
     projectRoot: root,
     botWorkdir: path.resolve(workdir),
     botToken: parsed.BOT_TOKEN,

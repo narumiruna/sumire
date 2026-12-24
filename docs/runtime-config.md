@@ -206,7 +206,7 @@ Production verification remains with these roles:
 
 ## Trust boundary
 
-Encryption and runtime configuration are not an OS sandbox. Production coding tools now run in [Gondolin micro-VMs](gondolin-sandbox.md), with only per-chat workspace mounts and scoped credential placeholders. Administrator-supplied stdio MCP code and other host tools still run with bot-user permissions and can access same-user state. Do not grant those capabilities to untrusted chats or assume the whole bot is isolated by the coding sandbox.
+Encryption and runtime configuration are not an OS sandbox. By default, coding tools run in [Gondolin micro-VMs](gondolin-sandbox.md) with per-chat mounts and credential placeholders. With `BOT_VM_BACKEND=native`, all four coding tools run with bot-user access to files, including other chats and stored credentials. Administrator-supplied stdio MCP code and other host tools still run with bot-user permissions and can access same-user state. Do not grant those capabilities to untrusted chats or assume the whole bot is isolated by the coding sandbox.
 
 ## GitHub mention replies
 
@@ -238,7 +238,7 @@ Names are stored in lowercase; duplicates are rejected regardless of case. The p
 
 The v5 step of the admin database upgrade replaces the incorrect Telegram-recipient policy. Valid legacy `allowedUserIds` lists become **empty** GitHub allowlists, never usernames. Converted settings receive a new pending revision and must apply before use. Missing blocks default empty. Current save requests reject the legacy field; malformed legacy state stops migration. Never open v6 state with an older image; restore the matching pre-upgrade state and key.
 
-Only the applied encrypted `GH_TOKEN` is used. There is no host environment or GitHub CLI credential fallback. Chats with `bash` access can independently use this shared account through the Gondolin credential proxy, although their environment contains only placeholders. The mention-author allowlist does not restrict shell API operations; trusted host tools can still access credentials.
+Only the applied encrypted `GH_TOKEN` is used. There is no host environment or GitHub CLI credential fallback. Chats with `bash` access can independently use this shared account. The QEMU guest receives a placeholder; `native_bash` supplies the real token to the shell. The mention-author allowlist does not restrict shell API operations; trusted host tools can still access credentials.
 
 Allowed mention data is sent to the selected model and retained in dedicated durable transcripts. Replies are published in the source repository. Removing a username does not erase transcripts, backups, or posted replies. Approve only authors and repositories for which these transfers are acceptable.
 

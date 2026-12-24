@@ -15,6 +15,7 @@ Monorepo for the Sumire Telegram AI bot and shared URL-loading packages.
 | [`packages/login`](packages/login/README.md) | Pi OAuth login client and extension. |
 | [`packages/imagegen`](packages/imagegen/README.md) | Experimental Codex image generation and editing client with bot-owned Telegram delivery. |
 | [`packages/progress`](packages/progress/README.md) | Pi package for branch-aware structured progress state. |
+| [`packages/pi-gondolin`](packages/pi-gondolin/README.md) | Optional Pi coding tools and guest resources for the QEMU backend. |
 | [`packages/pi-polymarket`](packages/pi-polymarket/README.md) | Pi tools for official Polymarket client queries and host-authorized trading. Requires Node.js 26.15.1 or newer. |
 | [`packages/url-reader`](packages/url-reader/README.md) | Source-aware URL reading library and CLI. |
 | [`packages/pi-url-reader`](packages/pi-url-reader/README.md) | Pi URL-reading tool and bundled skill, backed by `url-reader`. |
@@ -47,7 +48,7 @@ The bot keeps Logfire logs and traces when `LOGFIRE_TOKEN` is configured. Set `S
 
 ### Coding sandbox
 
-Production coding tools, including CodeMode calls, use disposable Gondolin micro-VMs with per-chat workspaces. Docker still hosts the trusted bot and MCP services. See [sandbox boundaries, deployment requirements, compatibility and rollout gates](docs/gondolin-sandbox.md) before upgrading; previous shared host paths are not automatically exposed.
+Local runs and Compose default to `qemu` for `read`, `write`, `edit`, and `bash`, including calls through CodeMode. GitHub Actions deployment defaults to `native` for **trusted chats only**, without QEMU or guest images. Set the repository variable `BOT_VM_BACKEND=qemu` to keep VM isolation. Native tools run as the bot user and can access credentials and other chats' data. [Review the risks, rebuild, and grant native permissions separately](docs/gondolin-sandbox.md#vm-backend).
 
 ### WebUI
 
@@ -59,7 +60,7 @@ Set the bot model and thinking level once in **Providers & models**. Review **To
 
 Use **Chats** to approve, pause, resume, or revoke access by Telegram ID. Alternatively, send `/allow` in a private chat or group to request access. The administrator opens the returned link, signs in with a Passkey, and explicitly approves the displayed chat. Confirming a paused chat resumes it. Localhost links must open on the Sumire host. The database controls chat access; environment allowlists do not grant access.
 
-[Interactive Three.js projects](docs/webui.md#threejs-project-publishing) use subdomains of the `SUMIRE_ORIGIN` hostname. Publishing requires wildcard DNS, TLS, and the separate display service. The JSON scene viewer stays at `/three/<id>`.
+[Interactive Three.js projects](docs/webui.md#threejs-project-publishing) use subdomains of the `SUMIRE_ORIGIN` hostname. Publishing requires the QEMU backend, wildcard DNS, TLS, and the separate display service. The JSON scene viewer stays at `/three/<id>`.
 
 For coding agents, see [Issues MCP setup](docs/issues-mcp.md) to read feedback and screenshots, or manage issues with OAuth write access.
 
