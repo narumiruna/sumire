@@ -1,6 +1,6 @@
-export const threeProjectToolName = "build_three_project"
-export const openCanvasToolName = "open_three_canvas"
-export const unpublishSceneToolName = "unpublish_three_scene"
+export const threeProjectToolName = "threejs_build_project"
+export const openCanvasToolName = "threejs_open_canvas"
+export const unpublishSceneToolName = "threejs_unpublish_scene"
 export const liveCanvasToolNames = [
   openCanvasToolName,
   threeProjectToolName,

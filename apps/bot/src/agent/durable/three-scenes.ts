@@ -3,7 +3,11 @@ import { threeSceneUrl } from "@narumitw/sumire-contracts/three-scenes"
 import { z } from "zod"
 import type { Logger } from "../../logging.js"
 import { type SceneStore, SceneStoreError } from "../../scenes/store.js"
-import { openCanvasToolName, unpublishSceneToolName } from "../../three-projects/types.js"
+import {
+  openCanvasToolName,
+  threeProjectToolName,
+  unpublishSceneToolName,
+} from "../../three-projects/types.js"
 import type { OpenCanvas } from "./live-canvas.js"
 import { livePendingRequest } from "./live-pending.js"
 import { type PendingResponse, replySceneId, SceneConversationDoc, sceneTopicKey } from "./state.js"
@@ -44,8 +48,7 @@ const unpublishArgs = z.strictObject({ url: z.string().min(1).max(512).optional(
 export function createOpenCanvasTool(open: OpenCanvas) {
   return defineTool({
     name: openCanvasToolName,
-    description:
-      "For a new public Three.js project explicitly requested by the current Telegram user, call with {} before writing project files. Sends a blank live canvas, not a finished work. Use build_three_project for all content. Do not open a new canvas for edits or private previews.",
+    description: `For a new public Three.js project explicitly requested by the current Telegram user, call with {} before writing project files. Sends a blank live canvas, not a finished work. Use ${threeProjectToolName} for all content. Do not open a new canvas for edits or private previews.`,
     parameters: z.toJSONSchema(openArgs, { target: "draft-7" }),
     callers: ["model"],
     replay: "unsafe",
@@ -61,7 +64,7 @@ export function createOpenCanvasTool(open: OpenCanvas) {
           output: [
             {
               type: "text" as const,
-              text: "The public canvas link has been delivered. Build the work with build_three_project on this canvas.",
+              text: `The public canvas link has been delivered. Build the work with ${threeProjectToolName} on this canvas.`,
             },
           ],
         }

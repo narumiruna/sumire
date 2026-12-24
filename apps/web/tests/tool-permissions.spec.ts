@@ -396,7 +396,7 @@ test("groups each MCP gate with its tools and keeps zero-tool servers visible", 
   page,
 }) => {
   const polymarket = ["polymarket_discovery_query", "polymarket_handle"]
-  const scenes = ["open_three_canvas", "build_three_project", "unpublish_three_scene"]
+  const scenes = ["threejs_open_canvas", "threejs_build_project", "threejs_unpublish_scene"]
   const builtInTools = ["read", "bash", ...polymarket, ...scenes]
   const fresh = {
     name: "fresh",
