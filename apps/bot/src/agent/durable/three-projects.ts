@@ -115,6 +115,17 @@ export function createThreeProjectTool(
         )
           return undefined
         check()
+        // A new work can start in an ordinary reply. Only count a canvas already
+        // delivered for this request, not one resolved from a retry or the reply below.
+        const openedForNewProject = Boolean(
+          admission.liveCanvas &&
+            openCanvas &&
+            projectPath &&
+            pending.canvasId &&
+            !pending.projectRetryReference &&
+            !pending.projectCheckpoint &&
+            !admission.projectId,
+        )
         let retry = pending.projectRetryReference
         const retryBinding = retry ? await activeProjectRetry(tx, admission, retry) : undefined
         if (retry !== undefined && !retryBinding) return undefined
@@ -152,6 +163,7 @@ export function createThreeProjectTool(
         return {
           requestId: pending.requestId,
           live: admission.liveCanvas,
+          openedForNewProject,
           prior: pending.projectCheckpoint && { ...pending.projectCheckpoint },
           repliedCanvas,
           // A retry cannot fall back to standalone publication if a scene grant was revoked.
@@ -188,7 +200,8 @@ export function createThreeProjectTool(
         selection.reply !== undefined &&
         !target &&
         selection.retry === undefined &&
-        !selection.repliedCanvas
+        !selection.repliedCanvas &&
+        !selection.openedForNewProject
       )
         return rejected(
           "unlinked",

@@ -110,6 +110,8 @@ With the worker, Telegram delivery and all three live permissions available, Pi 
 
 ### Three.js project replies
 
+A reply to an ordinary bot message can start a new public work. For a live `path` build, check whether this request already received a canvas before resolving retry and reply bindings. If the reply has no project, canvas or retry binding, use that delivered canvas for the first checkpoint or final. Without it, reject the unlinked reply. Never use this exception for rollback or to override a conflicting target. After a checkpoint, follow the pinned project and revision.
+
 The project store binds previews and publication notices to the creator, chat, and forum topic. A reply to the original public canvas can select its project or add the first one. The scene store checks the Telegram delivery receipt and owner; pasted URLs do not select projects. The durable session links the project ID to the creator's answer checkpoint or interrupted status message. A follow-up can carry that ID through a reply chain without another build. Reset clears these session links, not published projects. A request admitted before automatic publication keeps its original approval rules.
 
 When the worker fails to build a new project, only the same creator in the same chat and topic can retry by replying to the exact answer or interrupted status. The retry allows a new build with `path`, not rollback. An unrelated reply, a follow-up without a failed attempt, and a save error do not create a retry link. Do not infer missing links from text or replay a build on recovery.
