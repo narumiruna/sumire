@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { POLICY_MAX_NAMES } from "@narumitw/sumire-policy"
 import { expect, it } from "vitest"
 import { AdminStore } from "../src/admin/store.js"
 
@@ -179,6 +180,56 @@ it.each(["qemu", "native"] as const)(
       expect(select("qemu")).toEqual(guest)
       expect(store.snapshot().revision).toBeGreaterThan(edited.revision)
       expect(select("native")).toEqual(["codemode", "bash", "read"])
+    } finally {
+      store.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  },
+)
+
+it.each([false, true])(
+  "defers excess grants across backend switches and restarts (manually revoked: %s)",
+  async (revoke) => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "sumire-coding-full-"))
+    const file = path.join(directory, "admin.sqlite")
+    let store = new AdminStore(file, 42)
+    try {
+      const save = (tools: string[]) => {
+        const { policy, revision } = store.snapshot()
+        const saved = store.save({ ...policy, privateUsers: [42], tools }, revision, "42")
+        store.applied(saved.revision, true)
+      }
+      const select = (backend: "native" | "qemu") => {
+        const names = store.selectCodingBackend(backend)
+        store.registerTools(names, backend === "qemu")
+        return store.snapshot().policy.tools
+      }
+      const other = Array.from({ length: POLICY_MAX_NAMES - 4 }, (_, i) => `mcp__bulk__tool_${i}`)
+      const native = ["read", "edit", "write", "just_bash"]
+      select("native")
+      save([...native, "bash"])
+      select("qemu")
+      const guest = [...other, "read", "edit", "write", "bash"]
+      save(guest)
+
+      expect(select("native")).toEqual([...other, ...native])
+      expect(store.allowsTool(42, "bash")).toBe(false)
+      const full = store.snapshot()
+      select("native")
+      expect(store.snapshot()).toEqual(full)
+      expect(select("qemu")).toEqual(guest)
+      expect(select("native")).toEqual([...other, ...native])
+
+      const freed = [...other.slice(1), ...native]
+      if (revoke) save([...freed, "bash"])
+      save(freed)
+      store.close()
+      store = new AdminStore(file, 42)
+      expect(select("native")).toEqual(revoke ? freed : [...freed, "bash"])
+      expect(store.allowsTool(42, "bash")).toBe(!revoke)
+      const restored = store.snapshot()
+      select("native")
+      expect(store.snapshot()).toEqual(restored)
     } finally {
       store.close()
       await rm(directory, { recursive: true, force: true })

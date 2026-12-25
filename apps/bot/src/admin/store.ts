@@ -71,6 +71,7 @@ export class AdminStore {
       CREATE TABLE IF NOT EXISTS coding_backend (
         id INTEGER PRIMARY KEY CHECK(id=1), active TEXT NOT NULL, inactive_tools TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS deferred_coding_tools (name TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS known_skills (name TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS imports (name TEXT PRIMARY KEY, report TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, applied INTEGER NOT NULL, status TEXT NOT NULL, policy TEXT NOT NULL, epoch INTEGER NOT NULL);
@@ -295,6 +296,10 @@ export class AdminStore {
         )
         .run(JSON.stringify(policy), revision)
       if (!changed.changes) throw new AdminError(409, "Settings changed; reload before saving")
+      // Once a grant is active, a later revocation must also survive a restart.
+      this.db
+        .prepare("DELETE FROM deferred_coding_tools WHERE name IN (SELECT value FROM json_each(?))")
+        .run(JSON.stringify(policy.tools))
       this.audit(actor, operation, revision + 1, "saved", target)
       persist?.()
       this.db.exec("COMMIT")
@@ -312,7 +317,12 @@ export class AdminStore {
     const native = [...shared, "just_bash"]
     const names = backend === "native" ? native : shared
     const previous = this.db.prepare("SELECT * FROM coding_backend WHERE id=1").get()
-    if (previous?.active === backend) return names
+    // Deferred grants belong to the active backend. Include them when saving it on a switch.
+    const deferred = this.db
+      .prepare("SELECT name FROM deferred_coding_tools ORDER BY rowid")
+      .all()
+      .map((row) => String(row.name))
+    if (previous?.active === backend && !deferred.length) return names
 
     this.db.exec("BEGIN IMMEDIATE")
     try {
@@ -329,7 +339,9 @@ export class AdminStore {
         : policy.tools.flatMap((name) => legacy.get(name) ?? [])
       const active = policy.tools.filter((name) => !legacy.has(name))
       const switching = (previous?.active ?? "qemu") !== backend
-      const inactive = switching ? active.filter((name) => native.includes(name)) : saved
+      const inactive = switching
+        ? [...active.filter((name) => native.includes(name)), ...deferred]
+        : saved
       this.db
         .prepare("INSERT OR REPLACE INTO coding_backend VALUES (1,?,?)")
         .run(backend, JSON.stringify(inactive))
@@ -337,11 +349,17 @@ export class AdminStore {
         const forget = this.db.prepare("DELETE FROM known_tools WHERE name=?")
         for (const name of legacy.keys()) forget.run(name)
       }
+      const retained = switching ? active.filter((name) => !native.includes(name)) : active
+      const restore = switching ? saved : deferred
+      const capacity = POLICY_MAX_NAMES - retained.length
+      const restored = restore.slice(0, capacity)
+      this.db.exec("DELETE FROM deferred_coding_tools")
+      const defer = this.db.prepare("INSERT INTO deferred_coding_tools VALUES (?)")
+      for (const name of restore.slice(capacity)) defer.run(name)
+
       // Invalidate open admin drafts even if both backends had identical selections.
-      if (switching || active.length !== policy.tools.length) {
-        policy.tools = switching
-          ? [...active.filter((name) => !native.includes(name)), ...saved]
-          : active
+      if (switching || active.length !== policy.tools.length || restored.length) {
+        policy.tools = [...retained, ...restored]
         this.updateRegisteredPolicy(policy)
         this.audit("system", "tools.coding-backend", revision + 1, "migrated", backend)
       }
