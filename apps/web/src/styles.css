@@ -529,116 +529,8 @@ pre {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 16px;
 }
-.permission-group {
-  overflow-wrap: anywhere;
-}
-.permission-scope {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  background: var(--color-background);
-  padding: 8px 12px;
-  border: 1px solid var(--gray-7);
-  border-radius: 6px;
-}
-.permission-scope p {
-  margin: 4px 0 0;
-}
-.permission-group-heading {
-  position: sticky;
-  top: var(--permission-scope-height, 0px);
-  z-index: 4;
-  background: var(--color-background);
-  border-bottom: 1px solid var(--gray-7);
-}
-.permission-group-heading {
-  padding-top: 8px;
-}
-.tool-permissions :is(.permission-row, button, input, [role="combobox"]) {
-  scroll-margin-top: calc(var(--permission-scope-height, 0px) + 100px);
-}
 .save-status .rt-Badge {
   font-size: 0.875rem;
-}
-@media (max-width: 850px) {
-  .permission-group-heading {
-    position: static;
-  }
-  .permission-scope {
-    font-size: 0.875rem;
-  }
-}
-.permission-group-toggle {
-  max-width: 100%;
-  min-height: 36px;
-  height: auto;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  justify-content: flex-start;
-  text-align: left;
-}
-.permission-mobile-label {
-  display: none;
-}
-.permission-list {
-  list-style: none;
-  padding: 0;
-  display: grid;
-  gap: 0;
-  margin-block: 0;
-}
-.permission-list > .permission-row,
-.permission-matrix-heading {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(110px, 0.4fr) minmax(0, 1fr);
-  gap: 12px;
-  font-size: var(--font-size-2);
-}
-.permission-list > .permission-row {
-  overflow-wrap: anywhere;
-  align-items: start;
-  padding: 10px 0;
-  border-top: 1px solid var(--gray-6);
-}
-.permission-row .check {
-  margin: 0;
-}
-.permission-matrix-heading {
-  padding: 12px 0;
-  color: var(--gray-11);
-}
-:where(.permission-row) .rt-Button {
-  max-width: 100%;
-  height: auto;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.permission-pending {
-  grid-column: 1 / -1;
-  justify-self: start;
-  width: fit-content;
-}
-#default-tool-permissions:focus-visible {
-  outline: 2px solid var(--accent-9);
-  outline-offset: 4px;
-}
-@media (max-width: 850px) {
-  .permission-mobile-label {
-    display: inline;
-  }
-  .permission-matrix-heading {
-    display: none;
-  }
-  .permission-list > .permission-row {
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 8px;
-  }
-  .permission-name {
-    grid-column: 1 / -1;
-  }
-  .permission-row .check button {
-    scroll-margin-bottom: 4rem;
-  }
 }
 .provider-current {
   overflow-wrap: anywhere;
@@ -1430,54 +1322,11 @@ html {
   max-width: none;
   margin: 0;
 }
-.tool-permissions {
-  margin-top: 8px;
-  gap: 8px;
-}
-.tool-permissions > .permission-section {
-  margin-block: 0;
-  padding-block: 8px;
-}
-.tool-permissions .permission-toolbar {
-  margin-block: 4px;
-}
-.tool-permissions .permission-details {
-  margin-block: 0;
-}
-.tool-permissions .permission-row {
-  padding-block: 4px;
-}
 .permission-footer {
   display: flex;
   flex-wrap: wrap;
   align-items: start;
   gap: 8px 24px;
-}
-@media (min-width: 1101px) {
-  .tool-permissions > .permission-section {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    column-gap: 20px;
-    align-items: center;
-  }
-  .permission-section > .section-heading,
-  .permission-section > .rt-Text {
-    margin-block: 0;
-  }
-  .permission-section > .permission-group {
-    grid-column: 1 / -1;
-  }
-  .tool-permissions > .permission-section > .permission-group {
-    margin-top: 4px;
-  }
-}
-.tool-permissions > .section-heading {
-  align-items: flex-start;
-  text-align: left;
-  gap: 4px;
-}
-.tool-permissions :where(.section-heading) .section-copy {
-  margin: 0;
 }
 .permission-manual > summary,
 .audit-filter-disclosure > summary,
@@ -1526,41 +1375,6 @@ html {
 }
 .permission-summary .section-copy {
   margin-bottom: 0;
-}
-.permission-section > .section-copy {
-  margin-top: 0;
-}
-.permission-group {
-  padding-block: 12px 0;
-  border-top: 1px solid var(--gray-6);
-}
-.tool-permissions .permission-group {
-  padding-top: 0;
-}
-.permission-group + .permission-group {
-  margin-top: 12px;
-}
-.permission-group-toggle {
-  min-height: 44px;
-}
-.permission-name .rt-Code {
-  font-size: 0.875rem;
-}
-.tool-search {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(160px, 0.5fr);
-}
-.tool-search .form-field {
-  min-width: 0;
-  margin: 0;
-}
-@media (max-width: 850px) {
-  .tool-search {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-.permission-row p {
-  margin-block: 0 8px;
 }
 .permission-manual {
   max-width: 720px;

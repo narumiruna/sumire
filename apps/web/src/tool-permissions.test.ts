@@ -16,6 +16,7 @@ import {
   permissionSummary,
   ToolPermissions,
   toolPermissionGroups,
+  visiblePermissionGroups,
 } from "./tool-permissions.js"
 
 const server = {
@@ -171,6 +172,29 @@ describe("shared tool permissions", () => {
     expect(permissionMatches(gate, inventory, "selected", draft, saved)).toBe(false)
     expect(draft).toEqual(before)
   })
+  it("applies query and status inside stable source IDs without editing the inventory", () => {
+    const draft = initialPolicy()
+    draft.tools = ["search"]
+    draft.servers = ["github"]
+    const names = ["docs", "github", "drive"]
+    const data = {
+      ...inventory,
+      mcp: names.map((name) => ({ ...server, name, tools: ["search", "other"] })),
+    }
+    const groups = mcpPermissionGroups(names, data)
+    const sources = new Set(["mcp:docs", "mcp:github"])
+    const filter = (term: string, status: PermissionFilter) =>
+      visiblePermissionGroups(groups, sources, term, status, data, draft, initialPolicy())
+    expect(filter(" SEARCH ", "blocked").flatMap((g) => g.rows)).toEqual([
+      { key: "tools", name: "search", server: "docs" },
+    ])
+    expect(filter("drive", "all")).toEqual([])
+    expect(filter("", "all").map((g) => g.id)).toEqual([...sources])
+    sources.clear()
+    expect(filter("", "all")).toEqual(groups)
+    expect(groups.map((g) => g.rows.length)).toEqual([3, 3, 3])
+  })
+
   it("counts changed names once per list, even for a tool shown under two servers", () => {
     const saved = initialPolicy()
     saved.tools = ["read", mcpTool.name]

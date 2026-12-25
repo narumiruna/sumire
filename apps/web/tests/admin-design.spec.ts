@@ -51,7 +51,12 @@ for (const [width, height, zoom] of [
         "rgb(255, 254, 250)",
       )
       const header = page.locator(".workspace-header")
-      await expect(header).toHaveCSS("background-color", "rgb(32, 78, 59)")
+      if (section === "Tool permissions") {
+        await expect(header).toHaveCSS("background-color", "rgb(232, 247, 237)")
+        await expect(heading).toHaveCSS("color", "rgb(32, 78, 59)")
+      } else {
+        await expect(header).toHaveCSS("background-color", "rgb(32, 78, 59)")
+      }
       expect((await contrast(heading)).text).toBeGreaterThanOrEqual(4.5)
       const refresh = header.getByRole("button")
       if (await refresh.isVisible()) {

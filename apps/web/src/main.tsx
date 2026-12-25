@@ -13,6 +13,7 @@ import { createRoot } from "react-dom/client"
 import "@radix-ui/themes/styles.css"
 import "./styles.css"
 import "./chat-access.css"
+import "./tool-permissions.css"
 import "./admin-design.css"
 import "./reading-design.css"
 import "./issues.css"
@@ -52,7 +53,12 @@ import {
   useNavigation,
 } from "./navigation.js"
 import { captureSetupLink, signInWithPasskey } from "./passkey.js"
-import { policyChangeCount, policyChangeEntries, policyChanges } from "./policy-changes.js"
+import {
+  mcpGateImpacts,
+  policyChangeCount,
+  policyChangeEntries,
+  policyChanges,
+} from "./policy-changes.js"
 import { Check, Field, ModelAvailability } from "./policy-editors.js"
 import { PolicyRecoveryDialog } from "./policy-recovery-dialog.js"
 import { ProviderEditor } from "./provider-editor.js"
@@ -485,6 +491,11 @@ function App() {
             onReviewOpenChange={setPolicyReviewOpen}
             entries={policyChangeEntries(savedPolicy ?? policy, policy)}
             changeCount={policyChangeCount(savedPolicy ?? policy, policy)}
+            mcpImpacts={
+              policyReviewOpen && savedPolicy
+                ? mcpGateImpacts(savedPolicy, policy, inventory.mcp)
+                : undefined
+            }
             removalReview={<ModelRemovalImpact before={savedPolicy ?? policy} after={policy} />}
             runtimePending={runtimePending}
             modelReview={

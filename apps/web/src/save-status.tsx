@@ -1,9 +1,9 @@
-import { AlertDialog, Badge, Button, Flex } from "@radix-ui/themes"
+import { AlertDialog, Badge, Button, Code, Flex, Heading, Text } from "@radix-ui/themes"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import type { Snapshot } from "./api.js"
 import { t } from "./i18n.js"
 import { type EditorTarget, type Page, pageLabel } from "./navigation.js"
-import type { PolicyChange } from "./policy-changes.js"
+import type { McpGateImpact, PolicyChange } from "./policy-changes.js"
 import { countText } from "./status-text.js"
 import { Prose } from "./surfaces.js"
 
@@ -12,6 +12,7 @@ type Props = {
   snapshot: Snapshot
   entries: PolicyChange[]
   changeCount: number
+  mcpImpacts?: McpGateImpact[]
   modelReview?: { before: string | null; after: string | null; added: string[] }
   removalReview?: ReactNode
   runtimePending?: boolean
@@ -31,11 +32,49 @@ type Props = {
   recover?(): void
 }
 
+function McpImpactReview({ impacts }: { impacts: McpGateImpact[] }) {
+  if (!impacts.length) return null
+  return (
+    <section aria-labelledby="mcp-permission-impact" style={{ overflowWrap: "anywhere" }}>
+      <Heading as="h3" size="3" id="mcp-permission-impact">
+        {t("policy.mcp.impact")}
+      </Heading>
+      <Prose size="2">{t("policy.mcp.help")}</Prose>
+      {impacts.map(({ server, allowed, tools }) => (
+        <Flex
+          key={server}
+          role="group"
+          aria-label={server}
+          mt="2"
+          gap="2"
+          wrap="wrap"
+          align="baseline"
+        >
+          <Text size="2" weight="medium">
+            {t(allowed ? "policy.mcp.allow" : "policy.mcp.revoke", { server })}
+          </Text>
+          <Text size="2">
+            {!tools
+              ? t("policy.mcp.unknown")
+              : !tools.length
+                ? t("policy.mcp.unchanged")
+                : t(allowed ? "policy.mcp.gained" : "policy.mcp.lost", { count: tools.length })}
+          </Text>
+          {tools?.map((name) => (
+            <Code key={name}>{name}</Code>
+          ))}
+        </Flex>
+      ))}
+    </section>
+  )
+}
+
 export function SaveStatus({
   quiet = false,
   snapshot,
   entries,
   changeCount,
+  mcpImpacts,
   modelReview,
   removalReview,
   runtimePending = false,
@@ -310,6 +349,7 @@ export function SaveStatus({
           </section>
         )}
         {removalReview}
+        {mcpImpacts && <McpImpactReview impacts={mcpImpacts} />}
         <ul aria-label={t("save.changes")} className="settings-review-list">
           {entries.map((entry) => (
             <li key={entry.label}>
