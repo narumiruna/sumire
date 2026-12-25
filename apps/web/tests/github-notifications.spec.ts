@@ -194,9 +194,7 @@ for (const width of [375, 1440]) {
     await expect(
       page.getByRole("button", { name: `Remove username ${"a".repeat(39)}`, exact: true }),
     ).toBeVisible()
-    await expect(
-      page.getByText(/Chats with QEMU bash access can use the GitHub account/),
-    ).toBeVisible()
+    await expect(page.getByText(/Chats with bash access can use the GitHub account/)).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({
       path: testInfo.outputPath(`github-notifications-${width}.png`),

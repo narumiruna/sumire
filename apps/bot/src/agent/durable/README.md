@@ -126,7 +126,7 @@ The original status, a confirmed replacement notice, and subsequent failed retri
 
 ### Private canvas workspace
 
-Use `.telegramagent/threejs/<canvasId>` in the existing state volume, separate from sessions and releases. With the live and coding grants, mount only that directory at `/threejs/<canvasId>/` alongside `/workspace` on Native and QEMU. Direct and nested coding calls must belong to the authorized input. Telegram’s `/bash` never mounts a canvas. Serialize edits for the same canvas across reply forks, not just individual tool calls.
+Use `.telegramagent/threejs/<canvasId>` in the existing state volume, separate from sessions and releases. With the live and coding grants, mount only that directory at `/threejs/<canvasId>/` alongside `/workspace` on Native and QEMU. Direct and nested coding calls must belong to the authorized input. Only restricted file tools and `just_bash` get the virtual mount on Native. Native host `bash` and Telegram `/bash` do not get the mount, but host commands can access the bot’s files outside the virtual filesystem. Serialize edits for the same canvas across reply forks, not just individual tool calls.
 
 The prompt supplies the bound root for edits. New work uses the delivered `workspacePath`. Instruct Pi to pass the exact virtual root `/threejs/<canvasId>` as the live build `path`. Resolve validated legacy relative paths only within that canvas. Only standalone previews resolve paths relative to the chat workspace. Never auto-import an older project. Follow the [creator-confirmed copy procedure](../../../../../docs/webui.md#canvas-working-files) only for an empty root.
 

@@ -50,9 +50,9 @@ The bot keeps Logfire logs and traces when `LOGFIRE_TOKEN` is configured. Set `S
 
 ### Coding sandbox
 
-Local runs and Compose default to `qemu` for `read`, `write`, `edit`, and `bash`, including calls through CodeMode. GitHub Actions deployment defaults to `native` for **trusted chats only**, without QEMU or guest images. Set the repository variable `BOT_VM_BACKEND=qemu` to keep VM isolation. Native uses application-level file restrictions, not a VM.
+Local runs and Compose default to `qemu` for `read`, `write`, `edit`, and `bash`, including calls through CodeMode. GitHub Actions deployment defaults to `native` for **trusted chats only**, without QEMU or guest images. Set the repository variable `BOT_VM_BACKEND=qemu` to keep VM isolation. Native runs without VM isolation.
 
-Both backends use the current chat’s persistent `/workspace`. For authorized live requests, Pi also gets the selected canvas at `/threejs/<canvasId>/`; Telegram’s `/bash` does not. Enabled skills are read-only under `/skills/<name>`. Old absolute host paths no longer work. Use relative paths or `/workspace/...` for chat files. The `native_bash` permission alone allows offline `just-bash` to read and write workspace files. These restrictions do not cover MCP or other host tools. [Review permissions and upgrade or roll back safely](docs/gondolin-sandbox.md#vm-backend).
+On native, `read`, `write`, `edit`, and offline `just_bash` use the chat’s persistent `/workspace` and read-only enabled skills under `/skills/<name>`. For approved live requests, these tools and QEMU coding tools also mount the selected canvas at `/threejs/<canvasId>/`. **The separate `bash` permission runs commands on the bot host, outside those restrictions, with access to all canvas directories.** Unless you disable or pause Telegram `/bash`, granting `bash` also lets anyone in an active chat run host commands directly. [Review permissions and upgrade or roll back safely](docs/gondolin-sandbox.md#vm-backend).
 
 ### WebUI
 

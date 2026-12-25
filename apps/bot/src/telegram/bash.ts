@@ -1,15 +1,16 @@
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context"
 import type { CommandContext, Context } from "grammy"
-import type { AdminStore } from "../admin/store.js"
-import { createNativeShell } from "../agent/coding-execution.js"
-import { maxSeconds } from "../agent/just-bash.js"
+import { createShellPolicy, type ShellControl, type ShellPolicy } from "../admin/shell.js"
+import { createNativeWorkspace } from "../agent/coding-execution.js"
+import { withHostBash } from "../agent/host-bash.js"
 import type { Settings } from "../config/settings.js"
 import { commandAvailable, commandEnabled } from "./commands.js"
 import { maxTelegramMessageChars } from "./delivery.js"
 import { sanitizeTelegramText } from "./rendering.js"
 
+const maxSeconds = 30
+
 function formatOutput(output: string, exitCode: number): string {
-  // Bound cleanup too: a worker can return much more than one Telegram message.
   const tail = output.slice(-2 * maxTelegramMessageChars)
   const text = sanitizeTelegramText(tail)
   const status = `exit ${exitCode}`
@@ -29,40 +30,48 @@ async function execute(
   command: string,
   signal: AbortSignal,
   authorize: () => void,
+  policy: ShellPolicy,
 ): Promise<string> {
-  const shell = await createNativeShell(settings, chatId, authorize)
+  const deadline = AbortSignal.timeout(maxSeconds * 1000)
+  const scoped = withAbortSignal(AbortSignal.any([signal, deadline]), BACKGROUND_CONTEXT)
+  const workspace = await createNativeWorkspace(settings, chatId, authorize)
   try {
     let output = ""
-    const result = await shell.exec(
-      command,
-      {
-        timeout: maxSeconds,
-        onOutput(text) {
-          output += text
+    const result = await withHostBash(workspace, policy, scoped, (shell, context) =>
+      shell.exec(
+        command,
+        {
+          onOutput(text) {
+            // Retain one extra code unit so formatOutput can detect a discarded prefix.
+            output = (output + text).slice(-(2 * maxTelegramMessageChars + 1))
+          },
         },
-      },
-      withAbortSignal(signal, BACKGROUND_CONTEXT),
+        context,
+      ),
     )
-    if (result.ok) return formatOutput(output, result.value.exitCode)
-    if (result.error.code === "timeout") return `指令執行逾時（上限 ${maxSeconds} 秒）。`
-    throw result.error
+    if (!result.ok) throw result.error
+    return formatOutput(output, result.value.exitCode)
+  } catch (error) {
+    if (deadline.aborted) return `指令執行逾時（上限 ${maxSeconds} 秒）。`
+    throw error
   } finally {
-    await shell.cleanup(BACKGROUND_CONTEXT)
+    await workspace.cleanup(BACKGROUND_CONTEXT)
   }
 }
 
 export async function replyBash(
   context: CommandContext<Context>,
   settings: Settings,
-  control: AdminStore,
+  services: ShellControl,
   signal: AbortSignal,
 ): Promise<void> {
+  const { store: control } = services
   const chatId = context.chat.id
   const options = { reply_parameters: { message_id: context.msg.message_id } }
   const { policy } = control.snapshot()
   if (signal.aborted || !commandEnabled(policy, "bash") || !control.allows(chatId)) return
   if (!commandAvailable(policy, "bash", settings, false)) {
-    await context.reply("使用 /bash 需要 native 模式和 native_bash 權限。", options)
+    await context.reply("使用 /bash 需要 native 模式和 bash 權限。", options)
     return
   }
   if (!context.match) {
@@ -71,11 +80,20 @@ export async function replyBash(
   }
   const allowed = () =>
     !signal.aborted &&
-    control.allowsTool(chatId, "native_bash") &&
+    control.allowsTool(chatId, "bash") &&
     commandEnabled(control.snapshot().policy, "bash")
-  const text = await execute(settings, chatId, context.match, signal, () => {
-    if (!allowed()) throw new Error("Native shell access revoked")
-  }).catch(() => "無法執行 just-bash 指令。")
+  const authorize = () => {
+    if (!allowed()) throw new Error("Host shell access revoked")
+  }
+  const policyForShell = createShellPolicy(services, authorize)
+  const text = await execute(
+    settings,
+    chatId,
+    context.match,
+    signal,
+    authorize,
+    policyForShell,
+  ).catch(() => "無法執行 Bash 指令。")
   if (!allowed()) return
   // Workspace contents must never be interpreted as Markdown or published to Morsel.
   await context.replyWithRichMessage(

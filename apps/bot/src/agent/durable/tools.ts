@@ -100,10 +100,10 @@ export async function codingToolDefinitions(bash: ToolRegistration): Promise<Too
 }
 
 /** Shell admission includes its own deadline. File tools hold the same lease for the entire call. */
-export async function nativeCodingTools(): Promise<ToolRegistration[]> {
+export async function restrictedCodingTools(): Promise<ToolRegistration[]> {
   const tools = await codingToolDefinitions(createJustBashTool())
   return tools.map((tool): ToolRegistration => {
-    if (tool.name === "bash") return tool
+    if (tool.name === "just_bash") return tool
     const paths =
       tool.name === "read"
         ? "Use paths relative to /workspace or absolute paths under /workspace, the current authorized /threejs/<canvasId>/ or approved /skills/<name> directories."

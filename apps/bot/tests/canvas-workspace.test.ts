@@ -81,14 +81,7 @@ async function setup() {
     pi.modelRuntime,
   )
   const { policy, revision } = control.snapshot()
-  policy.tools = [
-    ...liveCanvasToolNames,
-    "native_read",
-    "native_write",
-    "native_edit",
-    "native_bash",
-    "codemode",
-  ]
+  policy.tools = [...liveCanvasToolNames, "read", "write", "edit", "just_bash", "codemode"]
   control.save(policy, revision, "7")
   control.applied(revision + 1, true)
   const create = (id: number) => {
@@ -172,11 +165,11 @@ it("leaves legacy releases alone until an explicit copy into the empty directory
   pi.enqueue("write", { path: "old/index.html", content: "source" }, false)
   pi.enqueue("write", { path: "old/game.js", content: "unpublished edit" })
   await session.prompt("Save original files")
-  pi.enqueue("bash", { command: `ls ${first.root}` })
+  pi.enqueue("just_bash", { command: `ls ${first.root}` })
   await session.prompt("Find the original project", reply(41))
   expect(await readdir(first.disk)).toEqual([])
   expect(JSON.stringify(pi.requests.at(-1)?.messages)).toContain("requester is the collaborator")
-  pi.enqueue("bash", {
+  pi.enqueue("just_bash", {
     command: `cp /workspace/old/index.html /workspace/old/game.js ${first.root}/`,
   })
   await session.prompt("I confirm copying the old project", reply(41, owner.userId))
@@ -211,7 +204,7 @@ it("resumes the same files after reopen for a different group member, including 
   expect(await readFile(file, "utf8")).toBe("shared")
   expect(worker.build.mock.calls[0]?.slice(0, 2)).toEqual([await realpath(first.disk), "."])
   expect(JSON.stringify(pi.requests.at(-1)?.messages)).toContain("shared")
-  pi.enqueue("bash", { command: `cat ${first.file}` })
+  pi.enqueue("just_bash", { command: `cat ${first.file}` })
   await resumed.prompt("Check after the failed build", reply(41, 33))
   expect(JSON.stringify(pi.requests.at(-1)?.messages.at(-1))).toContain("shared")
 })
@@ -271,6 +264,25 @@ it("serializes a canvas across requests until settlement, without locking anothe
     await Promise.all([firstRun, queued])
   }
   expect(await readFile(join(first.disk, "index.html"), "utf8")).toBe("two")
+})
+
+it("keeps Native host bash outside the canvas mount while nested just_bash gets the selected files", async () => {
+  const { pi, open, first } = await setup()
+  const { control } = pi.factory
+  const { policy, revision } = control.snapshot()
+  policy.tools.push("bash")
+  control.save(policy, revision, "7")
+  control.applied(revision + 1, true)
+  const session = await open()
+  pi.enqueue("bash", { command: "pwd" })
+  await session.prompt("Check the host working directory", reply(41))
+  expect(JSON.stringify(pi.requests.at(-1)?.messages.at(-1))).toContain("native-workspace")
+  await expect(readdir(first.disk)).rejects.toMatchObject({ code: "ENOENT" })
+  pi.enqueue("codemode", {
+    code: `return await tools.just_bash({command:'printf selected > ${first.file}'})`,
+  })
+  await session.prompt("Write in the mounted canvas", reply(41))
+  expect(await readFile(join(first.disk, "index.html"), "utf8")).toBe("selected")
 })
 
 it("rejects a redirected canvas root before reading or writing", async () => {

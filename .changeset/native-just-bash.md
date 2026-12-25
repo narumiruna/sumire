@@ -2,4 +2,4 @@
 "@narumitw/sumire": minor
 ---
 
-Run native `bash` commands in offline `just-bash` with read/write access to the chat workspace. The shell no longer receives GitHub or Otter credentials or runs host programs. Use QEMU for commands such as `git`, `gh`, and `otter`.
+Add `just_bash` for offline commands on the native backend. It can read and write the chat workspace but cannot run host programs or use GitHub or Otter credentials.

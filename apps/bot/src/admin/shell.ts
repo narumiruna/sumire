@@ -1,4 +1,40 @@
 import type { RuntimeConfigReader } from "@narumitw/sumire-runtime-config"
+import type { GitHubAuth } from "./github-auth.js"
+import type { AdminStore } from "./store.js"
+
+export interface ShellPolicy {
+  shellEnvironment(signal?: AbortSignal): Promise<NodeJS.ProcessEnv>
+  authorizeShell(): (environment: NodeJS.ProcessEnv) => void
+}
+
+export interface ShellControl {
+  store: AdminStore
+  github?: GitHubAuth
+  runtime?: RuntimeConfigReader
+}
+
+export function createShellPolicy(
+  { store, github, runtime }: ShellControl,
+  authorize: (name: string) => void,
+): ShellPolicy {
+  return {
+    async shellEnvironment(signal) {
+      await github?.resolveToken(signal)
+      return adminShellEnvironment(process.env, runtime)
+    },
+    authorizeShell() {
+      authorize("bash")
+      const epoch = store.snapshot().epoch
+      return (environment) => {
+        authorize("bash")
+        if (store.snapshot().epoch !== epoch)
+          throw new Error("Settings changed before shell dispatch")
+        if (environment.GH_TOKEN !== runtime?.readSecret("GH_TOKEN"))
+          throw new Error("GitHub credentials changed before shell dispatch")
+      }
+    },
+  }
+}
 
 // Preserve runtime paths, Otter, and the applied GitHub CLI credential only.
 // This prevents direct environment inheritance. It does not isolate same-user files or processes.

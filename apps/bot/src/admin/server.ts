@@ -73,6 +73,7 @@ interface AdminServices {
   scenes?: SceneStore
   projectStore?: Pick<ThreeProjectStore, "activeCanvasRelease" | "publicPath">
   apply(): Promise<void>
+  vmBackend?: Inventory["vmBackend"]
   tools(): string[]
   builtInToolGroups?: Inventory["builtInToolGroups"]
   toolAvailability?(): Promise<Inventory["toolAvailability"]>
@@ -955,6 +956,7 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
         tools: [
           ...new Set([...services.tools(), ...mcp.inventory().flatMap((entry) => entry.tools)]),
         ],
+        vmBackend: services.vmBackend,
         builtInTools: services.tools(),
         builtInToolGroups: services.builtInToolGroups,
         toolAvailability: await services.toolAvailability?.(),

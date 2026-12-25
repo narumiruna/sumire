@@ -223,7 +223,7 @@ it.each(["native", "qemu"] as const)(
     expect(factory.skills?.map((skill) => skill.name)).toEqual([name])
     save((policy) => {
       policy.skills = [name]
-      policy.tools = [backend === "native" ? "native_read" : "read"]
+      policy.tools = ["read"]
     })
     const session = await create(123)
     const file = `/skills/${name}/SKILL.md`
@@ -253,15 +253,17 @@ it.each(["native", "qemu"] as const)(
 )
 
 it.each([
-  { tools: ["read", "bash"], reader: "read" },
-  { tools: ["bash"], reader: "bash" },
+  { tools: ["read", "bash", "just_bash"], reader: "read" },
+  { tools: ["just_bash"], reader: "just_bash" },
+  { tools: ["bash", "just_bash"], reader: "just_bash" },
+  { tools: ["bash"], reader: undefined },
   { tools: ["edit", "write"], reader: undefined },
   { tools: [], reader: undefined },
 ])("only offers readable Native skills with grants $tools", async ({ tools, reader }) => {
   const { fixture, create, save } = await setup(new Set(["alpha", "beta"]), "native")
   save((policy) => {
     policy.skills = ["alpha"]
-    policy.tools = [...tools.map((name) => `native_${name}`), "codemode"]
+    policy.tools = [...tools, "codemode"]
   })
   const session = await create(123)
   expect(session.cwd).toBe("/workspace")
@@ -272,7 +274,7 @@ it.each([
   if (reader) {
     expect(session.systemPrompt).toContain(`<location>${file}</location>`)
     expect(session.systemPrompt).toContain(
-      reader === "read" ? "Use the read tool" : "Use bash to load",
+      reader === "read" ? "Use the read tool" : "Use just_bash to load",
     )
     const read = await fixture.call(
       session,

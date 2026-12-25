@@ -26,7 +26,7 @@ import {
   durableToolResult,
   isCodemodeCallable,
   type NativeTool,
-  nativeCodingTools,
+  restrictedCodingTools,
 } from "../src/agent/durable/tools.js"
 import { RestrictedExecutionEnv } from "../src/agent/just-bash.js"
 import { createMountSpec } from "../src/agent/restricted-filesystem.js"
@@ -400,10 +400,10 @@ describe("native coding tools", () => {
   it("uses native replay defaults, cwd, file mutations, and a restricted shell environment", async () => {
     vi.stubEnv("PROCESS_ONLY_SECRET", "excluded")
     vi.stubEnv("BASH_ENV", "/not/a/valid/shell/startup")
-    const tools = await nativeCodingTools()
+    const tools = await restrictedCodingTools()
     expect(tools.map(({ name, replay }) => ({ name, replay }))).toEqual([
       { name: "read", replay: "safe" },
-      { name: "bash", replay: "unsafe" },
+      { name: "just_bash", replay: "unsafe" },
       { name: "edit", replay: "unsafe" },
       { name: "write", replay: "unsafe" },
     ])
@@ -421,7 +421,7 @@ describe("native coding tools", () => {
     ).toBe(false)
     expect(await readFile(path.join(fixture.cwd, "file.txt"), "utf8")).toBe("after")
     expect((await fixture.nested("read", { path: "file.txt" })).structuredOutput).toBe("after")
-    const shell = await fixture.nested("bash", {
+    const shell = await fixture.nested("just_bash", {
       command: 'printf "%s|%s|%s" "$PWD" "$PROCESS_ONLY_SECRET" "$BASH_ENV"',
     })
     expect(shell).toMatchObject({
@@ -434,14 +434,16 @@ describe("native coding tools", () => {
     })
   })
 
-  it("keeps native Bash camelCase fields, error data, bounded tails, and spill paths", async () => {
-    const fixture = await setup(await nativeCodingTools())
-    const failure = await fixture.nested("bash", { command: "printf fail; printf ure >&2; exit 7" })
+  it("keeps just_bash camelCase fields, error data, bounded tails, and spill paths", async () => {
+    const fixture = await setup(await restrictedCodingTools())
+    const failure = await fixture.nested("just_bash", {
+      command: "printf fail; printf ure >&2; exit 7",
+    })
     expect(failure).toMatchObject({
       isError: true,
       structuredOutput: { output: "failure", truncated: false, exitCode: 7 },
     })
-    const result = await fixture.nested("bash", {
+    const result = await fixture.nested("just_bash", {
       command: "i=0; while [ $i -lt 3000 ]; do printf 'line-%s\\n' $i; i=$((i+1)); done",
     })
     const value = result.structuredOutput as {
@@ -463,12 +465,14 @@ describe("native coding tools", () => {
     expect(
       (await fixture.nested("read", { path: value.fullOutputPath, limit: 1 })).structuredOutput,
     ).toBe("line-0")
-    const first = await fixture.nested("bash", { command: `head -1 '${value.fullOutputPath}'` })
+    const first = await fixture.nested("just_bash", {
+      command: `head -1 '${value.fullOutputPath}'`,
+    })
     expect(first.structuredOutput).toMatchObject({ output: "line-0\n", exitCode: 0 })
     expect(value).not.toHaveProperty("exit_code")
     expect(value).not.toHaveProperty("full_output_path")
     expect(value).not.toHaveProperty("wall_time_seconds")
-    const bytes = await fixture.nested("bash", { command: "printf '%60000s' tail" })
+    const bytes = await fixture.nested("just_bash", { command: "printf '%60000s' tail" })
     const bounded = bytes.structuredOutput as typeof value
     expect(bounded.truncated).toBe(true)
     expect(Buffer.byteLength(bounded.output)).toBeLessThanOrEqual(50 * 1024)
@@ -476,7 +480,7 @@ describe("native coding tools", () => {
   })
 
   it("bounds native read text before creating its structured program value", async () => {
-    const fixture = await setup(await nativeCodingTools())
+    const fixture = await setup(await restrictedCodingTools())
     await writeFile(path.join(fixture.cwd, "large.txt"), "x".repeat(100_000))
     const result = await fixture.nested("read", { path: "large.txt" })
     expect(typeof result.structuredOutput).toBe("string")
@@ -486,7 +490,7 @@ describe("native coding tools", () => {
   })
 
   it("paginates UTF-8 across chunk boundaries and enforces the document ceiling", async () => {
-    const fixture = await setup(await nativeCodingTools())
+    const fixture = await setup(await restrictedCodingTools())
     const path = "large.txt"
     const disk = `${fixture.cwd}/${path}`
     await writeFile(disk, `\uFEFF${"x".repeat(65531)}界\n台灣\nlast`)
@@ -500,11 +504,11 @@ describe("native coding tools", () => {
     expect(first.structuredOutput).toBe("x".repeat(50 * 1024))
     await truncate(disk, 20_000_001)
     expect((await fixture.nested("read", { path, limit: 1 })).isError).toBe(true)
-    expect((await fixture.nested("bash", { command: "cat large.txt" })).isError).toBe(true)
+    expect((await fixture.nested("just_bash", { command: "cat large.txt" })).isError).toBe(true)
   })
 
   it("creates parents and leaves the original intact on non-unique and overlapping edits", async () => {
-    const fixture = await setup(await nativeCodingTools())
+    const fixture = await setup(await restrictedCodingTools())
     const path = "one/two/海 星.txt"
     const content = "abc abcdef"
     expect((await fixture.nested("write", { path, content })).isError).toBe(false)
@@ -521,7 +525,7 @@ describe("native coding tools", () => {
   })
 
   it("holds the workspace lease from edit's read through commit, including against a second environment", async () => {
-    const fixture = await setup(await nativeCodingTools())
+    const fixture = await setup(await restrictedCodingTools())
     const sibling = new RestrictedExecutionEnv(fixture.env.spec, () => {})
     cleanups.push(() => sibling.cleanup(context))
     await writeFile(path.join(fixture.cwd, "original"), "before")
@@ -555,19 +559,21 @@ describe("native coding tools", () => {
   })
 
   it("honors short shell timeouts and accepts the next command", async () => {
-    const fixture = await setup(await nativeCodingTools())
-    const result = await fixture.nested("bash", { command: "sleep 10", timeout: 0.2 })
+    const fixture = await setup(await restrictedCodingTools())
+    const result = await fixture.nested("just_bash", { command: "sleep 10", timeout: 0.2 })
     expect(result.isError).toBe(true)
     expect(JSON.stringify(result)).toContain("Command timed out after 0.2 seconds")
     expect(
-      (await fixture.nested("bash", { command: "printf ready" })).structuredOutput,
+      (await fixture.nested("just_bash", { command: "printf ready" })).structuredOutput,
     ).toMatchObject({ exitCode: 0, output: "ready" })
   })
 
-  it("cancels a running native shell command without its delayed mutation", async () => {
-    const fixture = await setup(await nativeCodingTools())
+  it("cancels a running just_bash command without its delayed mutation", async () => {
+    const fixture = await setup(await restrictedCodingTools())
     const pending = fixture
-      .run("bash", { command: "printf started > started.txt; sleep 2; printf late > late.txt" })
+      .run("just_bash", {
+        command: "printf started > started.txt; sleep 2; printf late > late.txt",
+      })
       .catch((error: unknown) => error)
     await vi.waitFor(async () => {
       expect(await readFile(path.join(fixture.cwd, "started.txt"), "utf8")).toBe("started")
@@ -583,7 +589,7 @@ describe("native coding tools", () => {
   })
 
   it("preserves native read images and text through codemode with model image limits", async () => {
-    const fixture = await setup(await nativeCodingTools())
+    const fixture = await setup(await restrictedCodingTools())
     fixture.codemode()
     vi.spyOn(fixture.models, "getModel").mockReturnValue({
       ...model,
@@ -613,7 +619,7 @@ describe("native coding tools", () => {
   })
 
   it("keeps images and model compatibility details separate from read diagnostics", async () => {
-    const fixture = await setup(await nativeCodingTools())
+    const fixture = await setup(await restrictedCodingTools())
     const getModel = vi
       .spyOn(fixture.models, "getModel")
       .mockReturnValue({ ...model, input: ["text"] })
@@ -637,7 +643,7 @@ describe("native coding tools", () => {
   })
 
   it("rejects images that cannot be prepared within model limits", async () => {
-    const fixture = await setup(await nativeCodingTools())
+    const fixture = await setup(await restrictedCodingTools())
     vi.spyOn(fixture.models, "getModel").mockReturnValue({
       ...model,
       inputLimits: { images: { resize: { maxBytes: 1 } } },

@@ -147,6 +147,7 @@ async function startOwnedAdmin(
     projectStore: control.projects?.store,
     providers,
     apply,
+    vmBackend: factory.vmBackend,
     tools: () => factory.toolNames ?? [],
     builtInToolGroups: factory.builtInToolGroups,
     toolAvailability: factory.toolAvailability?.bind(factory),

@@ -79,6 +79,7 @@ export type McpObservation =
     }
 
 export interface Inventory {
+  vmBackend?: "native" | "qemu"
   tools: string[]
   toolAvailability?: Record<string, ToolAvailability>
   skills?: { name: string; description: string }[]

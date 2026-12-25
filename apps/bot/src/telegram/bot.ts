@@ -7,6 +7,7 @@ import type { BotFullInfo } from "grammy/types"
 
 import { ChatAccess } from "../admin/access.js"
 import { createPasskeySetup } from "../admin/auth.js"
+import type { GitHubAuth } from "../admin/github-auth.js"
 import { MissingChatModelError } from "../admin/providers.js"
 import { AdminError } from "../admin/store.js"
 import { checkpointAttributes } from "../agent/durable/entries.js"
@@ -106,6 +107,7 @@ export interface TelegramAgentBot {
 interface TelegramBotDependencies {
   control: import("../admin/store.js").AdminStore
   runtime?: RuntimeConfigReader
+  github?: GitHubAuth
   recoverChats?: () => Promise<number[]>
   botInfo?: BotFullInfo
   imageFetchImplementation?: typeof fetch
@@ -531,7 +533,7 @@ export function createTelegramAgentBot(
         ...(show("f") ? ["- /f 內容 — 將內容或回覆的訊息整理成繁體中文文章"] : []),
         ...(show("t") ? ["- /t 代碼 — 查詢股票、虛擬貨幣或匯率"] : []),
         ...(show("bash")
-          ? ["- /bash 指令 — 直接用離線 just-bash 執行，例如 `/bash ls`（需 native_bash 權限）"]
+          ? ["- /bash 指令 — 直接在主機執行 Bash，例如 `/bash ls`（需 bash 權限）"]
           : []),
         ...(show("reset") ? ["- /reset — 清除目前對話狀態"] : []),
         ...(show("cancel") ? ["- /cancel — 取消目前任務與所有待處理輸入"] : []),
@@ -547,7 +549,9 @@ export function createTelegramAgentBot(
           ? ["- 附加文件提問：Word、PowerPoint、試算表、OpenDocument、RTF、EPUB、CSV、文字型 PDF。"]
           : []),
         ...(settings.botAudioInputEnabled ? ["- 傳送語音訊息或音訊檔，轉錄後提問。"] : []),
-        "- 處理檔案與執行指令（read、bash、edit、write）。",
+        settings.vmBackend === "native"
+          ? "- 處理檔案與執行指令（read、bash、edit、write、just_bash）。"
+          : "- 處理檔案與執行指令（read、bash、edit、write）。",
         "- 讀取公開網址（read_url_content）。",
         "",
         "[Sumire 原始碼與說明](https://github.com/narumiruna/sumire)",
@@ -597,7 +601,12 @@ export function createTelegramAgentBot(
       const controller = new AbortController()
       const done = trackInterruptibleInput(chatId, controller)
       try {
-        await replyBash(context, settings, control, AbortSignal.any([controller.signal, policy]))
+        await replyBash(
+          context,
+          settings,
+          { store: control, runtime: dependencies.runtime, github: dependencies.github },
+          AbortSignal.any([controller.signal, policy]),
+        )
       } finally {
         done()
       }

@@ -7,7 +7,7 @@ import { McpAdmin } from "../src/admin/mcp.js"
 import {
   codingWorkspace,
   createCodingExecutionFactory,
-  createNativeShell,
+  createNativeWorkspace,
 } from "../src/agent/coding-execution.js"
 import { OutboxDoc } from "../src/agent/durable/state.js"
 import { createPiSessionFactory } from "../src/agent/pi-session-factory.js"
@@ -27,11 +27,11 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close()
 })
 
-const names = ["read", "write", "edit", "bash"]
-const permissions = names.map((name) => `native_${name}`)
+const permissions = ["read", "write", "edit", "just_bash"]
+const names = [...permissions, "bash"]
 
 async function setup() {
-  // Seed a pre-upgrade database with the original four grants.
+  // Seed a database with QEMU grants.
   const fixture = await createPiFixture()
   cleanup.push(fixture.cleanup)
   const settings = { ...fixture.settings, vmBackend: "native" as const }
@@ -68,10 +68,11 @@ async function setup() {
 
 it("requires explicit native grants even for existing QEMU and CodeMode users", async () => {
   const { factory, open, store, enable } = await setup()
-  expect(store.snapshot().policy.tools.filter((name) => names.includes(name))).toHaveLength(4)
-  expect(factory.toolNames).toEqual(expect.arrayContaining(permissions))
+  expect(store.snapshot().policy.tools.filter((name) => names.includes(name))).toHaveLength(0)
+  expect(factory.toolNames).toEqual(expect.arrayContaining(names))
   expect(await factory.toolAvailability?.()).toMatchObject({
-    native_bash: { available: true, reason: expect.stringContaining("without VM isolation") },
+    bash: { available: true, reason: expect.stringContaining("unsandboxed") },
+    just_bash: { available: true, reason: expect.stringContaining("without VM isolation") },
     threejs_build_project: { available: false },
     threejs_read_project: { available: false },
   })
@@ -84,30 +85,40 @@ it("requires explicit native grants even for existing QEMU and CodeMode users", 
     code: 'await tools.bash({command:"true"})',
   })
   expect(denied.isError).toBe(true)
-  enable(["native_read"])
+  enable(["read"])
   const peer = await open(456)
   expect(peer.getActiveToolNames().sort()).toEqual(["codemode", "read"])
   expect(peer.systemPrompt).not.toContain("- bash:")
 })
 
-it("keeps Pi's offline Bash grant when the Telegram command is disabled", async () => {
-  const { store, enable, open } = await setup()
-  enable(["native_bash"])
+it("keeps Pi host bash independent of the Telegram command and just_bash", async () => {
+  const { fixture, settings, store, enable, open } = await setup()
+  enable(["bash"])
   const { policy, revision } = store.snapshot()
   policy.slashCommands.enabled = policy.slashCommands.enabled.filter((id) => id !== "bash")
   store.save(policy, revision, "7")
   store.applied(revision + 1, true)
+  vi.stubEnv("BOT_TOKEN", "excluded")
   const session = await open()
-  expect(session.getActiveToolNames()).toContain("bash")
-  const result = await callDurableTool(session, "bash", { command: "pwd" })
+  expect(session.getActiveToolNames().sort()).toEqual(["bash", "codemode"])
+  const result = await fixture.call(session, "bash", {
+    command: 'test -z "$BOT_TOKEN" && node -p "process.version" > host.txt',
+  })
   expect(result.isError).toBeFalsy()
-  expect(JSON.stringify(result.content)).toContain("/workspace")
+  expect(await readFile(path.join(codingWorkspace(settings, 123), "host.txt"), "utf8")).toBe(
+    `${process.version}\n`,
+  )
+  const nested = await fixture.script(
+    session,
+    'text((await tools.bash({command:"cat host.txt"})).output)',
+  )
+  expect(nested.content).toContainEqual({ type: "text", text: `${process.version}\n` })
 })
 
 it("uses the chat's separate native cwd for direct and nested calls and rechecks policy", async () => {
   const { fixture, settings, enable, open } = await setup()
   vi.stubEnv("BOT_TOKEN", "must-not-be-inherited")
-  enable(permissions)
+  enable(names)
   const session = await open()
   expect(session.systemPrompt).toContain("without VM isolation")
   expect(session.cwd).toBe("/workspace")
@@ -133,7 +144,7 @@ it("uses the chat's separate native cwd for direct and nested calls and rechecks
   expect(missing.isError).toBe(true)
   await session.dispose()
   const reopened = await open()
-  const persisted = await callDurableTool(reopened, "bash", { command: "cat value.txt" })
+  const persisted = await callDurableTool(reopened, "just_bash", { command: "cat value.txt" })
   expect(JSON.stringify(persisted.content)).toContain("afterok")
   enable([])
   for (const [tool, args] of [
@@ -141,6 +152,7 @@ it("uses the chat's separate native cwd for direct and nested calls and rechecks
     ["write", { path: "value.txt", content: "bad" }],
     ["edit", { path: "value.txt", edits: [{ oldText: "afterok", newText: "bad" }] }],
     ["bash", { command: "echo bad > value.txt" }],
+    ["just_bash", { command: "echo bad > value.txt" }],
   ] as const) {
     expect((await callDurableTool(reopened, tool, args)).isError).toBe(true)
     expect(
@@ -154,7 +166,7 @@ it("uses the chat's separate native cwd for direct and nested calls and rechecks
   expect(await readFile(path.join(disk, "value.txt"), "utf8")).toBe("afterok")
 })
 
-it("runs direct and CodeMode bash offline without host programs or credentials", async () => {
+it("runs direct and CodeMode just_bash offline without host programs or credentials", async () => {
   const { fixture, store, enable, open } = await setup()
   vi.stubEnv("OTTER_TOKEN", "synthetic-otter-token")
   const { runtime } = fixture.factory
@@ -165,18 +177,21 @@ it("runs direct and CodeMode bash offline without host programs or credentials",
     "7",
   )
   store.applied(store.snapshot().revision, true)
-  enable(["native_bash"])
+  enable(["just_bash"])
   const session = await open()
   expect(session.systemPrompt).toContain("just-bash")
-  const env = await callDurableTool(session, "bash", {
+  expect(session.getActiveToolNames().sort()).toEqual(["codemode", "just_bash"])
+  expect((await callDurableTool(session, "bash", { command: "true" })).isError).toBe(true)
+  expect((await fixture.script(session, 'await tools.bash({command:"true"})')).isError).toBe(true)
+  const env = await callDurableTool(session, "just_bash", {
     command: 'printf "%s|%s" "$GH_TOKEN" "$OTTER_TOKEN"',
   })
   expect(env.content).toEqual([{ type: "text", text: "|" }])
-  const direct = await callDurableTool(session, "bash", { command: "node --version" })
+  const direct = await callDurableTool(session, "just_bash", { command: "node --version" })
   expect(direct.isError).toBe(true)
   const nested = await fixture.script(
     session,
-    `text((await tools.bash({command:'for cmd in node curl git python3 js-exec; do if command -v "$cmd"; then exit 1; fi; done; printf offline'})).output)`,
+    `text((await tools.just_bash({command:'for cmd in node curl git python3 js-exec; do if command -v "$cmd"; then exit 1; fi; done; printf offline'})).output)`,
   )
   expect(nested.isError).toBeFalsy()
   expect(nested.content).toContainEqual({ type: "text", text: "offline" })
@@ -193,7 +208,7 @@ it.each(["direct", "codemode"])("rejects another chat's files through %s tools",
     ["read", { path: peer }],
     ["edit", { path: peer, edits: [{ oldText: "peer-only", newText: "changed" }] }],
     ["write", { path: peer, content: "changed" }],
-    ["bash", { command: `cat '${peer}' && printf changed > '${peer}'` }],
+    ["just_bash", { command: `cat '${peer}' && printf changed > '${peer}'` }],
   ] as const) {
     const result =
       route === "direct"
@@ -201,7 +216,7 @@ it.each(["direct", "codemode"])("rejects another chat's files through %s tools",
         : await callDurableTool(session, "codemode", {
             code: `const result = await tools.${tool}(${JSON.stringify(args)}); text(result.exitCode ?? result)`,
           })
-    if (route === "codemode" && tool === "bash")
+    if (route === "codemode" && tool === "just_bash")
       expect(result.content).toContainEqual({ type: "text", text: "1" })
     else expect(result.isError, tool).toBe(true)
     expect(JSON.stringify(result.content), tool).not.toContain("peer-only")
@@ -218,10 +233,10 @@ it.each(["direct", "codemode"])(
     const file = "/skills/fixture/notes.txt"
     for (const [tool, args, allowed] of [
       ["read", { path: file }, true],
-      ["bash", { command: `cat ${file}` }, true],
+      ["just_bash", { command: `cat ${file}` }, true],
       ["write", { path: file, content: "bad" }, false],
       ["edit", { path: file, edits: [{ oldText: "skill-only", newText: "bad" }] }, false],
-      ["bash", { command: `echo bad > ${file}` }, false],
+      ["just_bash", { command: `echo bad > ${file}` }, false],
       ["read", { path: "/skills/unselected/SKILL.md" }, false],
     ] as const) {
       const result =
@@ -240,7 +255,7 @@ it.each(["direct", "codemode"])(
   },
 )
 
-it("scopes native file tools and workers to one canvas per call, never Telegram /bash", async () => {
+it("scopes restricted native tools to one canvas per call without changing the base workspace", async () => {
   const { settings } = await setup()
   const selected = new AsyncLocalStorage<{ id: string; root: string }>()
   const create = await createCodingExecutionFactory(settings)
@@ -255,7 +270,7 @@ it("scopes native file tools and workers to one canvas per call, never Telegram 
   cleanup.push(execution.close)
   const env = execution.env?.()
   if (!env) throw new Error("Missing native environment")
-  const direct = await createNativeShell(settings, 123, vi.fn())
+  const direct = await createNativeWorkspace(settings, 123, vi.fn())
   cleanup.push(() => direct.cleanup(context))
   const call = (name: string, args: object) => {
     const tool = execution.tools.find((tool) => tool.name === name)
@@ -324,7 +339,7 @@ it("scopes native file tools and workers to one canvas per call, never Telegram 
 
 it("mounts only the native chat workspace and rejects symlinks to other files", async () => {
   const { settings, enable, open } = await setup()
-  enable(["native_bash"])
+  enable(["just_bash"])
   const session = await open()
   await open(456)
   const disk = codingWorkspace(settings, 123)
@@ -332,17 +347,17 @@ it("mounts only the native chat workspace and rejects symlinks to other files", 
   await writeFile(outside, "peer-only")
   await symlink(outside, path.join(disk, "link.txt"))
   for (const file of [outside, path.relative(disk, outside), "link.txt"]) {
-    const result = await callDurableTool(session, "bash", { command: `cat '${file}'` })
+    const result = await callDurableTool(session, "just_bash", { command: `cat '${file}'` })
     expect(result.isError).toBe(true)
     expect(JSON.stringify(result.content)).not.toContain("peer-only")
   }
-  await callDurableTool(session, "bash", { command: `printf changed > '${outside}'` })
+  await callDurableTool(session, "just_bash", { command: `printf changed > '${outside}'` })
   expect(await readFile(outside, "utf8")).toBe("peer-only")
 })
 
 it("does not resume previously admitted QEMU work after switching backend at the same epoch", async () => {
   const { fixture, enable, open } = await setup()
-  enable([...permissions, ...names])
+  enable(names)
   const old = await fixture.createSession()
   const release = fixture.pauseNextRequest()
   fixture.enqueueAnswer("New request only")
@@ -391,9 +406,9 @@ it("saves retrieved attachments in the native workspace without overwriting file
   expect((await callDurableTool(session, "read", { path: file })).content).toEqual([
     { type: "text", text: "bytes" },
   ])
-  expect((await callDurableTool(session, "bash", { command: `cat ${file}` })).content).toEqual([
-    { type: "text", text: "bytes" },
-  ])
+  expect((await callDurableTool(session, "just_bash", { command: `cat ${file}` })).content).toEqual(
+    [{ type: "text", text: "bytes" }],
+  )
   const workspace = path.join(settings.botSessionLogDir, "456/native-workspace")
   await mkdir(workspace, { recursive: true })
   await symlink(settings.projectRoot, path.join(workspace, "telegram-attachments"))

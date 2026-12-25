@@ -115,18 +115,18 @@ for (const width of [1440, 390]) {
   })
 }
 
-test("previews the tool draft without granting or revoking native_bash", async ({ page }) => {
+test("previews the tool draft without granting or revoking bash", async ({ page }) => {
   const requests = await adminFixture(page)
-  const tools = ["native_bash"]
+  const tools = ["bash", "just_bash"]
   await page.route("**/api/inventory", (route) =>
-    route.fulfill({ json: { ...inventory, tools, builtInTools: tools } }),
+    route.fulfill({ json: { ...inventory, vmBackend: "native", tools, builtInTools: tools } }),
   )
   await page.goto("/?section=Slash+commands")
   const bash = toggle(page, "/bash")
-  await expect(bash).toHaveAccessibleDescription(/Needs native_bash permission/)
+  await expect(bash).toHaveAccessibleDescription(/Needs bash permission/)
   await bash.click()
   await navigate(page, "Tool permissions")
-  const grant = page.getByRole("checkbox", { name: "Allow tool native_bash", exact: true })
+  const grant = page.getByRole("checkbox", { name: "Allow tool bash", exact: true })
   await expect(grant).not.toBeChecked()
   await grant.check()
   await navigate(page, "Slash commands")
@@ -140,7 +140,7 @@ test("previews the tool draft without granting or revoking native_bash", async (
   await button(page, "Discard settings changes").click()
   await navigate(page, "Slash commands")
   await expect(bash).toBeChecked()
-  await expect(bash).toHaveAccessibleDescription(/Needs native_bash permission/)
+  await expect(bash).toHaveAccessibleDescription(/Needs bash permission/)
   expect(requests.every((request) => request.startsWith("GET "))).toBe(true)
 })
 
