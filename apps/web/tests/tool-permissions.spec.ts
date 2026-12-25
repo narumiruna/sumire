@@ -319,6 +319,34 @@ test("source selections intersect search and status without replacing expansion 
   expect(state.writes).toEqual([])
 })
 
+test("long exact names wrap in the picker, tool list and gate review", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  const name = "long_source_".repeat(5)
+  const tool = "x".repeat(256)
+  const state = await setup(page, {
+    inventory: {
+      tools: [],
+      providers: [],
+      mcp: [{ name, tools: [tool], connection: "not tested", env: {}, headers: {} }],
+    },
+    grants: { tools: [tool], servers: [] },
+  })
+  await navigate(page, "Tool permissions")
+  await button(page, "Expand sources").click()
+  const source = button(page, `MCP: ${name}`)
+  expect(await source.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await source.click()
+  await button(page, "Show results").click()
+  await expect(grant(page, tool)).toBeChecked()
+  await page.getByRole("checkbox", { name: `Allow server ${name}` }).check()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await button(page, "Review and save changes").click()
+  const dialog = page.getByRole("alertdialog")
+  await expect(dialog.locator("code")).toHaveText(tool)
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  expect(state.writes).toEqual([])
+})
+
 test("exact shell names use independent ordinary tool rows", async ({ page }) => {
   const state = await setupDirectory(page)
   const bash = grant(page, "bash")

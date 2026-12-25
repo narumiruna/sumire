@@ -271,7 +271,7 @@ function SourceDirectory({
       >
         <Icon aria-hidden="true" />
         <span>{label}</span>
-        <span>{count}</span>
+        <span className="source-count">{count}</span>
         {selected && <CheckIcon aria-hidden="true" />}
       </button>
     )

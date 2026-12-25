@@ -568,16 +568,16 @@ pre {
   min-height: 32px;
   color: var(--ink-muted);
 }
-.permission-scope p,
-.permission-scope .rt-Heading#default-tool-permissions,
-main .permission-group-heading .rt-Heading:not(#current-section-heading) {
-  margin: 0;
-  font-size: 14px;
-}
 .permission-scope .rt-Heading,
 .permission-scope [role="status"] {
   color: var(--forest);
   font-weight: 600;
+}
+.permission-scope p,
+.permission-scope #default-tool-permissions,
+main .permission-group-heading .rt-Heading:not(#current-section-heading) {
+  margin: 0;
+  font-size: 14px;
 }
 .permission-scope [role="status"] {
   margin-left: auto;
@@ -666,7 +666,7 @@ main .permission-group-heading .rt-Heading:not(#current-section-heading) {
   padding: 0 10px;
   font-size: 14px;
 }
-.source-heading span {
+.source-directory .source-heading span {
   font-size: 12px;
   color: var(--ink-muted);
 }
@@ -688,7 +688,7 @@ main .permission-group-heading .rt-Heading:not(#current-section-heading) {
   color: var(--ink);
   padding: 4px 8px;
 }
-.source-options button > span + span {
+.source-options .source-count {
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
   font-size: 13px;
@@ -716,8 +716,8 @@ main .permission-group-heading .rt-Heading:not(#current-section-heading) {
   top: var(--sticky-top);
   z-index: 4;
 }
-.permission-group-heading > span,
-.permission-group-toggle span {
+.permission-group .permission-group-heading > span,
+.permission-group .permission-group-toggle span {
   font-size: 13px;
   font-weight: 400;
   color: var(--ink-muted);
@@ -732,8 +732,7 @@ main .permission-group-heading .rt-Heading:not(#current-section-heading) {
 .permission-group-actions {
   margin-left: auto;
 }
-.permission-group-heading button,
-.permission-toolbar button {
+.tool-permissions :is(.permission-group-heading, .permission-toolbar) button {
   min-height: 44px;
 }
 .tool-permissions .permission-group-actions button {
@@ -769,12 +768,6 @@ main .permission-group-heading .rt-Heading:not(#current-section-heading) {
   font-size: 14px;
   border-bottom: 1px solid var(--surface-line);
 }
-.permission-row:has(.permission-description:empty) {
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 44px;
-}
-.permission-description:empty {
-  display: none;
-}
 .permission-row:focus-within {
   background: #f6faf7;
 }
@@ -791,6 +784,12 @@ main .permission-group-heading .rt-Heading:not(#current-section-heading) {
 .permission-description,
 .permission-result {
   color: var(--ink-muted);
+}
+.permission-row:has(.permission-description:empty) {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 44px;
+}
+.permission-description:empty {
+  display: none;
 }
 .permission-result .status-label {
   background: none;

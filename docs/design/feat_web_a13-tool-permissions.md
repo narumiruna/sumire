@@ -159,10 +159,10 @@ flowchart LR
 
 Run from the repository root on the implementation commit:
 
-- [ ] `npm test --workspace @narumitw/sumire-admin -- src/tool-permissions.test.ts src/policy-changes.test.ts`
+- [x] `npm test --workspace @narumitw/sumire-admin -- src/tool-permissions.test.ts src/policy-changes.test.ts`
   passes with scoped filtering, unchanged policy counts and gate impact cases.
-- [ ] `npm run test:browser --workspace @narumitw/sumire-admin -- tests/tool-permissions.spec.ts tests/admin-design.spec.ts tests/i18n.spec.ts`
+- [x] `npm run test:browser --workspace @narumitw/sumire-admin -- tests/tool-permissions.spec.ts tests/admin-design.spec.ts tests/i18n.spec.ts`
   passes with the interaction and layout checks above.
-- [ ] `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`
+- [x] `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`
   and `npm run build` all pass. Record the tested commit and any unverified
   behavior in the implementation PR.
