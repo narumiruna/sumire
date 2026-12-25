@@ -39,6 +39,7 @@ export interface SubmissionOptions {
   projectAdmission?: ProjectAdmission
   intent?: SubmissionIntent
   routing?: "main" | "reply" | "article" | "steer"
+  replyToPendingStatus?: boolean
   replyToMessageId?: number
   replyToBotMessageId?: number
   unresolvedReplyPrompt?: string
@@ -365,7 +366,11 @@ export class ChatSessionRegistry {
     assertCurrent()
     let session = owner
     let restoredCheckpoint: string | undefined
-    if (options.routing === "steer") {
+    // Only a confirmed status reply from an identified group member is a candidate.
+    // Keep the reply route so a different sender or a settled target still forks.
+    const groupCorrection =
+      options.routing === "reply" && options.replyToPendingStatus && options.delivery?.groupSender
+    if (options.routing === "steer" || groupCorrection) {
       const { replyToMessageId, delivery } = options
       if (replyToMessageId === undefined || !delivery) throw new Error("Missing steer target")
       // A visible status can precede input admission, e.g. while loading an article.

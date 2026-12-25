@@ -527,6 +527,7 @@ describe("Telegram bot update routing", () => {
     expect(calls[0]?.method).toBe("sendRichMessage")
     const text = telegramPayloadText(calls[0]?.payload) ?? ""
     expect(text).toContain("## 如何提問\n\n- 群組：@mention")
+    expect(text).toContain("發起者可在同一話題回覆進度訊息")
     expect(text).toContain("\n\n## 常用指令\n\n- /f 內容")
     expect(text).toContain("\n- /t 代碼")
     expect(text).toContain("\n- /admin — 開啟管理介面")

@@ -395,6 +395,12 @@ export class DurableSession implements SessionHandle {
         item.delivery.statusMessageId === messageId || item.delivery.sourceMessageId === messageId,
     )
     if (!target || this.closing || this.#epoch !== epoch) return undefined
+    // Match the original delivery, not a quoted sender, admin role or current main run.
+    // Private corrections have no group sender on either side.
+    const initiator = target.delivery.groupSender
+    const sender = delivery.groupSender
+    if (initiator?.userId !== sender?.userId || initiator?.topicId !== sender?.topicId)
+      return undefined
     const session = [this, ...this.#children].find(
       (item) => item.conversationId === target.conversationId,
     )

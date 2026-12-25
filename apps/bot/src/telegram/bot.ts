@@ -494,6 +494,7 @@ export function createTelegramAgentBot(
         "## 如何提問",
         "",
         "- 群組：@mention 我，或回覆我的訊息。",
+        "- 群組中，發起者可在同一話題回覆進度訊息來補充任務。其他人的回覆會另開分支。",
         "- 私聊：直接傳送新問題會排隊，並各自收到回答。",
         "- 要補充私聊中的任務，請回覆該任務的進度訊息。若原回答已完成，補充會另行回答。",
         ...(settings.botReplyTreeEnabled ? ["- 回覆較早的助理訊息，可從該對話分支繼續。"] : []),
@@ -1293,22 +1294,30 @@ export function createTelegramAgentBot(
     const message = context.message
     const sourceMessageId = message?.message_id
     const sender = message?.from
-    const sceneActor =
+    const actor =
       sender &&
-      !sender.is_bot &&
+      sender.is_bot === false &&
       !message?.sender_chat &&
+      Number.isSafeInteger(sender.id) &&
+      sender.id > 0 &&
       (!message?.is_topic_message || message.message_thread_id !== undefined)
         ? {
             userId: sender.id,
-            // Non-forum replies also have thread IDs. Keep the attachment index scoped
-            // to that thread, but use the same forum identity as Telegram callbacks.
+            // Non-forum replies also have thread IDs, but they are not forum topics.
             topicId: message?.is_topic_message ? (message.message_thread_id ?? null) : null,
-            ...(!message?.is_topic_message && message?.message_thread_id !== undefined
-              ? { attachmentThreadId: message.message_thread_id }
-              : {}),
-            hasReply: message?.reply_to_message !== undefined,
           }
         : undefined
+    const groupSender =
+      message?.chat.type === "group" || message?.chat.type === "supergroup" ? actor : undefined
+    const sceneActor = actor
+      ? {
+          ...actor,
+          ...(!message?.is_topic_message && message?.message_thread_id !== undefined
+            ? { attachmentThreadId: message.message_thread_id }
+            : {}),
+          hasReply: message?.reply_to_message !== undefined,
+        }
+      : undefined
     const projectAdmission =
       projects &&
       message &&
@@ -1498,6 +1507,7 @@ export function createTelegramAgentBot(
                   delivery: {
                     sourceMessageId,
                     ...(status ? { statusMessageId: status.message_id } : {}),
+                    ...(groupSender ? { groupSender } : {}),
                     mode: finalDeliveryMode,
                   },
                 }
@@ -1506,6 +1516,9 @@ export function createTelegramAgentBot(
             ...(projectAdmission ? { projectAdmission } : {}),
             ...(submissionIntent ? { intent: submissionIntent } : {}),
             ...(routing ? { routing } : {}),
+            ...(routing === "reply" && options.replyToPendingStatus
+              ? { replyToPendingStatus: true }
+              : {}),
             ...(replyToMessageId !== undefined ? { replyToMessageId } : {}),
             ...(replyToBotMessageId !== undefined ? { replyToBotMessageId } : {}),
             ...(unresolvedReplyPrompt ? { unresolvedReplyPrompt } : {}),
