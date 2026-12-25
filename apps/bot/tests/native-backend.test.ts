@@ -114,6 +114,51 @@ it("uses the chat's separate native cwd for direct and nested calls and rechecks
   expect(await readFile(path.join(reopened.cwd, "value.txt"), "utf8")).toBe("afterok")
 })
 
+it("runs direct and CodeMode bash offline without host programs or credentials", async () => {
+  const { fixture, store, enable, open } = await setup()
+  vi.stubEnv("OTTER_TOKEN", "synthetic-otter-token")
+  const { runtime } = fixture.factory
+  if (!runtime) throw new Error("Missing runtime fixture")
+  runtime.save(
+    "GH_TOKEN",
+    { revision: store.snapshot().revision, kind: "secret", value: "synthetic-github-token" },
+    "7",
+  )
+  store.applied(store.snapshot().revision, true)
+  enable(["native_bash"])
+  const session = await open()
+  expect(session.systemPrompt).toContain("just-bash")
+  const env = await callDurableTool(session, "bash", {
+    command: 'printf "%s|%s" "$GH_TOKEN" "$OTTER_TOKEN"',
+  })
+  expect(env.content).toEqual([{ type: "text", text: "|" }])
+  const direct = await callDurableTool(session, "bash", { command: "node --version" })
+  expect(direct.isError).toBe(true)
+  const nested = await fixture.script(
+    session,
+    `text((await tools.bash({command:'for cmd in node curl git python3 js-exec; do if command -v "$cmd"; then exit 1; fi; done; printf offline'})).output)`,
+  )
+  expect(nested.isError).toBeFalsy()
+  expect(nested.content).toContainEqual({ type: "text", text: "offline" })
+})
+
+it("mounts only the native chat workspace and rejects symlinks to other files", async () => {
+  const { enable, open } = await setup()
+  enable(["native_bash"])
+  const session = await open()
+  const peer = await open(456)
+  const outside = path.join(peer.cwd, "private.txt")
+  await writeFile(outside, "peer-only")
+  await symlink(outside, path.join(session.cwd, "link.txt"))
+  for (const file of [outside, path.relative(session.cwd, outside), "link.txt"]) {
+    const result = await callDurableTool(session, "bash", { command: `cat '${file}'` })
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result.content)).not.toContain("peer-only")
+  }
+  await callDurableTool(session, "bash", { command: `printf changed > '${outside}'` })
+  expect(await readFile(outside, "utf8")).toBe("peer-only")
+})
+
 it("does not resume previously admitted QEMU work after switching backend at the same epoch", async () => {
   const { fixture, enable, open } = await setup()
   enable([...permissions, ...names])

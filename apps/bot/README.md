@@ -69,7 +69,7 @@ npm run build --workspace @narumitw/sumire
 npm start --workspace @narumitw/sumire
 ```
 
-The scripts run from the repository root and load its `.env`; workspace-local `.env` overrides are not loaded. Paths such as `instructions`, `skills`, and `.telegramagent` resolve against the application root. By default, coding tools use Gondolin's per-chat `/workspace`. For local QEMU runs outside Compose, install the [VM dependencies and guest image](../../docs/gondolin-sandbox.md#image-and-deployment). Outside Docker, `native` runs coding tools directly on your machine. Native Three.js project tools require the packaged Docker runtime; a standalone HTTPS WebUI can still display stored JSON scenes. Pi's default system prompt is preserved. The bot renders `instructions/APPEND_SYSTEM.md` and appends it as an addendum; it does not replace Pi's default instructions. This file must contain exactly one `{{SOUL_SECTION}}` placeholder for `instructions/SOUL.md`. The Durable integration reuses the prompt builder shipped with the pinned Pi Coding Agent package without creating an AgentSession.
+The scripts run from the repository root and load its `.env`; workspace-local `.env` overrides are not loaded. Paths such as `instructions`, `skills`, and `.telegramagent` resolve against the application root. By default, coding tools use Gondolin's per-chat `/workspace`. For local QEMU runs outside Compose, install the [VM dependencies and guest image](../../docs/gondolin-sandbox.md#image-and-deployment). Outside Docker, native file tools run directly on your machine. Native `bash` uses offline `just-bash`. Native Three.js project tools require the packaged Docker runtime; a standalone HTTPS WebUI can still display stored JSON scenes. Pi's default system prompt is preserved. The bot renders `instructions/APPEND_SYSTEM.md` and appends it as an addendum; it does not replace Pi's default instructions. This file must contain exactly one `{{SOUL_SECTION}}` placeholder for `instructions/SOUL.md`. The Durable integration reuses the prompt builder shipped with the pinned Pi Coding Agent package without creating an AgentSession.
 
 Pi discovers skills from `./skills` and the `pi-url-reader` and `pi-threejs` packages. In [**Skills**](../../docs/webui.md#skills), enable `create-threejs-project` to offer guidance for creating and editing 3D works. The prompt lists selected skills; Pi can read the instructions on demand. Skills do not grant tool access. Restart after changing local skills; rebuild the bot image for bundled changes.
 
@@ -79,7 +79,7 @@ For development:
 npm run dev --workspace @narumitw/sumire -- --verbose
 ```
 
-To use the `otter-manage-expenses` skill, set `OTTER_TOKEN` through the ignored `.env` or another deployment secret mechanism.
+To use the `otter-manage-expenses` skill, select `BOT_VM_BACKEND=qemu` and set `OTTER_TOKEN` through the ignored `.env` or another deployment secret mechanism.
 The upstream skill runs the bundled `otter` CLI through Pi's shell tool, so enable `bash` only if you trust every active chat to use the configured account.
 Do not commit the token.
 
@@ -223,7 +223,7 @@ After input preparation, the bot sends a `處理中…` reply before submitting 
 
 Input validation, downloads, and transcription happen before the model pending reply. Article-source loading has its own early status.
 
-The default [Gondolin backend](../../docs/gondolin-sandbox.md) mounts the chat's `/workspace`, not the bot's `/app` or `/workdir`. With `BOT_VM_BACKEND=native`, grant `native_read`, `native_bash`, `native_edit`, and `native_write` separately. These permissions give every active chat access as the bot user. Native working directories do not isolate chats. MCP and other trusted host tools run outside the VM; allow only capabilities appropriate for every active chat.
+The default [Gondolin backend](../../docs/gondolin-sandbox.md) mounts the chat's `/workspace`, not the bot's `/app` or `/workdir`. With `BOT_VM_BACKEND=native`, grant `native_read`, `native_bash`, `native_edit`, and `native_write` separately. `native_bash` runs offline `just-bash` with read/write access to the current chat's workspace. Native file tools still have bot-user access outside the workspace. MCP and other trusted host tools run outside the VM; allow only capabilities appropriate for every active chat.
 
 The repository vendors the reviewed `otter-manage-expenses` skill from [narumiruna/otter](https://github.com/narumiruna/otter) and installs `@narumitw/otter-cli` as a pinned runtime dependency. The production image adds its npm binary directory to `PATH`; Compose passes `OTTER_TOKEN` from the ignored root `.env` without copying it into the image.
 
@@ -706,7 +706,7 @@ docker compose up -d --build
 
 See [Troubleshooting Sumire](../../TROUBLESHOOTING.md) to check Docker logs and Logfire traces. To stop the service, run `docker compose down`.
 
-The image includes Git, GitHub CLI (`gh`), OpenSSH client tools (`ssh`, `ssh-keygen`), and CA certificates for HTTPS cloning. The build checks these tools offline as the non-root bot user. Configure GitHub.com authentication through **Secrets & variables → Secrets → Connect GitHub**, using a deployment-owned OAuth App with Device Flow enabled. Its public Client ID is stored through the WebUI, not an environment variable. The verified account is saved only after explicit confirmation; expiring tokens refresh before shell execution. Manual `GH_TOKEN` PAT controls remain available, and credential changes take effect after application without restart. See [GitHub CLI setup and trust limits](../../docs/runtime-config.md#github-cli-authentication). The coding VM does not use SSH credentials. Native shell commands receive the actual applied GitHub credential, not a VM placeholder. When `bash` is allowed, every active chat can use the configured GitHub account over HTTPS. Review all chat approvals before enabling it.
+The image includes Git, GitHub CLI (`gh`), OpenSSH client tools (`ssh`, `ssh-keygen`), and CA certificates for HTTPS cloning. The build checks these tools offline as the non-root bot user. Configure GitHub.com authentication through **Secrets & variables → Secrets → Connect GitHub**, using a deployment-owned OAuth App with Device Flow enabled. Its public Client ID is stored through the WebUI, not an environment variable. The verified account is saved only after explicit confirmation; expiring tokens refresh before QEMU shell execution. Manual `GH_TOKEN` PAT controls remain available, and credential changes take effect after application without restart. See [GitHub CLI setup and trust limits](../../docs/runtime-config.md#github-cli-authentication). The coding VM does not use SSH credentials. Native `just-bash` cannot run the installed GitHub CLI and receives no GitHub credential. When QEMU `bash` is allowed, every active chat can use the configured GitHub account over HTTPS. Review all chat approvals before enabling it.
 
 The image builds the local URL tool and URL content workspace packages, includes the AnyDoc Linux native adapter, and installs Playwright Chromium with its runtime dependencies. Docker Compose mounts the bot's working directory at `/workdir` and persists service state separately. Do not use `docker compose down -v`: it removes named volumes, including bot state. See [what persists in the coding sandbox](../../docs/gondolin-sandbox.md#boundary-and-lifecycle) for workspace backups and migration.
 
@@ -764,8 +764,8 @@ replies. Legacy Telegram recipient lists migrate to empty GitHub allowlists unde
 Keep `.telegramagent/github/` on persistent storage for per-account checkpoints, dedicated Pi
 Durable transcripts, and reply recovery. The channel exposes no shell, file, MCP, or publication
 tools. It does not mark notifications read. See [setup, privacy, supported sources, and limits](../../packages/github-notifications/README.md).
-No new host environment variables are required. If `bash` is allowed, every active chat can
-use the shared GitHub account through the Gondolin credential proxy or directly in native mode.
+No new host environment variables are required. If QEMU `bash` is allowed, every active chat can
+use the shared GitHub account through the Gondolin credential proxy.
 
 ### Yahoo session-aware quote details
 

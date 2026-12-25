@@ -1,6 +1,7 @@
 import path from "node:path"
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent"
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node"
+import { createBashTool } from "@earendil-works/pi-durable/tools"
 import type { GitHubAuth } from "../../src/admin/github-auth.js"
 import { McpAdmin } from "../../src/admin/mcp.js"
 import { RuntimeConfigAdmin } from "../../src/admin/runtime-config.js"
@@ -28,17 +29,41 @@ export async function createTestSessionFactory(
     projects?: Parameters<typeof createPiSessionFactory>[2]["projects"]
   },
 ) {
-  // Legacy harness/transport fixtures deliberately keep local execution.
-  // Production defaults are exercised independently by gondolin tests.
+  // Legacy guest fixtures simulate dispatch locally. Native fixtures use the production backend.
   const localExecution = async (options: {
     shellEnvironment(signal?: AbortSignal): Promise<NodeJS.ProcessEnv>
     authorizeShell(): (environment: NodeJS.ProcessEnv) => void
   }) => ({
     cwd: settings.botWorkdir,
-    tools: await nativeCodingTools(options.shellEnvironment, options.authorizeShell),
+    // Simulate the credential-aware guest dispatch with a local test shell.
+    tools: await nativeCodingTools(
+      createBashTool({
+        async prepare(execution, _api, context) {
+          execution.inheritEnv = false
+          const validate = options.authorizeShell()
+          const environment = await options.shellEnvironment(context.abortSignal)
+          context.abortSignal?.throwIfAborted()
+          validate(environment)
+          const fields = Object.fromEntries(
+            Object.entries(environment).filter(
+              (entry): entry is [string, string] => entry[1] !== undefined,
+            ),
+          )
+          // Recheck at spawn, after NodeExecutionEnv's asynchronous cwd checks.
+          execution.env = new Proxy(fields, {
+            ownKeys(target) {
+              context.abortSignal?.throwIfAborted()
+              validate(target)
+              return Reflect.ownKeys(target)
+            },
+          })
+        },
+      }),
+    ),
     env: () => new NodeExecutionEnv({ cwd: settings.botWorkdir }),
     close: async () => {},
   })
+  const executionFactory = settings.vmBackend === "native" ? undefined : localExecution
   if (supplied)
     return {
       ...(await createPiSessionFactory(
@@ -47,7 +72,7 @@ export async function createTestSessionFactory(
         supplied,
         images,
         runtime,
-        localExecution,
+        executionFactory,
       )),
       control: supplied.store,
       runtime: supplied.runtime,
@@ -66,7 +91,7 @@ export async function createTestSessionFactory(
     { store, mcp, runtime: runtimeConfig },
     images,
     runtime,
-    localExecution,
+    executionFactory,
   )
   // The fixture explicitly approves a finite tool/model catalog, never arbitrary chat IDs.
   if (store.snapshot().policy.models.length === 0) {

@@ -4,9 +4,21 @@ export class Semaphore {
 
   constructor(private readonly limit: number) {}
 
-  async acquire(): Promise<() => void> {
+  async acquire(signal?: AbortSignal): Promise<() => void> {
+    signal?.throwIfAborted()
     if (this.#active >= this.limit) {
-      await new Promise<void>((resolve) => this.#waiters.push(resolve))
+      await new Promise<void>((resolve, reject) => {
+        const wake = () => {
+          signal?.removeEventListener("abort", cancel)
+          resolve()
+        }
+        const cancel = () => {
+          this.#waiters.splice(this.#waiters.indexOf(wake), 1)
+          reject(signal?.reason)
+        }
+        this.#waiters.push(wake)
+        signal?.addEventListener("abort", cancel, { once: true })
+      })
     } else {
       this.#active += 1
     }

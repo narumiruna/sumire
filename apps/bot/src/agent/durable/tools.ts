@@ -10,13 +10,9 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable"
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node"
-import {
-  createBashTool,
-  createEditTool,
-  createReadTool,
-  createWriteTool,
-} from "@earendil-works/pi-durable/tools"
+import { createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools"
 import type { TSchema } from "typebox"
+import { createJustBashTool } from "../just-bash.js"
 
 export type NativeTool = ToolDefinition<TSchema>
 
@@ -93,46 +89,14 @@ export function durableToolResult(
 
 /** Native tools use the call's Harness environment; the host owns its lifecycle. */
 export async function nativeCodingTools(
-  shellEnvironment:
-    | NodeJS.ProcessEnv
-    | ((signal?: AbortSignal) => NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>) = {},
-  authorizeShell?: () => (environment: NodeJS.ProcessEnv) => void,
+  bash: ToolRegistration = createJustBashTool(),
 ): Promise<ToolRegistration[]> {
   return [
     {
       ...createReadTool({ images: await createNodePhotonImages({ worker: false }) }),
       replay: "safe",
     },
-    {
-      ...createBashTool({
-        async prepare(execution, _api, context) {
-          // NodeExecutionEnv.shellEnv alone still inherits process.env.
-          execution.inheritEnv = false
-          const authorize = authorizeShell?.()
-          const environment =
-            typeof shellEnvironment === "function"
-              ? await shellEnvironment(context.abortSignal)
-              : shellEnvironment
-          context.abortSignal?.throwIfAborted()
-          authorize?.(environment)
-          const fields = Object.fromEntries(
-            Object.entries(environment).filter(
-              (entry): entry is [string, string] => entry[1] !== undefined,
-            ),
-          )
-          // NodeExecutionEnv clones env beside spawn, after awaited shell/cwd checks.
-          // Guard that materialization too, not only this earlier preparation hook.
-          execution.env = new Proxy(fields, {
-            ownKeys(target) {
-              context.abortSignal?.throwIfAborted()
-              authorize?.(target)
-              return Reflect.ownKeys(target)
-            },
-          })
-        },
-      }),
-      replay: "unsafe",
-    },
+    { ...bash, replay: "unsafe" },
     { ...createEditTool(), replay: "unsafe" },
     { ...createWriteTool(), replay: "unsafe" },
   ]

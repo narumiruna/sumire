@@ -8,10 +8,12 @@
   },
   "allowScripts": {
     "@google/genai": false,
+    "@mongodb-js/zstd": false,
     "cpu-features": false,
     "esbuild@0.28.2": true,
     "fsevents": false,
     "koffi@3.3.7": true,
+    "node-liblzma": false,
     "onnxruntime-node": false,
     "protobufjs": false,
     "ssh2": false

@@ -7,12 +7,14 @@ Both backends expose `read`, `write`, `edit`, and `bash` to Pi. Direct and CodeM
 | `BOT_VM_BACKEND` | Execution | WebUI permissions |
 | --- | --- | --- |
 | `qemu` (local default) | Disposable Gondolin VMs | `read`, `write`, `edit`, `bash` |
-| `native` (GitHub Actions deployment default) | Pi's Node execution environment, as the bot user | `native_read`, `native_write`, `native_edit`, `native_bash` (off by default) |
+| `native` (GitHub Actions deployment default) | Offline `just-bash` and host file tools | `native_read`, `native_write`, `native_edit`, `native_bash` (off by default) |
 
 **Native is for trusted users only.** In Docker, native tools run in the bot container. Outside Docker, they run directly on the machine. Anyone who can address the bot in any active chat can use the granted tools. An instruction in an untrusted message, page or file could cause the model to misuse them. Do not enable them if any participant cannot be trusted with bot state, credentials, other chats' files and the bot's network access.
 
-- Each native chat starts in `.telegramagent/sessions/<chat-id>/native-workspace`. This directory persists across restarts and is separate from the QEMU workspace. The working directory is **not** a filesystem restriction. Absolute paths, parent paths, processes, the bot home and network are not isolated. CodeMode's QuickJS sandbox does not restrict the host tools it calls.
-- Bash does not inherit the full bot environment. It receives runtime paths, the configured Otter token and the applied GitHub credential when available. Unlike in QEMU, these are real tokens. Filtering environment variables does not prevent access to other same-user data.
+- Each native chat starts in `.telegramagent/sessions/<chat-id>/native-workspace`. This directory persists across restarts and is separate from the QEMU workspace. The native `read`, `write`, and `edit` tools are **not** restricted to this directory. CodeMode's QuickJS sandbox does not restrict host tools.
+- `native_bash` runs [just-bash](https://github.com/vercel-labs/just-bash/tree/main/packages/just-bash) in a fresh Node.js worker, not a VM. It can read and write files in the chat workspace even without separate file tool grants. The workspace is mounted at the same absolute path, so relative paths and saved attachment paths work. The mount blocks symlinks. Other paths, including `/tmp`, are virtual and do not persist between calls.
+- The shell has no network, host environment, GitHub or Otter tokens, or host program fallback. Use built-in commands such as `rg`, `sed` and `jq`. To run `git`, `gh`, `otter`, `ffmpeg`, Node.js or Python, switch to QEMU and review the separate `bash` permission.
+- The bot runs up to four shell workers at once. Each call has a 30-second limit including queue time. A shorter `timeout` takes precedence. The worker uses the hardened execution limits and returns stdout followed by stderr when the command finishes. If the result exceeds 2,000 lines or 50 KiB, the tool returns the tail and saves the full result as `.bash-output-<id>.txt` in the workspace. Remove these files when no longer needed.
 - The native runtime image omits the Gondolin SDK, QEMU and all guest images. The shared build still compiles the TypeScript packages. [Native Three.js builds and previews](webui.md#enable-project-publishing) run in a separate offline container, not in the bot's shell. The WebUI, webhook and viewing existing JSON scenes do not need that worker.
 
 ### Switch or roll back

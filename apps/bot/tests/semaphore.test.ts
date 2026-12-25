@@ -22,6 +22,20 @@ describe("Semaphore", () => {
     releases[2]?.()
   })
 
+  it("removes cancelled waiters without consuming a slot", async () => {
+    const semaphore = new Semaphore(1)
+    const release = await semaphore.acquire()
+    const controller = new AbortController()
+    const waiting = semaphore.acquire(controller.signal)
+    const next = semaphore.acquire()
+    controller.abort()
+    await expect(waiting).rejects.toBe(controller.signal.reason)
+    release()
+    const releaseNext = await next
+    releaseNext()
+    await expect(semaphore.acquire(controller.signal)).rejects.toBe(controller.signal.reason)
+  })
+
   it("keeps each instance's capacity separate", async () => {
     const audio = new Semaphore(1)
     const documents = new Semaphore(2)
