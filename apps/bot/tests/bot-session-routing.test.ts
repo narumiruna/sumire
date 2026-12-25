@@ -378,13 +378,19 @@ describe("Telegram session routing", () => {
       const replyInput = sessions.submit.mock.calls.find(
         (call) => call[2]?.delivery?.sourceMessageId === 61,
       )
-      expect(replyInput?.[2]).toMatchObject({ routing: "reply", replyToMessageId: 100 })
+      expect(replyInput?.[2]).toMatchObject({
+        routing: "reply",
+        replyToMessageId: 100,
+        replyToPendingStatus: true,
+        delivery: { groupSender: { userId: 7, topicId: null } },
+      })
       expect(replyInput?.[1]).not.toContain("https://example.com/status")
       expect(replyInput?.[2]?.unresolvedReplyPrompt).not.toContain("處理中")
       const articleInput = sessions.submit.mock.calls.find(
         (call) => call[2]?.delivery?.sourceMessageId === 62,
       )
       expect(articleInput?.[2]).toMatchObject({ routing: "article" })
+      expect(articleInput?.[2]).not.toHaveProperty("replyToPendingStatus")
       expect(articleInput?.[1]).not.toContain("https://example.com/status")
       expect(load).not.toHaveBeenCalled()
     } finally {

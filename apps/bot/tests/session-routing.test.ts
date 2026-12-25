@@ -333,7 +333,7 @@ describe("real registry session routing", () => {
     }
   })
 
-  it("routes real Telegram /f, main, and user replies through the real registry without crossing publication or reply targets", async () => {
+  async function groupBot() {
     const f = await setup()
     const published: string[] = []
     const telegram = createTelegramAgentBot(
@@ -384,6 +384,116 @@ describe("real registry session routing", () => {
       } as never
     }
     telegram.bot.api.config.use(transformer)
+    return { f, telegram, published, calls, statuses }
+  }
+
+  it.each([
+    ["main", "admin"],
+    ["branch", "different topic"],
+    ["article", "anonymous"],
+  ] as const)("steers the initiator's %s but forks a reply from %s", async (route, other) => {
+    const { f, telegram, published, calls, statuses } = await groupBot()
+    const member = { id: 8, first_name: "Bob", is_bot: false }
+    const topic = { is_topic_message: true as const, message_thread_id: 55 }
+    const statusReply = (id: number, text: string) => {
+      const statusId = statuses.get(20)
+      if (!statusId) throw new Error("Missing original progress message")
+      const reply = update(id, text, { id: statusId, text: "Synthetic progress" })
+      if (!reply.message?.reply_to_message) throw new Error("Missing reply")
+      reply.message.reply_to_message.from = botInfo
+      Object.assign(reply.message, topic, { from: member })
+      return reply
+    }
+    if (route === "branch") {
+      f.pi.enqueueAnswer("Branch seed answer")
+      await telegram.bot.handleUpdate(update(10, "@test_bot Branch seed"))
+    }
+    const source = update(
+      20,
+      route === "article" ? "/f Original task" : "@test_bot Original task",
+      route === "branch" ? { id: 10, text: "Branch seed" } : undefined,
+    )
+    if (!source.message) throw new Error("Missing source")
+    Object.assign(source.message, topic, { from: member })
+    const before = f.pi.requests.length
+    const release = f.pause()
+    const original = telegram.bot.handleUpdate(source)
+    const work = [original]
+    try {
+      await requests(f.pi, before + 1)
+      const task = await recordFor(f.owner(), 20)
+      expect(task.delivery.groupSender).toEqual({ userId: 8, topicId: 55 })
+      expect(task.conversationId === f.owner().conversationId).toBe(route === "main")
+      const outsider = statusReply(30, "Independent comment")
+      if (!outsider.message) throw new Error("Missing comment")
+      if (other === "admin") outsider.message.from = { ...member, id: 7 }
+      if (other === "different topic") outsider.message.message_thread_id = 56
+      if (other === "anonymous") outsider.message.sender_chat = outsider.message.chat
+      work.push(telegram.bot.handleUpdate(outsider))
+      await vi.waitFor(() => expect(statuses.has(30)).toBe(true))
+      work.push(telegram.bot.handleUpdate(statusReply(40, "Owner correction")))
+      await vi.waitFor(async () => {
+        const correction = await recordFor(f.owner(), 40)
+        expect(correction.conversationId).toBe(task.conversationId)
+        expect(correction.steerAfter).toBeDefined()
+      })
+      expect((await pending(f.owner())).some((item) => item.delivery.sourceMessageId === 30)).toBe(
+        false,
+      )
+      f.pi.enqueue("update_progress", { steps: [] }, false)
+      f.pi.enqueueAnswer("Corrected result")
+      f.pi.enqueueAnswer("Independent result")
+      release()
+      await Promise.all(work)
+      expect(requestText(f.pi, before + 1)).toContain("Owner correction")
+      expect(requestText(f.pi, before + 1)).not.toMatch(/Independent comment|Synthetic progress/)
+      expect(requestText(f.pi, before + 2)).toContain("Corrected result")
+      expect(requestText(f.pi, before + 2)).toContain("Independent comment")
+      const final = (id: number) =>
+        calls.findLast((call) => call.id === statuses.get(id) && call.text)?.text
+      expect(final(40)).toContain("併入")
+      expect(final(30)).toBe("Independent result")
+      expect(published).toEqual(route === "article" ? ["Corrected result"] : [])
+      expect(await transcript(f.owner(), task.conversationId)).not.toContain("Independent comment")
+      expect(await pending(f.owner())).toEqual([])
+    } finally {
+      release()
+      await Promise.allSettled(work)
+      await telegram.stop()
+    }
+  })
+
+  it("forks a late group correction from the original answer, not the next active task", async () => {
+    const f = await setup()
+    const groupSender = { userId: 8, topicId: null }
+    const first = await f.answer("Original", 10, { delivery: { ...delivery(10), groupSender } })
+    const release = f.pause()
+    const next = f.submit("Unrelated task", {
+      routing: "main",
+      delivery: { ...delivery(20), groupSender },
+    })
+    try {
+      await requests(f.pi, 2)
+      f.pi.enqueueAnswer("Late result")
+      const result = await f.submit("Late correction", {
+        routing: "reply",
+        replyToPendingStatus: true,
+        replyToMessageId: 1010,
+        delivery: { ...delivery(30), groupSender },
+      })
+      const saved = await assertOwned(f.owner(), result, 30)
+      const fork = await parent(f.owner(), saved.conversationId)
+      expect(`${fork?.conversationId}:${fork?.at}`).toBe(checkpoint(first).entryId)
+      expect(requestText(f.pi, 2)).not.toContain("Unrelated task")
+    } finally {
+      f.pi.enqueueAnswer("Next result")
+      release()
+      await next
+    }
+  })
+
+  it("routes real Telegram /f, main, and user replies through the real registry without crossing publication or reply targets", async () => {
+    const { f, telegram, published, calls, statuses } = await groupBot()
     f.pi.enqueueAnswer("Bot seed answer")
     await telegram.bot.handleUpdate(update(10, "@test_bot Bot seed history"))
     const releaseA = f.pause()
@@ -1136,7 +1246,9 @@ describe("real registry session routing", () => {
       const reply = f.submit("Ordinary reply to persisted status", {
         routing: "reply",
         replyToMessageId: 1020,
-        delivery: delivery(40),
+        replyToPendingStatus: true,
+        // A legacy delivery has no recorded initiator and must never be steered.
+        delivery: { ...delivery(40), groupSender: { userId: 7, topicId: null } },
         unresolvedReplyPrompt: "WRONG processing progress fallback",
       })
       await vi.waitFor(() => expect(resolving).toHaveBeenCalledWith(1020))

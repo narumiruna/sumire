@@ -93,6 +93,8 @@ export const CodemodeStoreDoc = defineDoc({
 export type ResponseDelivery = {
   sourceMessageId: number
   statusMessageId?: number
+  // Telegram-authenticated human only. Older deliveries have no group steering rights.
+  groupSender?: { userId: number; topicId: number | null }
   mode: "default" | "publish"
 }
 
