@@ -12,7 +12,7 @@ import {
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node"
 import { createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools"
 import type { TSchema } from "typebox"
-import { createJustBashTool } from "../just-bash.js"
+import { createJustBashTool, RestrictedExecutionEnv } from "../just-bash.js"
 
 export type NativeTool = ToolDefinition<TSchema>
 
@@ -87,10 +87,7 @@ export function durableToolResult(
   })
 }
 
-/** Native tools use the call's Harness environment; the host owns its lifecycle. */
-export async function nativeCodingTools(
-  bash: ToolRegistration = createJustBashTool(),
-): Promise<ToolRegistration[]> {
+export async function codingToolDefinitions(bash: ToolRegistration): Promise<ToolRegistration[]> {
   return [
     {
       ...createReadTool({ images: await createNodePhotonImages({ worker: false }) }),
@@ -100,4 +97,25 @@ export async function nativeCodingTools(
     { ...createEditTool(), replay: "unsafe" },
     { ...createWriteTool(), replay: "unsafe" },
   ]
+}
+
+/** Shell admission includes its own deadline. File tools hold the same lease for the entire call. */
+export async function nativeCodingTools(): Promise<ToolRegistration[]> {
+  const tools = await codingToolDefinitions(createJustBashTool())
+  return tools.map((tool): ToolRegistration => {
+    if (tool.name === "bash") return tool
+    const paths =
+      tool.name === "read"
+        ? "Use paths relative to /workspace or absolute paths under /workspace or approved /skills/<name> directories."
+        : "Only this chat's /workspace is writable."
+    return {
+      ...tool,
+      description: `${tool.description} ${paths}`,
+      async execute(args, api, context) {
+        if (!(api.env instanceof RestrictedExecutionEnv))
+          throw new Error("Missing restricted filesystem")
+        return api.env.runFileTool(tool.name, context, (scoped) => tool.execute(args, api, scoped))
+      },
+    }
+  })
 }

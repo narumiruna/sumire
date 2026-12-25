@@ -2,8 +2,15 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { awaitWithContext, BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context"
-import { defineExtension, GenerationTask, hook, ToolTask } from "@earendil-works/pi-durable"
+import {
+  defineExtension,
+  GenerationTask,
+  hook,
+  ToolTask,
+  wrapTool,
+} from "@earendil-works/pi-durable"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { codingWorkspace } from "../src/agent/coding-execution.js"
 import { createToolSelectionExtension, ToolSelectionDoc } from "../src/agent/durable/codemode.js"
 import type { DurableSession } from "../src/agent/durable/session.js"
 import { callDurableTool, currentConversation } from "./helpers/durable-session.js"
@@ -54,6 +61,155 @@ async function requestOwner(session: DurableSession) {
   expect(selected.mcp__fake__a_b).toEqual(expect.any(String))
   return { task, selected }
 }
+
+describe("Native filesystem upgrade", () => {
+  const file = "pre-upgrade.txt"
+  const codingCalls = [
+    { name: "read", generation: "coding-v2:native_read", args: { path: file } },
+    {
+      name: "write",
+      generation: "coding-v2:native_write",
+      args: { path: file, content: "changed" },
+    },
+    {
+      name: "edit",
+      generation: "coding-v2:native_edit",
+      args: { path: file, edits: [{ oldText: "original", newText: "changed" }] },
+    },
+    {
+      name: "bash",
+      generation: "just-bash-v1:native_bash",
+      args: { command: `printf changed > ${file}` },
+    },
+  ]
+
+  it.each([
+    ...codingCalls.map((call) => ({ ...call, nested: false })),
+    ...codingCalls.map((call) => ({ ...call, nested: true })),
+    {
+      name: "read_chat_attachment",
+      generation: "capability-v1:read_chat_attachment",
+      args: { message_id: 72 },
+      nested: false,
+    },
+  ])(
+    "rejects saved $name intent before dispatch (CodeMode: $nested)",
+    async ({ name, generation, args, nested }) => {
+      const fixture = await createPiFixture({ vmBackend: "native" })
+      cleanups.push(fixture.cleanup)
+      const session = await fixture.createSession()
+      const target = path.join(codingWorkspace(fixture.settings, 123), file)
+      await writeFile(target, "original")
+      const outer = nested ? "codemode" : name
+      const registration = session.registry
+        .snapshot()
+        .tools()
+        .find(({ tool }) => tool.name === outer)?.tool
+      if (!registration) throw new Error(`Missing ${outer} registration`)
+      const gate = deferred()
+      const admitted = vi.fn()
+      // Seed the old declaration or admitted script manifest, not the current tool implementation.
+      const manifest = "sumire.codemode-manifest.v1"
+      const legacy = wrapTool(registration, (tool) => {
+        if (!nested)
+          return {
+            ...tool,
+            parameters: { ...tool.parameters, "x-sumire-tool-generation": generation },
+          }
+        return {
+          ...tool,
+          async execute(input, api, executionContext) {
+            const policy = {
+              deadline: Date.now() + 30_000,
+              generations: { [name]: generation },
+              aliases: {},
+            }
+            await api.memo(manifest, policy, executionContext)
+            return tool.execute(input, api, executionContext)
+          },
+        }
+      })
+      session.registry.install(
+        defineExtension({
+          name: "test-pre-upgrade-selection",
+          wraps: [legacy],
+          hooks: [
+            hook(ToolTask, {
+              async beforeTool(call, api, executionContext) {
+                if (call.name !== name) return
+                admitted(api.taskId)
+                await awaitWithContext(gate.promise, executionContext)
+              },
+            }),
+          ],
+        }),
+      )
+      fixture.enqueue(
+        outer,
+        nested ? { code: `await tools.${name}(${JSON.stringify(args)})` } : args,
+      )
+      const delivery = { sourceMessageId: 71, mode: "default" as const }
+      const running = session.prompt("pending old tool call", { delivery }).catch(() => undefined)
+      try {
+        await vi.waitFor(() => expect(admitted).toHaveBeenCalledOnce(), { timeout: 5000 })
+        await session.dispose()
+        await running
+        const reopened = await fixture.createSession()
+        const task = await reopened.harness.commit(
+          (tx) => tx.task(admitted.mock.calls[0]?.[0]),
+          context,
+        )
+        expect(task?.state).toMatchObject({ status: "pending", checkpoint: { phase: "call" } })
+        if (!task?.owner) throw new Error("Missing pre-upgrade call owner")
+        const owner = task.owner
+        const selected = nested
+          ? (await reopened.harness.commit((tx) => tx.task(owner), context))?.memos?.[manifest]
+          : await reopened.harness.snapshot(ToolSelectionDoc, owner, context)
+        expect(selected).toMatchObject({ generations: { [name]: generation } })
+        const deliver = vi.fn(async () => {})
+        await reopened.recoverPending(deliver)
+        expect(deliver).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ text: "Offline fixture completed." }),
+          delivery,
+        )
+        const result = reopened.messages.find(
+          (message) => message.role === "toolResult" && message.toolName === outer,
+        )
+        if (result?.role !== "toolResult") throw new Error("Missing restored tool result")
+        expect(result.isError).toBe(true)
+        expect(toolResultText(result)).toContain("Tool selection is stale")
+        expect(await readFile(target, "utf8")).toBe("original")
+      } finally {
+        await session.dispose()
+        gate.resolve()
+        await running
+      }
+    },
+    20_000,
+  )
+
+  it("keeps QEMU and unrelated attachment search selections compatible", async () => {
+    for (const vmBackend of ["qemu", "native"] as const) {
+      const fixture = await createPiFixture({ vmBackend })
+      cleanups.push(fixture.cleanup)
+      const session = await fixture.createSession()
+      const generation = (name: string) => {
+        const schema = session.registry
+          .snapshot()
+          .tools()
+          .find(({ tool }) => tool.name === name)?.tool.parameters
+        return schema && "x-sumire-tool-generation" in schema
+          ? schema["x-sumire-tool-generation"]
+          : undefined
+      }
+      expect(generation("search_chat_attachments")).toBe("capability-v1:search_chat_attachments")
+      if (vmBackend === "qemu") {
+        expect(generation("read_chat_attachment")).toBe("capability-v1:read_chat_attachment")
+        for (const { name } of codingCalls) expect(generation(name)).toBe(`coding-v2:${name}`)
+      }
+    }
+  })
+})
 
 describe("native direct tool request selection", () => {
   it.each([false, true])(

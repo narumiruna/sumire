@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
-import { cp, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -132,19 +132,48 @@ try {
     assert.equal(replies.length, 0)
     return result
   }
+  assert.equal(session.cwd, "/workspace")
+  assert.ok(!session.systemPrompt.includes(root))
   const progress = await call("update_progress", { steps: [{ text: "smoke", status: "pending" }] })
   assert.equal(progress.isError, false)
   const result = await call("codemode", {
     code: `
 await tools.write({ path: 'smoke.txt', content: 'native-worker-ok' });
-const results = await Promise.all([tools.read({ path: 'smoke.txt' }), tools.bash({ command: 'if command -v node; then exit 1; fi; test -f smoke.txt && printf native-bash-ok', timeout: 5 })]);
+const results = await Promise.all([tools.read({ path: 'smoke.txt' }), tools.bash({ command: 'if command -v node; then exit 1; fi; test "$HOME" = /workspace && test "$PWD" = /workspace && printf -- -shell >> /workspace/smoke.txt && printf native-bash-ok', timeout: 5 })]);
 text(results); store('marker', 'persisted');`,
   })
   assert.equal(result.isError, false)
   assert.ok(JSON.stringify(result.content).includes("native-worker-ok"))
   assert.ok(JSON.stringify(result.content).includes("native-bash-ok"))
+  assert.equal(
+    (
+      await call("edit", {
+        path: "smoke.txt",
+        edits: [{ oldText: "native-worker-ok-shell", newText: "edited-by-pi" }],
+      })
+    ).isError,
+    false,
+  )
   await session.dispose()
   session = await factory.create(123)
+  assert.deepEqual((await call("read", { path: "/workspace/smoke.txt" })).content, [
+    { type: "text", text: "edited-by-pi" },
+  ])
+  const outside = path.join(root, "outside.txt")
+  await writeFile(outside, "outside-only")
+  assert.equal((await call("read", { path: outside })).isError, true)
+  assert.equal(
+    (
+      await call("codemode", {
+        code: `await tools.write({path:${JSON.stringify(outside)},content:"changed"})`,
+      })
+    ).isError,
+    true,
+  )
+  const rejected = await call("bash", { command: `cat '${outside}'` })
+  assert.equal(rejected.isError, true)
+  assert.ok(!JSON.stringify(rejected.content).includes("outside-only"))
+  assert.equal(await readFile(outside, "utf8"), "outside-only")
   assert.deepEqual((await call("codemode", { code: "return load('marker')" })).content.at(-1), {
     type: "text",
     text: "persisted",

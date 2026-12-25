@@ -1,16 +1,24 @@
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { readFile, stat } from "node:fs/promises"
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context"
-import { type ConversationId, Harness, UserEntry } from "@earendil-works/pi-durable"
+import {
+  type ConversationId,
+  defineExtension,
+  Harness,
+  UserEntry,
+  wrapTool,
+} from "@earendil-works/pi-durable"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { codingWorkspace } from "../src/agent/coding-execution.js"
 import { BotSessionDoc, OutboxDoc } from "../src/agent/durable/state.js"
 import { TelegramReplyIndex } from "../src/agent/reply-index.js"
 import { asSessionCreator, ChatSessionRegistry } from "../src/agent/session-registry.js"
 import { approvedStore } from "./helpers/admin-store.js"
 import { currentConversation } from "./helpers/durable-session.js"
-import { createPiFixture } from "./helpers/pi-fixture.js"
+import { createPiFixture, toolResultText } from "./helpers/pi-fixture.js"
 import { createTestSessionFactory as createPiSessionFactory } from "./helpers/session-factory.js"
 
 const fixtures: Awaited<ReturnType<typeof createPiFixture>>[] = []
@@ -725,6 +733,103 @@ describe("durable bot runtime", () => {
     })
     expect(fixture.requests).toHaveLength(1)
     expect((await reopened.harness.snapshot(OutboxDoc, context))?.pending).toHaveLength(1)
+  })
+
+  it("upgrades Native cwd without losing attachment history, replaying a download or dropping other replies", async () => {
+    const fixture = await setup({ vmBackend: "native" })
+    const session = await fixture.createSession()
+    const workspace = codingWorkspace(fixture.settings, 123)
+    const relative = "telegram-attachments/telegram-70-old.txt"
+    const saved = path.join(workspace, relative)
+    const interrupted = path.join(workspace, "telegram-attachments/telegram-71-old.txt")
+    await mkdir(path.dirname(saved), { recursive: true })
+    const attachment = session.registry
+      .snapshot()
+      .tools()
+      .find(({ tool }) => tool.name === "read_chat_attachment")?.tool
+    if (!attachment) throw new Error("Missing attachment tool")
+    // Emulate two pre-upgrade downloads: a committed host-path receipt and a write interrupted before its receipt.
+    session.registry.install(
+      defineExtension({
+        name: "test-pre-upgrade-attachment",
+        wraps: [
+          wrapTool(attachment, (tool) => ({
+            ...tool,
+            parameters: {
+              ...tool.parameters,
+              "x-sumire-tool-generation": "capability-v1:read_chat_attachment",
+            },
+            async execute(args, _api, executionContext) {
+              if (!args || typeof args !== "object" || !("message_id" in args))
+                throw new Error("Missing attachment message ID")
+              const file = args.message_id === 70 ? saved : interrupted
+              await writeFile(file, "original bytes", { flag: "wx", mode: 0o600 })
+              if (file === interrupted)
+                await delay(30_000, undefined, { signal: executionContext.abortSignal })
+              return { output: [{ type: "text", text: JSON.stringify({ path: file }) }] }
+            },
+          })),
+        ],
+      }),
+    )
+    const receipt = await fixture.call(session, attachment.name, { message_id: 70 })
+    expect(JSON.parse(toolResultText(receipt))).toEqual({ path: saved })
+    const delivery = { sourceMessageId: 81, mode: "default" as const }
+    fixture.enqueueAnswer("Unrelated saved reply")
+    await session.prompt("An unrelated question", { delivery })
+    const history = [...session.messages]
+    const conversation = await currentConversation(session)
+    await conversation.configure({ cwd: workspace }, context)
+    fixture.enqueue(attachment.name, { message_id: 71 })
+    const running = session
+      .prompt("Download another file", {
+        delivery: { sourceMessageId: 82, mode: "default" },
+      })
+      .catch(() => undefined)
+    try {
+      await vi.waitFor(async () =>
+        expect(await readFile(interrupted, "utf8")).toBe("original bytes"),
+      )
+    } finally {
+      await session.dispose()
+      await running
+    }
+
+    const reopened = await fixture.createSession()
+    expect(reopened.sessionId).toBe(session.sessionId)
+    expect((await reopened.harness.snapshot(BotSessionDoc, context))?.trustKey).toBe(
+      `admin:${fixture.factory.control.snapshot().epoch}:native`,
+    )
+    expect(reopened.cwd).toBe("/workspace")
+    expect(await (await currentConversation(reopened)).agent(context)).toMatchObject({
+      cwd: "/workspace",
+    })
+    expect(reopened.messages.slice(0, history.length)).toEqual(history)
+    const replies: [number, string][] = []
+    await reopened.recoverPending(async (answer, delivery) => {
+      replies.push([delivery.sourceMessageId, answer.text])
+      if (answer.requestId) await reopened.acknowledge(answer.requestId)
+    })
+    expect(replies).toEqual([
+      [81, "Unrelated saved reply"],
+      [82, "Offline fixture completed."],
+    ])
+    expect(await reopened.hasPendingResponses()).toBe(false)
+    expect(fixture.requests).toHaveLength(5)
+    const result = reopened.messages.findLast(
+      (message) => message.role === "toolResult" && message.toolName === attachment.name,
+    )
+    if (result?.role !== "toolResult") throw new Error("Missing interrupted attachment result")
+    expect(result.isError).toBe(true)
+    expect(toolResultText(result)).toContain("interrupted")
+    expect(await readFile(interrupted, "utf8")).toBe("original bytes")
+
+    const oldPath = await fixture.call(reopened, "read", { path: saved })
+    expect(oldPath.isError).toBe(true)
+    expect(toolResultText(oldPath)).not.toContain("original bytes")
+    const restored = await fixture.call(reopened, "read", { path: relative })
+    expect(toolResultText(restored)).toBe("original bytes")
+    expect(await readFile(saved, "utf8")).toBe("original bytes")
   })
 
   it.each(["bash", "codemode"] as const)(

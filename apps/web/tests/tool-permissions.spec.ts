@@ -235,6 +235,28 @@ for (const width of [1440, 390]) {
   })
 }
 
+test("explains native shell access without granting file tools", async ({ page }) => {
+  const tools = ["native_read", "native_write", "native_edit", "native_bash"]
+  const state = await setup(page, {
+    inventory: { tools, builtInTools: tools, providers: [], mcp: [] },
+  })
+  await navigate(page, "Tool permissions")
+  const warning = page.getByLabel("Coding tool access", { exact: true })
+  await expect(warning).toBeVisible()
+  await expect(warning).toContainText(
+    "Even without file tool permissions, native_bash can read and write the workspace",
+  )
+  await expect(warning).toContainText("Unlike QEMU, native has no VM isolation")
+  const allow = (name: string) => page.getByRole("checkbox", { name: `Allow tool ${name}` })
+  await expect(allow("native_bash")).not.toBeChecked()
+  await allow("native_bash").check()
+  for (const name of ["native_read", "native_write", "native_edit"]) {
+    await expect(allow(name)).not.toBeChecked()
+  }
+  expect(state.saved()).toEqual(state.initial)
+  expect(state.writes).toEqual([])
+})
+
 test("revoking a shared tool applies to all active chats and never resumes paused chats", async ({
   page,
 }) => {

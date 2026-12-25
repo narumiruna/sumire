@@ -1,4 +1,3 @@
-import { lstat, mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context"
 import type { ToolRegistration } from "@earendil-works/pi-durable"
@@ -6,7 +5,8 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env"
 import type { Settings } from "../config/settings.js"
 import type { SaveChatAttachment } from "./durable/chat-attachments.js"
 import { adaptTool, nativeCodingTools } from "./durable/tools.js"
-import { JustBashExecutionEnv } from "./just-bash.js"
+import { RestrictedExecutionEnv } from "./just-bash.js"
+import { createMountSpec } from "./restricted-filesystem.js"
 
 export type CodingExecutionFactory = (options: {
   chatId: number
@@ -27,40 +27,30 @@ export function codingWorkspace(settings: Settings, chatId: number) {
   return path.join(settings.botSessionLogDir, String(chatId), name)
 }
 
-async function ensureDirectory(directory: string) {
-  await mkdir(directory, { recursive: true, mode: 0o700 })
-  if (!(await lstat(directory)).isDirectory()) throw new Error("Expected a workspace directory")
-}
-
-export async function createNativeShell(settings: Settings, chatId: number, authorize: () => void) {
+export async function createNativeShell(
+  settings: Settings,
+  chatId: number,
+  authorize: (name: string) => void,
+  skills: { name: string; filePath: string }[] = [],
+) {
   if (settings.vmBackend !== "native") throw new Error("Native shell is unavailable")
-  // Never follow a guest's saved paths on the host.
-  const cwd = codingWorkspace(settings, chatId)
-  await ensureDirectory(cwd)
-  return new JustBashExecutionEnv(cwd, authorize)
+  // Telegram /bash shares the workspace but has no Pi session to select skills.
+  const spec = await createMountSpec(codingWorkspace(settings, chatId), skills)
+  return new RestrictedExecutionEnv(spec, authorize)
 }
 
 export async function createCodingExecutionFactory(
   settings: Settings,
 ): Promise<CodingExecutionFactory> {
   if (settings.vmBackend === "native") {
-    return async ({ chatId, authorize }) => {
-      const env = await createNativeShell(settings, chatId, () => authorize("bash"))
-      const { cwd } = env
+    return async ({ chatId, authorize, skills }) => {
+      const env = await createNativeShell(settings, chatId, authorize, skills)
       return {
-        cwd,
+        cwd: env.cwd,
         tools: await nativeCodingTools(),
         env: () => env,
         close: () => env.cleanup(context),
-        async saveAttachment(filename, bytes, signal) {
-          const directory = path.join(cwd, "telegram-attachments")
-          await ensureDirectory(directory)
-          signal?.throwIfAborted()
-          authorize("read_chat_attachment")
-          const file = path.join(directory, filename)
-          await writeFile(file, bytes, { flag: "wx", mode: 0o600, signal })
-          return file
-        },
+        saveAttachment: (filename, bytes, signal) => env.saveAttachment(filename, bytes, signal),
       }
     }
   }

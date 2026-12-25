@@ -1784,7 +1784,9 @@ describe("Telegram bot update routing", () => {
 
     it("runs only the supplied script, sharing the native workspace but not Pi or other chats", async () => {
       const { calls, send, sessions, workspace } = setup()
-      await send("/bash printf '**hi**' > note")
+      await send(
+        `/bash test "$PWD:$HOME" = /workspace:/workspace && printf '**hi**' > /workspace/note`,
+      )
       expect(await readFile(path.join(workspace, "note"), "utf8")).toBe("**hi**")
       expect(calls[0]?.payload.rich_message).toMatchObject({ blocks: [{ text: "exit 0" }] })
       await send("/bash cat note\nprintf '!' >&2; exit 7")
@@ -1801,6 +1803,13 @@ describe("Telegram bot update routing", () => {
       await send("/bash test ! -e note && printf isolated", 8)
       expect(calls[2]?.payload.rich_message).toMatchObject({ blocks: [{ text: "isolated" }] })
       expect(sessions.submit).not.toHaveBeenCalled()
+    })
+
+    it("shares a new workspace across concurrent first commands", async () => {
+      const { send, workspace } = setup()
+      await Promise.all([send("/bash printf a > first"), send("/bash printf b > second")])
+      expect(await readFile(path.join(workspace, "first"), "utf8")).toBe("a")
+      expect(await readFile(path.join(workspace, "second"), "utf8")).toBe("b")
     })
 
     it("ignores forwarded scripts and never executes a replied message as a command", async () => {

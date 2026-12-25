@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it } from "vitest"
 import type { Inventory } from "./api.js"
-import { setLocale } from "./i18n.js"
+import { locales, setLocale, translate } from "./i18n.js"
 import {
   groupPermissionActions,
   mcpPermissionGroups,
@@ -70,6 +70,13 @@ describe("shared tool permissions", () => {
     },
   )
 
+  it.each(locales)("keeps native paths and permission names in the %s guidance", (locale) => {
+    const warning = translate(locale, "permissions.hostWarning")
+    for (const name of ["/workspace", "/skills", "native_bash", "QEMU", "MCP"]) {
+      expect(warning).toContain(name)
+    }
+  })
+
   it("requires both the tool and the server for each MCP row", () => {
     const policy = initialPolicy()
     policy.servers = ["fixture"]
@@ -117,8 +124,10 @@ describe("shared tool permissions", () => {
     expect(html).toContain("1 pending policy change")
     expect(html).toContain("MCP server permission required: fixture")
     expect(html).toContain("Review server gate fixture")
-    expect(html).toContain("Native just-bash can read and write the chat workspace")
-    expect(html).toContain("Native file tools can access credentials and other chats")
+    expect(html).toContain("the current chat’s /workspace")
+    expect(html).toContain("Skills are read-only and grant no tool access")
+    expect(html).toContain("Old absolute host paths no longer work")
+    expect(html).toContain("Review MCP and other host tools separately")
     expect(html).not.toContain("Shared defaults")
     expect(html).not.toContain("Chat 42")
     expect(html).not.toContain("Edit global limits")

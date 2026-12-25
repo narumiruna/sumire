@@ -60,7 +60,7 @@
   "model.thinking.max": "最大",
   "model.thinkingTitle": "模型與思考",
   "selection.allowedModels": "允許模型",
-  "skill.intro": "技能會加入模型指令，不會授予工具權限或限制檔案存取。啟用的技能適用於所有已啟用的聊天。",
+  "skill.intro": "啟用的技能會為所有使用中的聊天加入模型指令。已獲授權的程式設計工具可讀取 /skills 下的技能檔案，但不能修改。啟用技能不會授予工具權限。",
   "skill.installation": "安裝說明",
   "skill.installationDescription": "技能檔案需要在受信任的主機上維護。此頁面僅管理政策選項。",
   "skill.installationHelp": "在主機上安裝、更新或移除技能檔案，再重新啟動機器人以更新此清單。機器人首次註冊技能時會自動啟用。手動停用的技能在重新啟動後仍會維持停用。",

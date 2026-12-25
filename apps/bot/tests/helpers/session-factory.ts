@@ -6,7 +6,7 @@ import type { GitHubAuth } from "../../src/admin/github-auth.js"
 import { McpAdmin } from "../../src/admin/mcp.js"
 import { RuntimeConfigAdmin } from "../../src/admin/runtime-config.js"
 import type { AdminStore } from "../../src/admin/store.js"
-import { nativeCodingTools } from "../../src/agent/durable/tools.js"
+import { codingToolDefinitions } from "../../src/agent/durable/tools.js"
 import { createPiSessionFactory } from "../../src/agent/pi-session-factory.js"
 import type { Settings } from "../../src/config/settings.js"
 import type { Logger } from "../../src/logging.js"
@@ -36,7 +36,7 @@ export async function createTestSessionFactory(
   }) => ({
     cwd: settings.botWorkdir,
     // Simulate the credential-aware guest dispatch with a local test shell.
-    tools: await nativeCodingTools(
+    tools: await codingToolDefinitions(
       createBashTool({
         async prepare(execution, _api, context) {
           execution.inheritEnv = false

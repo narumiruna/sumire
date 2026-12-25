@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, symlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { threejsSkillsPath } from "@narumitw/sumire-pi-threejs"
 import { afterEach, expect, it, vi } from "vitest"
@@ -8,6 +8,7 @@ import { AdminStore } from "../src/admin/store.js"
 import type { DurableSession } from "../src/agent/durable/session.js"
 import { createPiSessionFactory } from "../src/agent/pi-session-factory.js"
 import { ChatSessionRegistry } from "../src/agent/session-registry.js"
+import { callDurableTool } from "./helpers/durable-session.js"
 import { legacyPolicy } from "./helpers/legacy-policy.js"
 import { createPiFixture } from "./helpers/pi-fixture.js"
 
@@ -119,6 +120,42 @@ it("discovers skill metadata with the configured filter and registers names once
   expect(register).toHaveBeenCalledTimes(1)
 })
 
+it("limits Native discovery to individual configured and bundled skill directories", async () => {
+  const fixture = await createPiFixture({ vmBackend: "native" })
+  cleanups.push(fixture.cleanup)
+  const { botSkillsDir, botSessionLogDir, botWorkdir } = fixture.settings
+  const add = async (file: string, name: string) => {
+    await mkdir(path.dirname(file), { recursive: true })
+    await writeFile(
+      file,
+      `---\nname: ${name}\ndescription: Fixture ${name}.\n---\nPrivate ${name}.`,
+    )
+  }
+  await add(path.join(botWorkdir, ".agents/skills/ambient/SKILL.md"), "ambient")
+  await add(path.join(botSessionLogDir, ".pi-agent/skills/local/SKILL.md"), "local")
+  await add(path.join(botSkillsDir, "文件 群組/approved/SKILL.md"), "approved")
+  await add(path.join(botSkillsDir, "loose.md"), "loose")
+  await add(path.join(botSkillsDir, "invalid/SKILL.md"), "../invalid")
+  const outside = path.join(fixture.root, "skills-peer")
+  await add(path.join(outside, "SKILL.md"), "peer")
+  await symlink(outside, path.join(botSkillsDir, "linked"))
+  const factory = await fixture.createFactory()
+  const bundled = ["create-threejs-project", "load-public-url"]
+  expect(factory.skills?.map(({ name }) => name).sort()).toEqual(["approved", ...bundled])
+  const session = await factory.create(123)
+  cleanups.push(() => session.dispose())
+  expect(session.systemPrompt).toContain("/skills/approved/SKILL.md")
+  expect(session.systemPrompt).not.toContain(fixture.root)
+  const denied = await fixture.call(session, "read", { path: "/skills/peer/SKILL.md" })
+  expect(denied.isError).toBe(true)
+  expect(JSON.stringify(denied)).not.toContain("Private peer.")
+
+  // Pi treats a directory containing SKILL.md as one skill. Never mount the whole catalog.
+  await add(path.join(botSkillsDir, "SKILL.md"), "catalog")
+  const restarted = await fixture.createFactory()
+  expect(restarted.skills?.map(({ name }) => name).sort()).toEqual(bundled)
+})
+
 it("ignores the retired CLI skill name while offering the URL tool", async () => {
   const { factory, create, register } = await setup(
     new Set(["load-public-url", "load-url-content"]),
@@ -189,8 +226,9 @@ it.each(["native", "qemu"] as const)(
       policy.tools = [backend === "native" ? "native_read" : "read"]
     })
     const session = await create(123)
-    const file = path.join(backend === "native" ? threejsSkillsPath : "/skills", name, "SKILL.md")
+    const file = `/skills/${name}/SKILL.md`
     expect(session.systemPrompt).toContain(file)
+    expect(session.systemPrompt).not.toContain(threejsSkillsPath)
     expect(session.systemPrompt).not.toContain("## Choose the target")
     expect(session.getActiveToolNames()).toEqual(["read"])
     if (backend === "native") {
@@ -200,9 +238,62 @@ it.each(["native", "qemu"] as const)(
     save((policy) => {
       policy.skills = []
     })
-    expect((await create(42)).systemPrompt).not.toContain(file)
+    if (backend === "native")
+      expect((await callDurableTool(session, "read", { path: file })).isError).toBe(true)
+    await session.dispose()
+    const reopened = await create(123)
+    expect(reopened.systemPrompt).not.toContain(file)
+    if (backend === "native") {
+      const denied = await fixture.call(reopened, "read", { path: file })
+      expect(denied.isError).toBe(true)
+      expect(JSON.stringify(denied)).not.toContain("## Choose the target")
+      expect(JSON.stringify(denied)).not.toContain(threejsSkillsPath)
+    }
   },
 )
+
+it.each([
+  { tools: ["read", "bash"], reader: "read" },
+  { tools: ["bash"], reader: "bash" },
+  { tools: ["edit", "write"], reader: undefined },
+  { tools: [], reader: undefined },
+])("only offers readable Native skills with grants $tools", async ({ tools, reader }) => {
+  const { fixture, create, save } = await setup(new Set(["alpha", "beta"]), "native")
+  save((policy) => {
+    policy.skills = ["alpha"]
+    policy.tools = [...tools.map((name) => `native_${name}`), "codemode"]
+  })
+  const session = await create(123)
+  expect(session.cwd).toBe("/workspace")
+  expect(session.systemPrompt).toContain("<cwd>\n/workspace\n</cwd>")
+  expect(session.systemPrompt).not.toContain("Ignore old guest paths")
+  expect(session.systemPrompt).not.toContain("<name>beta</name>")
+  const file = "/skills/alpha/SKILL.md"
+  if (reader) {
+    expect(session.systemPrompt).toContain(`<location>${file}</location>`)
+    expect(session.systemPrompt).toContain(
+      reader === "read" ? "Use the read tool" : "Use bash to load",
+    )
+    const read = await fixture.call(
+      session,
+      reader,
+      reader === "read" ? { path: file } : { command: `cat ${file}` },
+    )
+    expect(read.isError).toBe(false)
+    expect(JSON.stringify(read.content)).toContain("Private alpha instructions.")
+  } else {
+    expect(session.systemPrompt).not.toContain("<available_skills>")
+    fixture.enqueueAnswer()
+    await session.prompt("Report available tools.")
+  }
+  const request = fixture.requests[0]
+  const permitted = [...tools, "codemode"].sort()
+  expect(session.getActiveToolNames().sort()).toEqual(permitted)
+  expect(request?.tools.map((tool) => tool.function.name).sort()).toEqual(permitted)
+  expect(JSON.stringify(request?.messages)).toContain("Additional tools through codemode: none.")
+  expect(JSON.stringify(request)).not.toContain(fixture.root)
+  expect(JSON.stringify(request)).not.toContain("node_modules/@earendil-works/pi-coding-agent")
+})
 
 it("shares skill selections across isolated guests without granting tools", async () => {
   const { fixture, factory, create, save } = await setup()
