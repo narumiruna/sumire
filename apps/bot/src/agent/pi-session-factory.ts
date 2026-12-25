@@ -627,8 +627,8 @@ export async function createPiSessionFactory(
               },
               followUpMode: "one-at-a-time",
               steeringMode: "one-at-a-time",
-              // Never let a correction to a failed private task leak into a later request.
-              ...(chatId > 0 ? { afterFailedRun: "withdraw" as const } : {}),
+              // A queued correction belongs to the failed task, not the next question.
+              afterFailedRun: "withdraw",
             },
             onReport: (report) =>
               logger.warn("Durable runtime report", {

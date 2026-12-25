@@ -130,7 +130,7 @@ describe("restored main routing", () => {
       reason: "model_error",
     })
     const later = f.submit("Later host main", 30)
-    // A queued input under afterFailedRun=keep cannot start this request.
+    // The new question must wait outside Pi so the failed run cannot withdraw it.
     await requests(f.pi, 3)
     const releaseLater = f.pause()
     f.pi.enqueueAnswer("New main answer")

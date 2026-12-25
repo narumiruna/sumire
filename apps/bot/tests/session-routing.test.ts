@@ -1509,6 +1509,42 @@ describe("real registry session routing", () => {
     )
   })
 
+  it.each(["main", "reply", "article"] as const)(
+    "withdraws a queued correction when a group %s run fails",
+    async (routing) => {
+      const f = await setup()
+      if (routing === "reply") await f.answer("Branch source", 10)
+      const before = f.pi.requests.length
+      const release = f.pause()
+      const original = f.submit("Failing task", {
+        routing,
+        ...(routing === "reply" ? { replyToMessageId: 1010 } : {}),
+        delivery: delivery(20, routing === "article" ? "publish" : "default"),
+      })
+      await requests(f.pi, before + 1)
+      const accepted = vi.fn()
+      const correction = f.submit("Unplaced correction", {
+        routing: "steer",
+        replyToMessageId: 1020,
+        delivery: delivery(30),
+        onAccepted: accepted,
+      })
+      await vi.waitFor(() => expect(accepted).toHaveBeenCalledOnce())
+      f.pi.enqueueFailure()
+      release()
+      expect(await original).toMatchObject({ settlement: { reason: "model_error" } })
+      const result = await within(correction, "withdraw queued correction")
+      expect(result).toMatchObject({
+        kind: "no_response",
+        settlement: { status: "unanswered", reason: "run_failed" },
+        receipt: { requestId: expect.any(String) },
+      })
+      expect(result).not.toHaveProperty("checkpoint")
+      await f.answer("Another member's question", 40)
+      expect(requestText(f.pi, before + 1)).not.toContain("Unplaced correction")
+    },
+  )
+
   it("queues main requests in arrival order without steering or delaying an independent article", async () => {
     const f = await setup()
     const releaseFirst = f.pause()
