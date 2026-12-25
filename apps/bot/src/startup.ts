@@ -112,6 +112,7 @@ export async function startApplication(): Promise<void> {
         ...(projectStore ? { projectStore } : {}),
         control: store,
         runtime,
+        github: githubAuth,
         recoverChats: () => piFactory.listChats(),
       })
       adminServer = await startAdmin(

@@ -30,10 +30,10 @@ Available now:
 - admin-only private `/admin` to open the WebUI, without requiring chat approval or model credentials
 - `/f` article rewriting and Morsel publication in Taiwan Traditional Chinese
 - `/t` market-data queries for Yahoo Finance stocks/crypto, TWSE stocks, MAX crypto pairs, Frankfurter reference rates, and Bank of Taiwan TWD quotes
-- `/bash` for direct offline shell commands on the native backend
+- `/bash` for direct host Bash commands on the native backend
 - isolated Pi Durable SQLite storage per Telegram chat, with restart recovery
 - Pi-managed retry, compaction, steering, follow-up, abort, tool loop, and persistence
-- Pi's `read`, `bash`, `edit`, and `write` coding tools in authorized chats
+- Pi's `read`, `bash`, `edit`, and `write` coding tools and native-only `just_bash` in authorized chats
 - default Pi codemode for JavaScript tool orchestration with a host-owned deadline
 - `instructions/APPEND_SYSTEM.md`, `instructions/SOUL.md`, and filtered Agent Skills, including Otter expense management
 - bounded Telegram image, document, and locally transcribed voice/audio input
@@ -70,9 +70,9 @@ npm run build --workspace @narumitw/sumire
 npm start --workspace @narumitw/sumire
 ```
 
-The scripts run from the repository root and load its `.env`; workspace-local `.env` overrides are not loaded. Paths such as `instructions`, `skills`, and `.telegramagent` resolve against the application root. Both coding backends use `/workspace` for the current chat, but store files separately. QEMU is the local default. To run it outside Compose, install the [VM dependencies and guest image](../../docs/gondolin-sandbox.md#image-and-deployment). Native coding tools use a restricted filesystem and offline `just-bash`, not a VM. Native Three.js project tools require the packaged Docker runtime; a standalone HTTPS WebUI can still display stored JSON scenes. The bot uses Pi's system prompt builder. On native it replaces the host documentation paths and lists only readable skills. The bot renders `instructions/APPEND_SYSTEM.md` and appends it as an addendum; it does not replace Pi's default instructions. This file must contain exactly one `{{SOUL_SECTION}}` placeholder for `instructions/SOUL.md`. The Durable integration reuses the prompt builder shipped with the pinned Pi Coding Agent package without creating an AgentSession.
+The scripts run from the repository root and load its `.env`; workspace-local `.env` overrides are not loaded. Paths such as `instructions`, `skills`, and `.telegramagent` resolve against the application root. Both coding backends use `/workspace` for the current chat, but store files separately. QEMU is the local default. To run it outside Compose, install the [VM dependencies and guest image](../../docs/gondolin-sandbox.md#image-and-deployment). Native offers restricted file tools, offline `just_bash`, and a separately authorized host `bash`. Native Three.js project tools require the packaged Docker runtime; a standalone HTTPS WebUI can still display stored JSON scenes. The bot uses Pi's system prompt builder. On native it replaces the host documentation paths and lists only readable skills. The bot renders `instructions/APPEND_SYSTEM.md` and appends it as an addendum; it does not replace Pi's default instructions. This file must contain exactly one `{{SOUL_SECTION}}` placeholder for `instructions/SOUL.md`. The Durable integration reuses the prompt builder shipped with the pinned Pi Coding Agent package without creating an AgentSession.
 
-Pi discovers skills from `./skills` and the `pi-url-reader` and `pi-threejs` packages. In [**Skills**](../../docs/webui.md#skills), enable `create-threejs-project` to offer guidance for creating and editing 3D works. On native, Pi can load selected skills from `/skills/<name>/SKILL.md` with `read` or, if only the shell is available, `bash`. Without either tool, the native prompt omits the skill list. Selecting a skill grants no tool permissions. Restart after changing local skills; rebuild the bot image for bundled changes.
+Pi discovers skills from `./skills` and the `pi-url-reader` and `pi-threejs` packages. In [**Skills**](../../docs/webui.md#skills), enable `create-threejs-project` to offer guidance for creating and editing 3D works. On native, Pi can load selected skills from `/skills/<name>/SKILL.md` with `read` or `just_bash`. Without either tool, the native prompt omits the skill list. Selecting a skill grants no tool permissions. Restart after changing local skills; rebuild the bot image for bundled changes.
 
 For development:
 
@@ -80,7 +80,7 @@ For development:
 npm run dev --workspace @narumitw/sumire -- --verbose
 ```
 
-To use the `otter-manage-expenses` skill, select `BOT_VM_BACKEND=qemu` and set `OTTER_TOKEN` through the ignored `.env` or another deployment secret mechanism.
+To use the `otter-manage-expenses` skill, allow `bash` and set `OTTER_TOKEN` through the ignored `.env` or another deployment secret mechanism.
 The upstream skill runs the bundled `otter` CLI through Pi's shell tool, so enable `bash` only if you trust every active chat to use the configured account.
 Do not commit the token.
 
@@ -100,7 +100,7 @@ Each control is bound to a live request, chat, and status-message ID. Completion
 
 ## Direct shell command
 
-With `BOT_VM_BACKEND=native`, `/bash <command>` requires both `native_bash` in **Tool permissions** and an enabled, unpaused `/bash` under **Slash commands**. Disabling `/bash` does not revoke Pi's shell permission. With both enabled, users in **every active chat** can read and write that chat's workspace directly, without Pi or model credentials. Group members share the same files. The QEMU `bash` permission does not enable this command.
+With `BOT_VM_BACKEND=native`, `/bash <command>` requires `bash` in **Tool permissions** and an enabled, unpaused `/bash` under **Slash commands**. **This runs commands as the bot user for anyone in any active chat, without Pi or model credentials.** The command is selected by default. Turn it off before granting `bash` if only Pi should run host commands. Neither `just_bash` nor QEMU `bash` enables this command.
 
 ```text
 /bash printf 'hello' > greeting.txt
@@ -109,9 +109,9 @@ With `BOT_VM_BACKEND=native`, `/bash <command>` requires both `native_bash` in *
 
 Send the script as a text message. In a group, you can use `/bash@YourBot ls`. A bare `/bash` shows usage; it never runs the message you replied to. Forwarded commands are ignored.
 
-Each command uses a fresh [offline just-bash worker](../../docs/gondolin-sandbox.md#vm-backend) with a 30-second limit, including queue time. The command shares Pi's persistent `/workspace` for this chat but does not mount Pi skills. The shell has no network, host programs or host credentials. If enabled, use `/cancel` or `/reset` to stop running commands in this chat. Neither undoes file changes.
+The command uses the same [host Bash environment](../../docs/gondolin-sandbox.md#native-files-and-permissions) as Pi’s `bash`, with a 30-second limit including queue time. It starts in this chat’s persistent directory. Use relative paths, not the virtual `/workspace` or `/skills` paths. The working directory is not a sandbox: commands can access other chats’ files, the network and configured GitHub and Otter credentials. Use `/cancel` or `/reset` to stop running commands if enabled. Neither undoes file changes.
 
-Telegram receives stdout followed by stderr as literal text. The reply includes the exit code on failure or empty output. If the reply exceeds 1,000 characters, the bot marks the omission and returns the end of the output. Redirect large results to a workspace file to keep them. The bot never publishes shell output to Morsel.
+Telegram receives combined stdout and stderr as literal text. The reply includes the exit code on failure or empty output. If the reply exceeds 1,000 characters, the bot marks the omission and returns the end of the output. Redirect large results to a workspace file to keep them. The bot never publishes shell output to Morsel.
 
 ## Article command
 
@@ -231,7 +231,7 @@ Use **Secrets & variables** in the WebUI to manage `FIRECRAWL_API_KEY`, `MORSEL_
 
 The required `BOT_ADMIN_ID` configures the WebUI at `http://localhost:17465`, even without `SUMIRE_ORIGIN` or model credentials. Send `/admin` in a private chat and open the setup URL on the computer that runs Sumire. Use `SUMIRE_ORIGIN` for remote HTTPS access. Pi owns credential discovery, precedence, and refresh. Sumire neither overrides nor removes process environment values: credentials or provider environment settings independently consumed by Pi remain Pi's responsibility. Pi's stored OAuth credentials take priority over ambient API keys, and refresh failure does not silently fall back to a key.
 
-The bounded public URL loader and structured progress tool are bundled capabilities; policy must approve their use. The `read`, `bash`, `edit`, and `write` coding tools and the progress/URL tools use one **Tool permissions** list for all approved, unpaused chats. Set the required `BOT_ADMIN_ID=<Telegram user ID>` in the ignored root `.env`, then restart the bot (`docker compose up -d --build sumire` for Compose). New SQLite databases deny all chats until an administrator approves them in **Chats** or confirms a `/allow` request. Enabling a group lets anyone who can address the bot there use the shared capabilities available in groups. In an allowed chat, `/id` then reports `is_admin`, and Pi receives a per-message sender role based on Telegram's `from.id`, not the chat ID or user-supplied text. Anonymous group messages are not treated as admin. This is identity context, **not** an access-control boundary: the database policy controls chat admission and tool access. Role text in the prompt cannot authorize actions. Allow `bash` only if all active chats are trusted. Morsel is enabled when `MORSEL_API_KEY` is configured and is required for `/f` article publication and general replies over 1,000 characters; `/t` market-data replies never require or use Morsel.
+The bounded public URL loader and structured progress tool are bundled capabilities; policy must approve their use. The coding tools and the progress/URL tools use one **Tool permissions** list for all approved, unpaused chats. Set the required `BOT_ADMIN_ID=<Telegram user ID>` in the ignored root `.env`, then restart the bot (`docker compose up -d --build sumire` for Compose). New SQLite databases deny all chats until an administrator approves them in **Chats** or confirms a `/allow` request. Enabling a group lets anyone who can address the bot there use the shared capabilities available in groups. In an allowed chat, `/id` then reports `is_admin`, and Pi receives a per-message sender role based on Telegram's `from.id`, not the chat ID or user-supplied text. Anonymous group messages are not treated as admin. This is identity context, **not** an access-control boundary: the database policy controls chat admission and tool access. Role text in the prompt cannot authorize actions. Allow `bash` only if all active chats are trusted. Morsel is enabled when `MORSEL_API_KEY` is configured and is required for `/f` article publication and general replies over 1,000 characters; `/t` market-data replies never require or use Morsel.
 
 After input preparation, the bot sends a `處理中…` reply before submitting to Pi. The `/f` URL preload creates its status before fetching and reuses it for the model turn. Pi activity appears in a native footer with the tool name in literal code and no arguments. Activity edits are limited to one every two seconds and retain the latest state.
 
@@ -245,9 +245,9 @@ After input preparation, the bot sends a `處理中…` reply before submitting 
 
 Input validation, downloads, and transcription happen before the model pending reply. Article-source loading has its own early status.
 
-With `BOT_VM_BACKEND=native`, direct and CodeMode calls to `read`, `write`, `edit`, and `bash` use the same virtual paths. Only the current chat’s `/workspace` persists across calls and restarts. Enabled skills are read-only under `/skills/<name>`. Existing projects and attachments stay in `.telegramagent/sessions/<chat-id>/native-workspace`. Open them with relative paths or `/workspace/...`, not the old absolute host paths in conversation history.
+With `BOT_VM_BACKEND=native`, direct and CodeMode calls to `read`, `write`, `edit`, and `just_bash` use the same virtual paths. Only the current chat’s `/workspace` persists across calls and restarts. Enabled skills are read-only under `/skills/<name>`. Existing projects and attachments stay in `.telegramagent/sessions/<chat-id>/native-workspace`. Open them with relative paths or `/workspace/...`, not the old absolute host paths in conversation history.
 
-Grant `native_read`, `native_write`, `native_edit`, and `native_bash` separately. All four start off. Disabling `native_write` does not make the workspace read-only: `native_edit` reads and modifies files, and `native_bash` can read and write them without any file tool permissions. Use native only for trusted chats. [QEMU provides VM isolation](../../docs/gondolin-sandbox.md#vm-backend); neither backend restricts MCP or other host tools.
+On native, grant `read`, `write`, `edit`, `just_bash`, and `bash` separately. All five start off. `edit` can read and modify files. Offline `just_bash` can read and write workspace files without any file tool permissions. Pi’s `bash` and [Telegram `/bash`](#direct-shell-command) run on the host without these restrictions. [Review the backend-specific grants before upgrading or switching](../../docs/gondolin-sandbox.md#vm-backend).
 
 The repository vendors the reviewed `otter-manage-expenses` skill from [narumiruna/otter](https://github.com/narumiruna/otter) and installs `@narumitw/otter-cli` as a pinned runtime dependency. The production image adds its npm binary directory to `PATH`; Compose passes `OTTER_TOKEN` from the ignored root `.env` without copying it into the image.
 
@@ -279,7 +279,7 @@ The per-script host deadline is fixed at 3,660 seconds, leaving room for a full 
 
 Pi's existing bounds remain in place: a 256 MB VM heap, output truncation with a default 10,000 estimated tokens and full text saved to a temporary file, and a hard output ceiling of 16,777,216 characters of text plus base64 data or 100,000 output calls. Scripts may change the token truncation budget through Pi's options but not bypass its hard ceilings. Sumire does not create another VM or agent loop.
 
-`update_progress` and `read_image` are model-only tools: Pi calls them directly, never from a script. Direct progress snapshots remain reconstructable across compaction, restart, and reply-tree navigation; direct image reads keep their image blocks. Native `read` returns text or a prepared image block. Use `image(await tools.read({ path }))` to show a file image in a script. `read_url_content` keeps its existing result contract and URL defenses; it returns JSON text, so scripts can use `JSON.parse(await tools.read_url_content({ url }))`. Native `bash` returns a structured result; `edit` and `write` return text.
+`update_progress` and `read_image` are model-only tools: Pi calls them directly, never from a script. Direct progress snapshots remain reconstructable across compaction, restart, and reply-tree navigation; direct image reads keep their image blocks. Native `read` returns text or a prepared image block. Use `image(await tools.read({ path }))` to show a file image in a script. `read_url_content` keeps its existing result contract and URL defenses; it returns JSON text, so scripts can use `JSON.parse(await tools.read_url_content({ url }))`. Both `bash` and `just_bash` return structured results; `edit` and `write` return text.
 
 Codemode does not grant new permissions or make `bash` safe for untrusted users. The applied policy must allow the chat and each callable tool at execution, even for a saved reference; validation and durable task ownership remain unchanged. Nested URL loads still reject credentials, local/private/link-local/metadata targets and unsafe redirects, with their existing byte, time and output limits. Tool output and fetched content remain untrusted data, not authorization.
 
@@ -730,7 +730,7 @@ docker compose up -d --build
 
 See [Troubleshooting Sumire](../../TROUBLESHOOTING.md) to check Docker logs and Logfire traces. To stop the service, run `docker compose down`.
 
-The image includes Git, GitHub CLI (`gh`), OpenSSH client tools (`ssh`, `ssh-keygen`), and CA certificates for HTTPS cloning. The build checks these tools offline as the non-root bot user. Configure GitHub.com authentication through **Secrets & variables → Secrets → Connect GitHub**, using a deployment-owned OAuth App with Device Flow enabled. Its public Client ID is stored through the WebUI, not an environment variable. The verified account is saved only after explicit confirmation; expiring tokens refresh before QEMU shell execution. Manual `GH_TOKEN` PAT controls remain available, and credential changes take effect after application without restart. See [GitHub CLI setup and trust limits](../../docs/runtime-config.md#github-cli-authentication). The coding VM does not use SSH credentials. Native `just-bash` cannot run the installed GitHub CLI and receives no GitHub credential. When QEMU `bash` is allowed, every active chat can use the configured GitHub account over HTTPS. Review all chat approvals before enabling it.
+The image includes Git, GitHub CLI (`gh`), OpenSSH client tools (`ssh`, `ssh-keygen`), and CA certificates for HTTPS cloning. The build checks these tools offline as the non-root bot user. Configure GitHub.com authentication through **Secrets & variables → Secrets → Connect GitHub**, using a deployment-owned OAuth App with Device Flow enabled. Its public Client ID is stored through the WebUI, not an environment variable. The verified account is saved only after explicit confirmation; expiring tokens refresh before authorized `bash` execution. Manual `GH_TOKEN` PAT controls remain available, and credential changes take effect after application without restart. See [GitHub CLI setup and trust limits](../../docs/runtime-config.md#github-cli-authentication). The coding VM does not use SSH credentials. Native `just_bash` cannot run `gh` and receives no GitHub credential. QEMU `bash` uses a scoped placeholder; native `bash` and `/bash` receive the actual token. Review all chat approvals before enabling it.
 
 The image builds the local URL tool and URL content workspace packages, includes the AnyDoc Linux native adapter, and installs Playwright Chromium with its runtime dependencies. Docker Compose mounts the bot's working directory at `/workdir` and persists service state separately. Do not use `docker compose down -v`: it removes named volumes, including bot state. See [native upgrades and rollback](../../docs/gondolin-sandbox.md#native-upgrades-and-rollback) and [QEMU workspace storage](../../docs/gondolin-sandbox.md#boundary-and-lifecycle) before changing images.
 
@@ -788,8 +788,8 @@ replies. Legacy Telegram recipient lists migrate to empty GitHub allowlists unde
 Keep `.telegramagent/github/` on persistent storage for per-account checkpoints, dedicated Pi
 Durable transcripts, and reply recovery. The channel exposes no shell, file, MCP, or publication
 tools. It does not mark notifications read. See [setup, privacy, supported sources, and limits](../../packages/github-notifications/README.md).
-No new host environment variables are required. If QEMU `bash` is allowed, every active chat can
-use the shared GitHub account through the Gondolin credential proxy.
+No new host environment variables are required. If `bash` is allowed, every active chat can
+use the shared GitHub account. Only QEMU uses the Gondolin credential proxy.
 
 ### Yahoo session-aware quote details
 

@@ -152,13 +152,13 @@ The administrator API uses `GET /api/telegram/transport` and `PUT /api/telegram/
 
 Open **Slash commands** next to **Telegram**. The settings apply to all chats. New installations and policies without command settings start with all ten commands selected and the pause off. Selection does not grant chat access or tool permissions.
 
-1. Use the switches in **Common tasks**, **Basic information**, **Conversation management**, and **Access and administration**. Counts show selections, not how many commands a particular user can run. You can clear every selection.
+1. Use the switches in **Common tasks**, **Basic information**, **Conversation management**, and **Access and administration**. Counts show selections, not how many commands a particular user can run. The `/bash` preview checks `vmBackend` and the built-in `bash` tool from `GET /api/inventory` against the draft permissions. You can clear every selection.
 2. To stop commands temporarily, turn on **Pause all commands**. This locks the individual switches without changing them. Turn the pause off to restore the previous selection, subject to current permissions.
 3. Select **Review and save changes**. Check the effects of disabling commands and any drafts on other pages. Confirm **Save changes**. Applying the policy cancels active work. Wait for **Settings saved and applied**. To abandon an unsaved draft, use **Discard settings changes**.
 
 | Command | Additional rules |
 | --- | --- |
-| `/bash` | Requires the native backend and `native_bash` in **Tool permissions**. Turning off the command leaves Pi's tool grant intact. |
+| `/bash` | Runs commands on the bot host without Pi. Requires native and `bash` in **Tool permissions**, not `just_bash`. Turning off the command leaves Pi’s `bash` grant intact. |
 | `/f`, `/t` | Article source and publication restrictions and market-data delivery rules still apply. The `/f` switch also covers media captions. |
 | `/start`, `/help`, `/id` | Welcome and help messages omit disabled commands and their examples. |
 | `/cancel`, `/reset` | Disabling text commands does not remove **Abort streaming**. Only the initiator or administrator can use it in an allowed chat. |
@@ -168,7 +168,7 @@ Other commands require an approved, unpaused chat and the current applied policy
 
 The bot refreshes the default and administrator-private menus at startup and after successful application. Telegram can cache old menus. A failure in one menu does not undo the policy or stop the other update. Verify enforcement first. Retry a failed application with **Retry application**. For a menu-only failure, the next successful application or restart retries both menus.
 
-**Rollback:** Before upgrading, [back up the stopped service](#backup-and-recovery) and record its version. Older versions can reject the new policy field and cannot enforce these restrictions. Do not open an updated database with an older image. Test a matching version and backup in isolation and reconcile later grants, passkeys and `native_bash` changes. If restrictions cannot be preserved, keep Telegram intake stopped and fix the newer version.
+**Rollback:** Before upgrading, [back up the stopped service](#backup-and-recovery) and record its version. Older versions can reject the new policy field and cannot enforce these restrictions. Do not open an updated database with an older image. Test a matching version and backup in isolation and reconcile later grants, passkeys and shell permission changes. If restrictions cannot be preserved, keep Telegram intake stopped and fix the newer version.
 
 ## First-start import
 
@@ -379,7 +379,7 @@ Before upgrading, [stop writes and back up project state](#project-recovery). Re
    - Local native: set `BOT_VM_BACKEND=native`, then run `docker compose --profile three-native up -d --build --wait`.
    - GitHub Actions defaults to native and selects profiles automatically. If you also serve standalone projects, recreate the display service with the matching image. Older display images do not recognize canvas-only releases.
 3. In **Tool permissions → Three.js scenes**, grant `threejs_open_canvas`, `threejs_build_project` and `threejs_unpublish_scene` only if every approved user may publish immediately. This includes files in `public/` even if the project never requests them. Article runs, schedules and CodeMode cannot invoke these tools.
-4. In [**Skills**](#skills), select `create-threejs-project` for on-demand creation and editing guidance. To let Pi load instructions without shell access, grant `read` on QEMU or `native_read` on native. Do not enable `native_bash` just to read a skill: it also permits workspace writes. Grant native access only to [trusted chats](#trust-boundary). Use **Review and save changes** and confirm **Save changes**. The skill neither grants nor revokes publication rights.
+4. In [**Skills**](#skills), select `create-threejs-project` for on-demand creation and editing guidance. To let Pi load instructions without shell access, grant `read` on either backend. Do not enable a shell just to read a skill: it also permits workspace writes. Grant native access only to [trusted chats](#trust-boundary). Use **Review and save changes** and confirm **Save changes**. The skill neither grants nor revokes publication rights.
 
 **Optional project reads:** Enable `threejs_read_project` separately in **Tool permissions → Three.js scenes**. It is off by default. Only the creator in the original chat and topic can read a project on a public canvas through this tool. A pasted URL does not select a project. Reads do not require a publication grant or grant workspace access.
 
@@ -436,7 +436,7 @@ Adjacent structured save/application records for the same revision and save targ
 - First registration adds newly loaded names to the shared list, up to 512 names. It does not grant chat or tool access. A persistent first-seen registry prevents restart from restoring manual removals. Names beyond capacity are retried on the next startup after space is available.
 - Pi discovers root `skills/` and the bundled `load-public-url` and [`create-threejs-project`](../packages/pi-threejs/README.md) skills at startup. Restart after editing host files. For bundled changes, rebuild and recreate the bot container. Names outside the policy’s 1–256-character limit are skipped with a startup diagnostic; other skills and administration startup remain available. The WebUI does not install, edit, or delete skill files.
 - If a saved or draft selection references a skill that is no longer loaded, the name remains visible but the skill is not added to prompts. Disable it to remove the reference.
-- Both [coding backends](gondolin-sandbox.md#vm-backend) expose only enabled, loaded skills under `/skills/<name>`, including `SKILL.md` and its reference files. These files are read-only. Native lists skills in the prompt only if `native_read` or `native_bash` is allowed. Enabling a skill does not grant tool access. Disabling it does not erase previous content from conversation history. Tool and MCP permissions remain separate. Install only trusted skills.
+- Both [coding backends](gondolin-sandbox.md#vm-backend) mount only enabled, loaded skills under `/skills/<name>`, including `SKILL.md` and its reference files. The mounts are read-only. Native host `bash` is not restricted to these mounts. Native lists skills in the prompt only if `read` or `just_bash` is allowed. Enabling a skill does not grant tool access. Disabling it does not erase previous content from conversation history. Tool and MCP permissions remain separate. Install only trusted skills.
 
 ## Tool permissions
 
@@ -493,9 +493,9 @@ Removing credentials or endpoint configuration requires replacing dependent mode
 
 Provision the host-only `ENCRYPTION_KEY` before entering credentials. Missing/wrong keys lock secret operations, not administrator login or variable management. Saving and applying a value changes the next operation without restarting the bot; application cancels active model work and replaces old MCP connections. A committed write with failed application remains saved: retry application, not the secret submission. Unknown network outcomes require explicit safe metadata reload before another replacement.
 
-For GitHub CLI authentication, open **Manage GitHub connection** on Secrets, or **Manage GitHub connection** on GitHub mentions, then use **Connect GitHub** in the shared panel. This is one credential store and one active flow, not mentions-only credentials. Configure the deployment-owned OAuth App's public Client ID, consent to `repo`/`read:org`, authorize the device code at GitHub, then explicitly save the verified account. Expiring tokens refresh before authorized QEMU shell calls. The encrypted refresh companion is server-owned and is not exposed by generic secret or MCP controls. The existing manual `GH_TOKEN` PAT controls remain available.
+For GitHub CLI authentication, open **Manage GitHub connection** on Secrets, or **Manage GitHub connection** on GitHub mentions, then use **Connect GitHub** in the shared panel. This is one credential store and one active flow, not mentions-only credentials. Configure the deployment-owned OAuth App's public Client ID, consent to `repo`/`read:org`, authorize the device code at GitHub, then explicitly save the verified account. Expiring tokens refresh before authorized `bash` calls. The encrypted refresh companion is server-owned and is not exposed by generic secret or MCP controls. The existing manual `GH_TOKEN` PAT controls remain available.
 
-A saved account and current application status are separate. Recover lost replies with **Reload GitHub status**; retry only application after a committed failure. Disconnect/reset explicitly removes both credential entries, including orphan/collision data, but does not revoke GitHub authorization. If QEMU `bash` is enabled, every active chat can use the shared GitHub account. Native `just-bash` does not receive the token. Connection does not grant access or prove repository entitlement. See [setup, refresh, recovery, and trust limits](runtime-config.md#github-cli-authentication).
+A saved account and current application status are separate. Recover lost replies with **Reload GitHub status**; retry only application after a committed failure. Disconnect/reset explicitly removes both credential entries, including orphan/collision data, but does not revoke GitHub authorization. If `bash` is enabled, every active chat can use the shared GitHub account. Only QEMU uses a scoped placeholder. Native `bash` and `/bash` receive the token; `just_bash` does not. Connection does not grant access or prove repository entitlement. See [setup, refresh, recovery, and trust limits](runtime-config.md#github-cli-authentication).
 
 Runtime secret storage was introduced in v4 and GitHub mention author settings in v5. The current admin database uses [schema v6](#upgrade-to-admin-schema-v6). See [runtime configuration setup, migration, backup, recovery, verification, and deployment handoff](runtime-config.md). Back up the master key separately from state. Same-user tool access is not isolated.
 
@@ -507,7 +507,7 @@ The allowlist checks the **author of the mention**, not a Telegram recipient or 
 
 Use **Manage GH_TOKEN** to configure the shared encrypted secret. The token must permit Notifications API reads and comment writes in the relevant repositories. Select an allowed bot model with an authenticated provider in **Providers & models** before use. Configured state does not prove upstream acceptance.
 
-Edits use normal validation, review, audit, revision/application, and conflict recovery. Concurrent allowlist drafts are not combined automatically. Removing an author blocks pending and future delivery while access is denied; it does not delete existing GitHub comments or transcripts. Allowing QEMU `bash` gives all active chats separate access to the shared account.
+Edits use normal validation, review, audit, revision/application, and conflict recovery. Concurrent allowlist drafts are not combined automatically. Removing an author blocks pending and future delivery while access is denied; it does not delete existing GitHub comments or transcripts. Allowing `bash` gives all active chats separate access to the shared account.
 
 Schema v5 clears legacy Telegram recipient IDs instead of interpreting them as GitHub usernames. Review and apply the new GitHub allowlist after migration. No host environment or GitHub Actions configuration is added. See [setup, supported sources, recovery, and trust limits](runtime-config.md#github-mention-replies).
 
@@ -533,15 +533,16 @@ MCP may depend on private Docker endpoints. Existing MCP HTTP protections remain
 
 ## Trust boundary
 
-Pi calls `read`, `write`, `edit`, and `bash` on both [coding backends](gondolin-sandbox.md#vm-backend). QEMU runs these tools in disposable VMs with per-chat mounts and scoped shell credential placeholders. Native restricts file access in the application, **not in a VM**. Use it only for trusted chats.
+Pi calls `read`, `write`, `edit`, and `bash` on both [coding backends](gondolin-sandbox.md#vm-backend). QEMU runs these tools in disposable VMs with per-chat mounts and scoped shell credential placeholders. Native provides no VM isolation and has a separate offline `just_bash` tool. Use it only for trusted chats.
 
-In **Tool permissions**, the four native permissions start off. Each one applies to all active chats, including calls through CodeMode.
+In **Tool permissions**, the five native permissions start off. [Coding grants are separate for each backend](gondolin-sandbox.md#native-upgrades-and-rollback). Each grant applies to all active chats, including calls through CodeMode.
 
-- `native_read` permits reads from the current chat’s `/workspace` and enabled skills under `/skills/<name>`.
-- `native_write` permits writes in the workspace. `native_edit` independently permits reading and modifying existing workspace files.
-- `native_bash` enables offline `just-bash` for Pi. **If the [direct Telegram `/bash` command](../apps/bot/README.md#direct-shell-command) is also enabled and not paused, anyone in an active chat can read and write that chat’s workspace without Pi, even if all three file tools are off.** Only the Pi shell mounts enabled skills, and those files are read-only.
+- `read` permits reads from the current chat’s `/workspace` and enabled skills under `/skills/<name>`.
+- `write` permits writes in the workspace. `edit` independently permits reading and modifying existing workspace files.
+- `just_bash` runs offline. It can read enabled skills and read and write the workspace even if all three file tools are off.
+- **`bash` runs unrestricted host commands as the bot user.** It can access other chats’ files, the network and configured GitHub and Otter credentials. If the [direct Telegram `/bash` command](../apps/bot/README.md#direct-shell-command) is enabled and not paused (the default), anyone in an active chat can also run host commands without Pi. Disable `/bash` before granting `bash` if you want Pi-only access.
 
-[Existing native files stay in place](gondolin-sandbox.md#native-upgrades-and-rollback). Use relative paths or `/workspace/...`; old absolute host paths in history no longer work.
+[Existing native files stay in place](gondolin-sandbox.md#native-upgrades-and-rollback). Use relative paths across tools. Only restricted tools use the virtual `/workspace` and `/skills` paths on native.
 
 Neither backend restricts MCP or other host capabilities. An MCP working directory and explicit environment do not restrict access to files readable by the bot user. Sumire does not inject stored model provider credentials into tool or MCP environments, but trusted host processes can still access same-user state. Do not grant unrestricted host capabilities to untrusted chats.
 

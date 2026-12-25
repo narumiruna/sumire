@@ -140,6 +140,52 @@ it("remembers approval-only tools without changing policy or enabling them later
   }
 })
 
+it.each(["qemu", "native"] as const)(
+  "migrates native grants without promoting either shell when starting on %s",
+  async (first) => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "sumire-coding-tools-"))
+    const file = path.join(directory, "admin.sqlite")
+    let store = new AdminStore(file, 42)
+    try {
+      const policy = store.snapshot().policy
+      policy.privateUsers = [42]
+      policy.tools = ["codemode", "bash", "write", "native_read", "native_edit", "native_bash"]
+      store.registerTools([...policy.tools, "native_write", "read", "edit"], false)
+      const saved = store.save(policy, 1, "42")
+      store.applied(saved.revision, true)
+      const select = (backend: "native" | "qemu") => {
+        const names = store.selectCodingBackend(backend)
+        store.registerTools(names, backend === "qemu")
+        return store.snapshot().policy.tools
+      }
+      const guest = ["codemode", "bash", "write"]
+      const native = ["codemode", "read", "edit", "just_bash"]
+      expect(select(first)).toEqual(first === "qemu" ? guest : native)
+      expect(select("native")).toEqual(native)
+      expect(store.allowsTool(42, "bash")).toBe(false)
+      expect(store.allowsTool(42, "just_bash")).toBe(true)
+      const migrated = store.snapshot()
+      expect(migrated.epoch).toBe(saved.epoch)
+      store.close()
+      store = new AdminStore(file, 42)
+      expect(select("native")).toEqual(native)
+      expect(store.snapshot()).toEqual(migrated)
+      const edited = store.save(
+        { ...policy, tools: ["codemode", "bash", "read"] },
+        migrated.revision,
+        "42",
+      )
+      store.applied(edited.revision, true)
+      expect(select("qemu")).toEqual(guest)
+      expect(store.snapshot().revision).toBeGreaterThan(edited.revision)
+      expect(select("native")).toEqual(["codemode", "bash", "read"])
+    } finally {
+      store.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  },
+)
+
 const oldCanvasTools = ["open_three_canvas", "build_three_project", "unpublish_three_scene"]
 const canvasTools = ["threejs_open_canvas", "threejs_build_project", "threejs_unpublish_scene"]
 

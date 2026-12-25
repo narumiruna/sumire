@@ -2,19 +2,22 @@ import path from "node:path"
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context"
 import type { ToolRegistration } from "@earendil-works/pi-durable"
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env"
+import { createBashTool } from "@earendil-works/pi-durable/tools"
+import type { ShellPolicy } from "../admin/shell.js"
 import type { Settings } from "../config/settings.js"
 import type { SaveChatAttachment } from "./durable/chat-attachments.js"
-import { adaptTool, nativeCodingTools } from "./durable/tools.js"
+import { adaptTool, restrictedCodingTools } from "./durable/tools.js"
+import { withHostBash } from "./host-bash.js"
 import { RestrictedExecutionEnv } from "./just-bash.js"
 import { createMountSpec } from "./restricted-filesystem.js"
 
-export type CodingExecutionFactory = (options: {
-  chatId: number
-  skills: { name: string; filePath: string }[]
-  authorize(name: string): void
-  shellEnvironment(signal?: AbortSignal): Promise<NodeJS.ProcessEnv>
-  authorizeShell(): (environment: NodeJS.ProcessEnv) => void
-}) => Promise<{
+export type CodingExecutionFactory = (
+  options: ShellPolicy & {
+    chatId: number
+    skills: { name: string; filePath: string }[]
+    authorize(name: string): void
+  },
+) => Promise<{
   cwd: string
   tools: ToolRegistration[]
   env?: () => ExecutionEnv
@@ -27,7 +30,7 @@ export function codingWorkspace(settings: Settings, chatId: number) {
   return path.join(settings.botSessionLogDir, String(chatId), name)
 }
 
-export async function createNativeShell(
+export async function createNativeWorkspace(
   settings: Settings,
   chatId: number,
   authorize: (name: string) => void,
@@ -43,11 +46,23 @@ export async function createCodingExecutionFactory(
   settings: Settings,
 ): Promise<CodingExecutionFactory> {
   if (settings.vmBackend === "native") {
-    return async ({ chatId, authorize, skills }) => {
-      const env = await createNativeShell(settings, chatId, authorize, skills)
+    return async ({ chatId, authorize, skills, ...policy }) => {
+      const env = await createNativeWorkspace(settings, chatId, authorize, skills)
+      const bash = createBashTool()
+      // Never install the host environment on the Harness: only Pi's bash gets it.
+      const hostBash: typeof bash = {
+        ...bash,
+        replay: "unsafe",
+        description: `${bash.description} Runs on the bot host without a sandbox. Use relative paths for this chat's files; /workspace and /skills are virtual paths, not host mounts.`,
+        execute(args, api, context) {
+          return withHostBash(env, policy, context, (host, scoped) =>
+            bash.execute(args, { ...api, env: host }, scoped),
+          )
+        },
+      }
       return {
         cwd: env.cwd,
-        tools: await nativeCodingTools(),
+        tools: [...(await restrictedCodingTools()), hostBash],
         env: () => env,
         close: () => env.cleanup(context),
         saveAttachment: (filename, bytes, signal) => env.saveAttachment(filename, bytes, signal),

@@ -22,7 +22,7 @@ import { createDurableInspector } from "../admin/durable-inspector.js"
 import type { GitHubAuth } from "../admin/github-auth.js"
 import type { McpAdmin } from "../admin/mcp.js"
 import { chatModelRuntime, selectChatModel } from "../admin/providers.js"
-import { adminShellEnvironment } from "../admin/shell.js"
+import { createShellPolicy } from "../admin/shell.js"
 import type { AdminStore } from "../admin/store.js"
 import type { Settings } from "../config/settings.js"
 import type { Logger } from "../logging.js"
@@ -61,7 +61,7 @@ import { DurableSession } from "./durable/session.js"
 import { BotSessionDoc } from "./durable/state.js"
 import { createReadProjectTool, createThreeProjectTool } from "./durable/three-projects.js"
 import { createOpenCanvasTool, createUnpublishSceneTool } from "./durable/three-scenes.js"
-import { adaptTool, collectTools, isCodemodeCallable, nativeCodingTools } from "./durable/tools.js"
+import { adaptTool, collectTools, isCodemodeCallable } from "./durable/tools.js"
 import {
   createImagegenTools,
   EDIT_IMAGE_TOOL,
@@ -99,6 +99,7 @@ async function isNativeSkill(root: string, { name, filePath }: Skill) {
 
 export interface PiSessionFactory {
   modelRuntime?: ModelRuntime
+  vmBackend?: Settings["vmBackend"]
   toolNames?: string[]
   builtInToolGroups?: Inventory["builtInToolGroups"]
   toolAvailability?(): Promise<Inventory["toolAvailability"]>
@@ -166,17 +167,9 @@ export async function createPiSessionFactory(
     traceLoad: (url, requestedLoader, toolCallId, load) =>
       traceUrlLoad(logger, url, requestedLoader, toolCallId, load),
   })
-  const shellEnvironment = async (signal?: AbortSignal) => {
-    await control.github?.resolveToken(signal)
-    return adminShellEnvironment(process.env, control.runtime)
-  }
-  const coding = await nativeCodingTools()
   const guest = !native && !executionFactory
   const createExecution = executionFactory ?? (await createCodingExecutionFactory(settings))
-  // Policy names describe the privilege. Pi and CodeMode retain the standard tool names.
-  const codingNames = new Set(coding.map((tool) => tool.name))
-  const permission = (name: string) => (native && codingNames.has(name) ? `native_${name}` : name)
-  const codingPermissions = [...codingNames].map(permission)
+  const codingNames = control.store.selectCodingBackend(settings.vmBackend)
   const { projects } = control
   const attachments = new ChatAttachmentIndex(settings.botSessionLogDir)
   const morselPublisher = createMorselPublisher(settings, control.runtime)
@@ -196,7 +189,7 @@ export async function createPiSessionFactory(
     "three-scenes": threejsToolNames,
   }
   const toolNames = [
-    ...codingPermissions,
+    ...codingNames,
     ...chatAttachmentToolNames,
     ...baseTools.map((tool) => tool.name),
     ...builtInToolGroups.polymarket,
@@ -210,7 +203,7 @@ export async function createPiSessionFactory(
     [
       IMAGEGEN_TOOL,
       EDIT_IMAGE_TOOL,
-      ...(native ? codingPermissions : []),
+      ...(native ? codingNames : []),
       ...chatAttachmentToolNames,
       "read_variable",
       "publish_markdown_to_morsel",
@@ -229,6 +222,7 @@ export async function createPiSessionFactory(
 
   return {
     modelRuntime,
+    vmBackend: settings.vmBackend,
     toolNames,
     builtInToolGroups,
     skills,
@@ -243,23 +237,28 @@ export async function createPiSessionFactory(
             }
           : { available: false, reason: "Telegram image input is disabled." },
         ...(native && {
-          native_read: {
+          read: {
             available: true,
             reason:
               "Reads files in this chat's /workspace and approved read-only skills under /skills without VM isolation.",
           },
-          native_write: {
+          write: {
             available: true,
             reason: "Creates or overwrites files in this chat's /workspace without VM isolation.",
           },
-          native_edit: {
+          edit: {
             available: true,
             reason: "Reads and edits files in this chat's /workspace without VM isolation.",
           },
-          native_bash: {
+          just_bash: {
             available: true,
             reason:
-              "Enables offline just-bash for Pi in every active chat. Direct Telegram /bash also requires an enabled, unpaused slash command. Both can read and write the chat's /workspace without VM isolation or separate file permissions. Only Pi can read approved skills under /skills. No network or host programs.",
+              "Runs offline just-bash without VM isolation. Can read and write this chat's /workspace and read enabled /skills without file permissions. No network or host programs. Does not enable Telegram /bash.",
+          },
+          bash: {
+            available: true,
+            reason:
+              "Runs unsandboxed commands as the bot user in every active chat. Can access host files, the network and configured GitHub and Otter credentials. An enabled, unpaused Telegram /bash also grants direct shell access without Pi.",
           },
         }),
         [threeProjectToolName]: {
@@ -322,7 +321,7 @@ export async function createPiSessionFactory(
       const state = control.store.snapshot()
       control.store.assertChat(chatId, state.revision)
       const policy = effectivePolicy(state.policy)
-      const allowsTool = (name: string) => control.store.allowsTool(chatId, permission(name))
+      const allowsTool = (name: string) => control.store.allowsTool(chatId, name)
       const selectedSkills = loadedSkills.filter((skill) => policy.skills.includes(skill.name))
       const assertEpoch = () => {
         if (control.store.snapshot().epoch !== state.epoch)
@@ -385,23 +384,11 @@ export async function createPiSessionFactory(
             logger,
           })
         : []
-      const authorizeShell = () => {
-        authorize("bash")
-        const epoch = control.store.snapshot().epoch
-        return (environment: NodeJS.ProcessEnv) => {
-          authorize("bash")
-          if (control.store.snapshot().epoch !== epoch)
-            throw new Error("Settings changed before shell dispatch")
-          if (environment.GH_TOKEN !== control.runtime?.readSecret("GH_TOKEN"))
-            throw new Error("GitHub credentials changed before shell dispatch")
-        }
-      }
       const execution = await createExecution({
         chatId,
         skills: selectedSkills,
-        shellEnvironment,
         authorize,
-        authorizeShell,
+        ...createShellPolicy(control, authorize),
       })
       const promptTools = execution.tools.filter((tool) => allowsTool(tool.name))
       const promptSkills =
@@ -411,23 +398,41 @@ export async function createPiSessionFactory(
               filePath: `/skills/${skill.name}/SKILL.md`,
             }))
           : selectedSkills
+      const selectedTools = promptTools.map((tool) => tool.name)
+      const readSkills = selectedTools.includes("read")
+      const shellSkills = selectedTools.includes("just_bash")
       const systemPrompt = [
         buildPiSystemPrompt({
           cwd: execution.cwd,
-          selectedTools: promptTools.map((tool) => tool.name),
+          selectedTools,
           toolSnippets: Object.fromEntries(
             promptTools.map((tool) => [tool.name, tool.description]),
           ),
           appendSystemPrompt,
-          // Pi chooses an available reader (read, then bash) or omits the skill list.
-          skills: native ? promptSkills : undefined,
-          // The default docs section points to the Pi installation on the host.
+          // Host bash cannot read the virtual skill paths. Pi recognizes only read and bash.
+          skills: native && readSkills ? promptSkills : undefined,
           sections: native
-            ? { docs: "Pi's host documentation is not available through the coding tools." }
+            ? {
+                docs: "Pi's host documentation is not mounted in the virtual workspace.",
+                ...(!readSkills &&
+                  shellSkills && {
+                    skills: formatSkillsForPrompt(promptSkills, "indirect").trim(),
+                  }),
+              }
             : undefined,
         }),
         native
-          ? "Native coding tools run without VM isolation. Use relative paths or /workspace/... for this chat's persistent files. Approved skills are read-only under /skills. Host paths from earlier history are not available. MCP and other host services are separate from these coding tools."
+          ? [
+              "Native coding tools run without VM isolation. Use relative paths for this chat's persistent files. Restricted tools use virtual /workspace and read-only /skills paths. MCP and other host services are separate.",
+              !readSkills && shellSkills
+                ? "Use just_bash to load enabled skills under /skills."
+                : "",
+              selectedTools.includes("bash")
+                ? "bash runs on the bot host in the same directory, not in the virtual filesystem. Use relative paths, not /workspace or /skills. Prefer restricted tools when possible."
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" ")
           : formatSkillsForPrompt(promptSkills),
         guest
           ? "Coding tools run in disposable Gondolin Linux VMs, not on the bot host. Only this chat's /workspace persists between calls. Skills are read-only under /skills. Host paths from earlier history are not available; no shared host workdir is mounted. Network destinations are allowlisted. MCP and other named capabilities remain separate trusted host services; they are not sandboxed by this VM."
@@ -487,13 +492,16 @@ export async function createPiSessionFactory(
       const generations = () => ({ ...currentGenerations })
       const guardedTool = (tool: import("@earendil-works/pi-durable").ToolRegistration) =>
         guardDurableTool(tool, currentGenerations[tool.name] as string, generations, authorize)
-      // Invalidate old Native path semantics without discarding unrelated work or replies.
-      const toolGeneration = (name: string, version: string) => [
-        name,
-        native && (codingNames.has(name) || name === "read_chat_attachment")
-          ? `native-fs-v1:${permission(name)}`
-          : `${version}:${name}`,
-      ]
+      // Keep persisted file selections valid, but never resume offline bash as a host command.
+      const toolGeneration = (name: string, version: string) => {
+        if (native) {
+          if (name === "bash") return [name, "host-bash-v1:bash"]
+          if (name === "just_bash" || name === "read_chat_attachment")
+            return [name, `native-fs-v1:${name}`]
+          if (codingNames.includes(name)) return [name, `native-fs-v1:native_${name}`]
+        }
+        return [name, `${version}:${name}`]
+      }
       const updateNativeTools = () => {
         nativeTools.splice(0, nativeTools.length, ...chatBaseTools, ...mcpTools)
         currentGenerations = Object.fromEntries([

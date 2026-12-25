@@ -1,12 +1,13 @@
 import path from "node:path"
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent"
-import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node"
 import { createBashTool } from "@earendil-works/pi-durable/tools"
 import type { GitHubAuth } from "../../src/admin/github-auth.js"
 import { McpAdmin } from "../../src/admin/mcp.js"
 import { RuntimeConfigAdmin } from "../../src/admin/runtime-config.js"
+import type { ShellPolicy } from "../../src/admin/shell.js"
 import type { AdminStore } from "../../src/admin/store.js"
 import { codingToolDefinitions } from "../../src/agent/durable/tools.js"
+import { HostBashEnv } from "../../src/agent/host-bash.js"
 import { createPiSessionFactory } from "../../src/agent/pi-session-factory.js"
 import type { Settings } from "../../src/config/settings.js"
 import type { Logger } from "../../src/logging.js"
@@ -30,37 +31,11 @@ export async function createTestSessionFactory(
   },
 ) {
   // Legacy guest fixtures simulate dispatch locally. Native fixtures use the production backend.
-  const localExecution = async (options: {
-    shellEnvironment(signal?: AbortSignal): Promise<NodeJS.ProcessEnv>
-    authorizeShell(): (environment: NodeJS.ProcessEnv) => void
-  }) => ({
+  const localExecution = async (options: ShellPolicy) => ({
     cwd: settings.botWorkdir,
     // Simulate the credential-aware guest dispatch with a local test shell.
-    tools: await codingToolDefinitions(
-      createBashTool({
-        async prepare(execution, _api, context) {
-          execution.inheritEnv = false
-          const validate = options.authorizeShell()
-          const environment = await options.shellEnvironment(context.abortSignal)
-          context.abortSignal?.throwIfAborted()
-          validate(environment)
-          const fields = Object.fromEntries(
-            Object.entries(environment).filter(
-              (entry): entry is [string, string] => entry[1] !== undefined,
-            ),
-          )
-          // Recheck at spawn, after NodeExecutionEnv's asynchronous cwd checks.
-          execution.env = new Proxy(fields, {
-            ownKeys(target) {
-              context.abortSignal?.throwIfAborted()
-              validate(target)
-              return Reflect.ownKeys(target)
-            },
-          })
-        },
-      }),
-    ),
-    env: () => new NodeExecutionEnv({ cwd: settings.botWorkdir }),
+    tools: await codingToolDefinitions(createBashTool()),
+    env: () => new HostBashEnv(settings.botWorkdir, options),
     close: async () => {},
   })
   const executionFactory = settings.vmBackend === "native" ? undefined : localExecution

@@ -140,6 +140,7 @@ it("preserves observed metadata across repeated actual administration startup", 
         ]
         expect(store.snapshot().policy.tools).not.toContain("threejs_read_project")
         expect(inventory).toMatchObject({
+          vmBackend: fixture.settings.vmBackend,
           skills: factory.skills,
           builtInTools: expect.arrayContaining([...publicPolymarketToolNames, ...canvasTools]),
           builtInToolGroups: {

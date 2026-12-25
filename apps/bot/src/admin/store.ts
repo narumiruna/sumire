@@ -68,6 +68,9 @@ export class AdminStore {
       )
       this.db.exec(`
       CREATE TABLE IF NOT EXISTS known_tools (name TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS coding_backend (
+        id INTEGER PRIMARY KEY CHECK(id=1), active TEXT NOT NULL, inactive_tools TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS known_skills (name TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS imports (name TEXT PRIMARY KEY, report TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, applied INTEGER NOT NULL, status TEXT NOT NULL, policy TEXT NOT NULL, epoch INTEGER NOT NULL);
@@ -302,6 +305,52 @@ export class AdminStore {
     this.#policyChange.abort()
     this.#policyChange = new AbortController()
     return this.snapshot()
+  }
+  /** Keep the other backend's grants out of the active policy, especially its same-named bash. */
+  selectCodingBackend(backend: "native" | "qemu") {
+    const shared = ["read", "bash", "edit", "write"]
+    const native = [...shared, "just_bash"]
+    const names = backend === "native" ? native : shared
+    const previous = this.db.prepare("SELECT * FROM coding_backend WHERE id=1").get()
+    if (previous?.active === backend) return names
+
+    this.db.exec("BEGIN IMMEDIATE")
+    try {
+      const { policy, revision } = this.snapshot()
+      // Before the split, unprefixed names always meant QEMU. No legacy grant meant host bash.
+      const legacy = new Map([
+        ["native_read", "read"],
+        ["native_write", "write"],
+        ["native_edit", "edit"],
+        ["native_bash", "just_bash"],
+      ])
+      const saved: string[] = previous
+        ? policySchema.shape.tools.parse(JSON.parse(String(previous.inactive_tools)))
+        : policy.tools.flatMap((name) => legacy.get(name) ?? [])
+      const active = policy.tools.filter((name) => !legacy.has(name))
+      const switching = (previous?.active ?? "qemu") !== backend
+      const inactive = switching ? active.filter((name) => native.includes(name)) : saved
+      this.db
+        .prepare("INSERT OR REPLACE INTO coding_backend VALUES (1,?,?)")
+        .run(backend, JSON.stringify(inactive))
+      if (!previous) {
+        const forget = this.db.prepare("DELETE FROM known_tools WHERE name=?")
+        for (const name of legacy.keys()) forget.run(name)
+      }
+      // Invalidate open admin drafts even if both backends had identical selections.
+      if (switching || active.length !== policy.tools.length) {
+        policy.tools = switching
+          ? [...active.filter((name) => !native.includes(name)), ...saved]
+          : active
+        this.updateRegisteredPolicy(policy)
+        this.audit("system", "tools.coding-backend", revision + 1, "migrated", backend)
+      }
+      this.db.exec("COMMIT")
+      return names
+    } catch (error) {
+      this.db.exec("ROLLBACK")
+      throw error
+    }
   }
   /** Remember tools. Enable first-seen names only when enableNew is true. */
   registerTools(names: readonly string[], enableNew = true) {

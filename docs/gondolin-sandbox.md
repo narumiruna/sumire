@@ -1,19 +1,19 @@
 # Coding tools: QEMU and native execution
 
-Both backends expose `read`, `write`, `edit`, and `bash` to Pi. Direct and CodeMode calls use the same backend and permissions. The bot never switches to native execution when a VM fails.
+Both backends expose `read`, `write`, `edit`, and `bash` to Pi. Native also exposes `just_bash`. Direct and CodeMode calls use the same backend and permissions. The bot never switches to native execution when a VM fails.
 
 ## VM backend
 
 | `BOT_VM_BACKEND` | Execution | WebUI permissions |
 | --- | --- | --- |
 | `qemu` (local default) | Disposable Gondolin VMs | `read`, `write`, `edit`, `bash` |
-| `native` (GitHub Actions deployment default) | Restricted file tools and offline `just-bash` | `native_read`, `native_write`, `native_edit`, `native_bash` (off by default) |
+| `native` (GitHub Actions deployment default) | Restricted file tools, offline `just_bash`, and optional host Bash | `read`, `write`, `edit`, `just_bash`, `bash` (off by default) |
 
 ### Native files and permissions
 
-**Use native only for trusted chats.** The bot enforces file access in the application, not in a VM. Anyone who can address the bot in an active chat can use the shared permissions. Untrusted messages, pages or files can prompt the model to misuse them. Neither this restriction nor CodeMode’s QuickJS sandbox covers MCP servers or other host tools.
+**Use native only for trusted chats.** Host `bash` is not sandboxed. The other four coding tools enforce file access in the application, not in a VM. Anyone who can address the bot in an active chat can use the shared permissions. Untrusted messages, pages or files can prompt the model to misuse them. Neither this restriction nor CodeMode’s QuickJS sandbox covers MCP servers or other host tools.
 
-Native `read`, `write`, `edit`, and `bash` use the same virtual paths, directly and through CodeMode. A failed operation never falls back to unrestricted host files or the system shell.
+Native `read`, `write`, `edit`, and `just_bash` use the following virtual paths, directly and through CodeMode. A failed operation never falls back to the host shell.
 
 | Path seen by Pi | Access and lifetime |
 | --- | --- |
@@ -22,30 +22,32 @@ Native `read`, `write`, `edit`, and `bash` use the same virtual paths, directly 
 | `/skills/<name>` | Only enabled skills from the bot’s configured skill directories and bundled packages. Native ignores the host user’s Pi skills. Each skill’s `SKILL.md` and reference files are read-only. Selecting a skill does not grant tool permissions. |
 | `/tmp` and shell system directories | Temporary virtual storage for one shell call. The host’s `/tmp` is not mounted. |
 
-Grant `native_read`, `native_write`, `native_edit`, and `native_bash` separately. **Disabling `native_write` does not make the workspace read-only.** An edit reads and changes its target. The shell can read and write the workspace without any file tool permissions. Both `native_read` and `native_bash` allow reading enabled skills.
+Grant each tool separately. **Disabling `write` does not make the workspace read-only.** An edit reads and changes its target. `just_bash` can read and write the workspace without file tool permissions. Pi lists enabled skills if `read` or `just_bash` can load them.
 
-On these mounts, use regular files and directories. Native tools reject symbolic links, files with multiple hard links and special files. Pi’s `read` scans files in bounded chunks. Native `read`, `edit` and shell file reads reject files over 20,000,000 bytes. This is not a disk quota.
+On these mounts, use regular files and directories. Restricted tools reject symbolic links, files with multiple hard links and special files. Pi’s `read` scans files in bounded chunks. Native `read`, `edit` and `just_bash` file reads reject files over 20,000,000 bytes. This is not a disk quota.
 
-- `native_bash` runs [just-bash](https://github.com/vercel-labs/just-bash/tree/main/packages/just-bash) in a fresh Node.js worker for each call.
-- [`/bash <command>`](../apps/bot/README.md#direct-shell-command) requires both `native_bash` and an enabled, unpaused `/bash` in [**Slash commands**](webui.md#slash-commands). Turning off the command leaves Pi's shell permission intact. The command runs offline in the chat's `/workspace` without Pi or mounted skills. QEMU never runs this command.
-- The shell has no network, host environment, GitHub or Otter tokens, or host program fallback. Use built-in commands such as `rg`, `sed` and `jq`. To run `git`, `gh`, `otter`, `ffmpeg`, Node.js or Python, switch to QEMU and review the separate `bash` permission.
-- The bot runs up to four shell workers at once. Each call has a 30-second limit including queue time. A shorter `timeout` takes precedence. The worker uses the hardened execution limits and returns stdout followed by stderr when the command finishes. For Pi calls, if the result exceeds 2,000 lines or 50 KiB, the tool returns the tail and saves the full result at `/workspace/.bash-output-<id>.txt`. Use `fullOutputPath` to read it in a later call. Remove these files when no longer needed.
+- `just_bash` runs [just-bash](https://github.com/vercel-labs/just-bash/tree/main/packages/just-bash) in a fresh Node.js worker for each call.
+- `just_bash` has no network, host environment, GitHub or Otter tokens, or host program fallback. Use built-in commands such as `rg`, `sed` and `jq`.
+- **`bash` runs on the bot host as the bot user.** It starts in the same chat directory as `just_bash`. Use relative paths; the host does not mount the virtual `/workspace` and `/skills`. Commands can run installed programs, use the network, and access other chats’ files and bot state. The shell receives an allowlisted environment including configured `GH_TOKEN` and `OTTER_TOKEN` values. This does not protect other secrets accessible to the same user.
+- The bot runs up to four `just_bash` workers at once. Each call has a 30-second limit including queue time. A shorter `timeout` takes precedence. The worker uses the hardened execution limits and returns stdout followed by stderr when the command finishes. For Pi calls, if the result exceeds 2,000 lines or 50 KiB, the tool returns the tail and saves the full result at `/workspace/.bash-output-<id>.txt`. Use `fullOutputPath` to read it in a later call. Remove these files when no longer needed.
+- [`/bash <command>`](../apps/bot/README.md#direct-shell-command) runs **host `bash`**, not `just_bash`. It requires the native `bash` grant and an enabled, unpaused `/bash` in [**Slash commands**](webui.md#slash-commands). The command is selected by default. Turn it off before granting `bash` to restrict shell access to Pi. QEMU never runs this command.
 - The native runtime image omits the Gondolin SDK, QEMU and all guest images. The shared build still compiles the TypeScript packages. [Native Three.js builds and previews](webui.md#enable-project-publishing) run in a separate offline container, not in the bot's shell. The WebUI, webhook and viewing existing JSON scenes do not need that worker.
 
 ### Native upgrades and rollback
 
 1. Before upgrading, [drain work and pending replies, stop the bot and back up its state and workspaces together](webui.md#backup-and-recovery). Keep the previous image. Review existing workspaces for sensitive files and links before reopening access.
-2. Rebuild and recreate the bot as described [below](#switch-or-roll-back). No files move. Projects, attachments and saved output stay in `.telegramagent/sessions/<chat-id>/native-workspace`. The upgrade does not rewrite history or change saved permissions. **Old absolute host paths no longer work.** Open an existing file as `project/index.html` or `/workspace/project/index.html`. QEMU uses a different directory on disk even though it also shows `/workspace`.
-3. In trusted test chats, verify existing files, read-only skills, separate workspaces, session history and pending replies. Stop rollout if one chat can access another’s files, a skill can be changed, or data or replies are missing.
+2. Rebuild and recreate the bot as described [below](#switch-or-roll-back). History and files stay in place. Projects, attachments and saved output remain in `.telegramagent/sessions/<chat-id>/native-workspace`. QEMU uses a different directory on disk.
+3. Review **Tool permissions** and **Slash commands**. Existing `native_read`, `native_write`, and `native_edit` grants become `read`, `write`, and `edit` on native. `native_bash` becomes `just_bash` only. Prior unprefixed grants belong to QEMU. Neither set enables host `bash` or Telegram `/bash`. Review all active chats before granting `bash`.
+4. In a trusted test chat, verify existing files, read-only skill mounts, history and pending replies with host `bash` off. Check that `/bash` is unavailable and `just_bash` returns `/workspace` for `pwd`.
 
-**Before restoring an older image**, disable all four native coding permissions in **Tool permissions** and confirm the change was applied. Older `native_read`, `native_write` and `native_edit` can access host files as the bot user. Do not reopen access with the previous grants. Check workspace contents, history and pending deliveries after rollback. For this filesystem change, restore a consistent backup only if data was damaged; do not overwrite newer files. Switching to QEMU does not restore native data.
+**Rollback:** Do not open an upgraded database with an older image. Restore the matching backup in isolation. Older versions interpret the same names differently. Check grants, workspace contents, history and pending deliveries before resuming intake.
 
 ### Switch or roll back
 
-1. Wait for active requests and deliveries to finish. Pause untrusted chats. Back up state and workspaces together, and retain the previous image. A backend switch cancels pending work when a chat reopens. It does not erase history, migrate workspace files or revoke stored permissions. Review saved grants before switching back.
+1. Wait for active requests and deliveries to finish. Pause untrusted chats. Back up state and workspaces together, and retain the previous image. A backend switch cancels pending work when a chat reopens. It does not erase history, migrate workspace files or revoke stored permissions. Each backend keeps its own coding grants. Review the restored selection and the shared `/bash` command switch before resuming intake.
 2. For Docker Compose, set `BOT_VM_BACKEND=native` or `BOT_VM_BACKEND=qemu` in the root `.env`. Rebuild and recreate from the repository root. For a bot without project hosting, run `docker compose up -d --build --force-recreate --wait sumire`. For projects, follow [project setup](webui.md#enable-project-publishing) for the selected backend. When returning to QEMU, stop the unused native worker with `docker compose --profile three-native stop three-worker`. Do not delete volumes. A restart alone does not reload configuration, and a mismatched image refuses startup.
 3. For GitHub Actions, `deploy.yml` uses `native` when the repository **variable** `BOT_VM_BACKEND` is unset or empty. Set it to `qemu` to keep VM isolation for coding tools. With `SUMIRE_ORIGIN` set, deployment starts the display service for both backends and the offline worker only for native. It stops unused services without deleting published artifacts. Review existing grants before upgrading: live builds automatically publish on the original canvas. Only standalone sites use the wildcard route and display service.
-4. In **Tool permissions**, review the grants for the selected backend and save. For nested calls, also allow `codemode`. On a trusted staging chat, write a temporary file, edit and read it through CodeMode, and check it with Bash. Confirm the expected directory and that a disabled tool is unavailable. For QEMU, also run the [VM checks](#verification-and-rollout-gate) before reopening access.
+4. In **Tool permissions**, review the grants for the selected backend and save. For nested calls, also allow `codemode`. On a trusted staging chat, write a temporary file, edit and read it through CodeMode, and check it with `just_bash` on native or `bash` on QEMU. Confirm the expected directory and that a disabled tool is unavailable. For QEMU, also run the [VM checks](#verification-and-rollout-gate) before reopening access.
 
 The remaining sections describe **QEMU only**.
 
