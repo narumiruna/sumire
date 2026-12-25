@@ -85,7 +85,7 @@ describe("GitHub mention administration", () => {
       "Only listed authors can trigger replies by mentioning the connected GitHub account.",
     )
     expect(html).toContain(
-      "Shell access is not sandboxed: chats with bash can read and use GH_TOKEN",
+      "Chats with QEMU bash access can use the GitHub account regardless of this list. Native just-bash receives no token.",
     )
     expect(html).not.toContain("Manage chat access")
     expect(html).not.toContain("Manage tool permissions")

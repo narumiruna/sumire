@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -19,7 +19,6 @@ import {
   ToolTask,
 } from "@earendil-works/pi-durable"
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode"
-import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node"
 import { Type } from "typebox"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
@@ -29,6 +28,7 @@ import {
   type NativeTool,
   nativeCodingTools,
 } from "../src/agent/durable/tools.js"
+import { JustBashExecutionEnv } from "../src/agent/just-bash.js"
 
 const usage = {
   input: 1,
@@ -48,7 +48,7 @@ afterEach(async () => {
 async function setup(tools: ToolRegistration[] = []) {
   const cwd = await mkdtemp(path.join(tmpdir(), "sumire-native-tools-"))
   cleanups.push(() => rm(cwd, { recursive: true, force: true }))
-  const env = new NodeExecutionEnv({ cwd, shellEnv: { ENV_ONLY_SECRET: "excluded" } })
+  const env = new JustBashExecutionEnv(cwd, () => {})
   cleanups.push(() => env.cleanup(context))
   const registry = createRegistry()
   registry.install(defineExtension({ name: "fixture", tools }))
@@ -399,11 +399,7 @@ describe("native coding tools", () => {
   it("uses native replay defaults, cwd, file mutations, and a restricted shell environment", async () => {
     vi.stubEnv("PROCESS_ONLY_SECRET", "excluded")
     vi.stubEnv("BASH_ENV", "/not/a/valid/shell/startup")
-    const tools = await nativeCodingTools({
-      PATH: process.env.PATH,
-      ALLOWED: "included",
-      OMIT: undefined,
-    })
+    const tools = await nativeCodingTools()
     expect(tools.map(({ name, replay }) => ({ name, replay }))).toEqual([
       { name: "read", replay: "safe" },
       { name: "bash", replay: "unsafe" },
@@ -425,13 +421,12 @@ describe("native coding tools", () => {
     expect(await readFile(path.join(fixture.cwd, "file.txt"), "utf8")).toBe("after")
     expect((await fixture.nested("read", { path: "file.txt" })).structuredOutput).toBe("after")
     const shell = await fixture.nested("bash", {
-      command:
-        'printf "%s|%s|%s|%s|%s" "$PWD" "$ALLOWED" "$PROCESS_ONLY_SECRET" "$ENV_ONLY_SECRET" "$BASH_ENV"',
+      command: 'printf "%s|%s|%s" "$PWD" "$PROCESS_ONLY_SECRET" "$BASH_ENV"',
     })
     expect(shell).toMatchObject({
       isError: false,
       structuredOutput: {
-        output: `${await realpath(fixture.cwd)}|included|||`,
+        output: `${fixture.cwd}||`,
         truncated: false,
         exitCode: 0,
       },
@@ -440,7 +435,7 @@ describe("native coding tools", () => {
 
   it("keeps native Bash camelCase fields, error data, bounded tails, and spill paths", async () => {
     const fixture = await setup(await nativeCodingTools())
-    const failure = await fixture.nested("bash", { command: "printf failure; exit 7" })
+    const failure = await fixture.nested("bash", { command: "printf fail; printf ure >&2; exit 7" })
     expect(failure).toMatchObject({
       isError: true,
       structuredOutput: { output: "failure", truncated: false, exitCode: 7 },
@@ -460,8 +455,10 @@ describe("native coding tools", () => {
     expect(value.output).not.toContain("line-0\n")
     expect(value.output.split("\n").length).toBeLessThanOrEqual(2001)
     expect(Buffer.byteLength(value.output)).toBeLessThanOrEqual(50 * 1024)
+    expect(path.dirname(value.fullOutputPath)).toBe(fixture.cwd)
     expect(await readFile(value.fullOutputPath, "utf8")).toContain("line-0\n")
-    cleanups.push(() => rm(value.fullOutputPath, { force: true }))
+    const first = await fixture.nested("bash", { command: `head -1 '${value.fullOutputPath}'` })
+    expect(first.structuredOutput).toMatchObject({ output: "line-0\n", exitCode: 0 })
     expect(value).not.toHaveProperty("exit_code")
     expect(value).not.toHaveProperty("full_output_path")
     expect(value).not.toHaveProperty("wall_time_seconds")
@@ -470,7 +467,6 @@ describe("native coding tools", () => {
     expect(bounded.truncated).toBe(true)
     expect(Buffer.byteLength(bounded.output)).toBeLessThanOrEqual(50 * 1024)
     expect(bounded.output.endsWith("tail")).toBe(true)
-    cleanups.push(() => rm(bounded.fullOutputPath, { force: true }))
   })
 
   it("bounds native read text before creating its structured program value", async () => {
@@ -483,8 +479,18 @@ describe("native coding tools", () => {
     expect((await fixture.nested("read", { path: "missing.txt" })).isError).toBe(true)
   })
 
+  it("honors short shell timeouts and accepts the next command", async () => {
+    const fixture = await setup(await nativeCodingTools())
+    const result = await fixture.nested("bash", { command: "sleep 10", timeout: 0.2 })
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result)).toContain("Command timed out after 0.2 seconds")
+    expect(
+      (await fixture.nested("bash", { command: "printf ready" })).structuredOutput,
+    ).toMatchObject({ exitCode: 0, output: "ready" })
+  })
+
   it("cancels a running native shell command without its delayed mutation", async () => {
-    const fixture = await setup(await nativeCodingTools({ PATH: process.env.PATH }))
+    const fixture = await setup(await nativeCodingTools())
     const pending = fixture
       .run("bash", { command: "printf started > started.txt; sleep 2; printf late > late.txt" })
       .catch((error: unknown) => error)

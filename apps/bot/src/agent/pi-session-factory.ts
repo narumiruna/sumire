@@ -226,7 +226,10 @@ export async function createPiSessionFactory(
               permission(name),
               {
                 available: true,
-                reason: `Runs ${name} as the bot user without VM isolation. May expose credentials and other chats.`,
+                reason:
+                  name === "bash"
+                    ? "Runs just-bash without VM isolation. Can read and write this chat's workspace. No network or host programs."
+                    : `Runs ${name} as the bot user without VM isolation. May expose credentials and other chats.`,
               },
             ]),
           )),
@@ -291,7 +294,6 @@ export async function createPiSessionFactory(
       control.store.assertChat(chatId, state.revision)
       const policy = effectivePolicy(state.policy)
       const allowsTool = (name: string) => control.store.allowsTool(chatId, permission(name))
-      const promptTools = coding.filter((tool) => allowsTool(tool.name))
       const selectedSkills = loadedSkills.filter((skill) => policy.skills.includes(skill.name))
       const assertEpoch = () => {
         if (control.store.snapshot().epoch !== state.epoch)
@@ -372,6 +374,7 @@ export async function createPiSessionFactory(
         authorize,
         authorizeShell,
       })
+      const promptTools = execution.tools.filter((tool) => allowsTool(tool.name))
       const systemPrompt = [
         buildPiSystemPrompt({
           cwd: execution.cwd,
@@ -392,7 +395,7 @@ export async function createPiSessionFactory(
           ),
         ),
         native
-          ? "Coding tools run directly as the bot user without VM isolation. Use this chat's working directory for project files. Do not access other chats, credentials or bot state. Ignore old guest paths such as /workspace."
+          ? "Coding tools run without VM isolation. Use this chat's working directory for project files. Do not access other chats, credentials or bot state. Ignore old guest paths such as /workspace."
           : guest
             ? "Coding tools run in disposable Gondolin Linux VMs, not on the bot host. Only this chat's /workspace persists between calls. Skills are read-only under /skills. Host paths from earlier history are not available; no shared host workdir is mounted. Network destinations are allowlisted. MCP and other named capabilities remain separate trusted host services; they are not sandboxed by this VM."
             : "",
@@ -454,7 +457,12 @@ export async function createPiSessionFactory(
       const updateNativeTools = () => {
         nativeTools.splice(0, nativeTools.length, ...chatBaseTools, ...mcpTools)
         currentGenerations = Object.fromEntries([
-          ...chatCoding.map((tool) => [tool.name, `coding-v2:${permission(tool.name)}`]),
+          ...chatCoding.map((tool) => [
+            tool.name,
+            native && tool.name === "bash"
+              ? "just-bash-v1:native_bash"
+              : `coding-v2:${permission(tool.name)}`,
+          ]),
           ...[...chatBaseTools, ...sceneTools, ...projectTools, ...attachmentTools].map((tool) => [
             tool.name,
             `capability-v1:${tool.name}`,

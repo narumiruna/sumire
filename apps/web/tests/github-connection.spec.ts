@@ -382,7 +382,9 @@ test("explicit scope and replacement consent, safe code/link, verified account, 
   const state = await fixture(page, { mode: "manual" })
   expect(state.starts()).toBe(0)
   await expect(card(page)).toContainText("private-repository read/write access")
-  await expect(card(page)).toContainText("Every approved bash chat")
+  await expect(card(page)).toContainText(
+    "Every chat with QEMU bash access can use the connected account",
+  )
   await expect(page.getByRole("button", { name: "Replace GH_TOKEN", exact: true })).toBeEnabled()
   await page.getByRole("tab", { name: "Variables", exact: true }).click()
   await expect(card(page)).toHaveCount(0)

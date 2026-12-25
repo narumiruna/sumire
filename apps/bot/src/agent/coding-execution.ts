@@ -3,10 +3,10 @@ import path from "node:path"
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context"
 import type { ToolRegistration } from "@earendil-works/pi-durable"
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env"
-import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node"
 import type { Settings } from "../config/settings.js"
 import type { SaveChatAttachment } from "./durable/chat-attachments.js"
 import { adaptTool, nativeCodingTools } from "./durable/tools.js"
+import { JustBashExecutionEnv } from "./just-bash.js"
 
 export type CodingExecutionFactory = (options: {
   chatId: number
@@ -36,14 +36,14 @@ export async function createCodingExecutionFactory(
   settings: Settings,
 ): Promise<CodingExecutionFactory> {
   if (settings.vmBackend === "native") {
-    return async ({ chatId, authorize, shellEnvironment, authorizeShell }) => {
+    return async ({ chatId, authorize }) => {
       // Never follow a guest's saved paths on the host. This cwd is not a security boundary.
       const cwd = codingWorkspace(settings, chatId)
       await ensureDirectory(cwd)
-      const env = new NodeExecutionEnv({ cwd })
+      const env = new JustBashExecutionEnv(cwd, () => authorize("bash"))
       return {
         cwd,
-        tools: await nativeCodingTools(shellEnvironment, authorizeShell),
+        tools: await nativeCodingTools(),
         env: () => env,
         close: () => env.cleanup(context),
         async saveAttachment(filename, bytes, signal) {

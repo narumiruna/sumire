@@ -97,7 +97,7 @@ it.each(["bash", "codemode"] as const)(
   },
 )
 
-it("does not inherit administrator or provider secrets into native shell tools", async () => {
+it("does not inherit administrator or provider secrets into the guest shell environment", async () => {
   vi.stubEnv("OPENAI_API_KEY", "provider-fixture")
   vi.stubEnv("BOT_TOKEN", "bot-fixture")
   vi.stubEnv("TELEGRAM_LOGIN_CLIENT_SECRET", "login-fixture")

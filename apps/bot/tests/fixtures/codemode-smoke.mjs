@@ -85,7 +85,7 @@ try {
   assert.ok(address && typeof address !== "string")
   const settings = {
     ...{
-      ...loadSettings({ BOT_ADMIN_ID: "7" }, root),
+      ...loadSettings({ BOT_ADMIN_ID: "7", BOT_VM_BACKEND: "native" }, root),
       botCodemodeTimeoutSeconds: 1,
     },
     botAgentMaxAttempts: 1,
@@ -137,7 +137,7 @@ try {
   const result = await call("codemode", {
     code: `
 await tools.write({ path: 'smoke.txt', content: 'native-worker-ok' });
-const results = await Promise.all([tools.read({ path: 'smoke.txt' }), tools.bash({ command: 'printf native-bash-ok', timeout: 5 })]);
+const results = await Promise.all([tools.read({ path: 'smoke.txt' }), tools.bash({ command: 'if command -v node; then exit 1; fi; test -f smoke.txt && printf native-bash-ok', timeout: 5 })]);
 text(results); store('marker', 'persisted');`,
   })
   assert.equal(result.isError, false)
