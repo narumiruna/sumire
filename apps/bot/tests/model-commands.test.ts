@@ -64,18 +64,19 @@ function setup(vmBackend: "native" | "qemu" = "qemu") {
   const sessions = {
     submit: vi.fn(),
   }
+  const control = approvedStore([7, -100])
   const telegram = createTelegramAgentBot(
     loadSettings({ BOT_ADMIN_ID: "7", BOT_TOKEN: "test-token", BOT_VM_BACKEND: vmBackend }),
     sessions as unknown as ChatSessionRegistry,
     logger,
-    { control: approvedStore([7, -100]), botInfo },
+    { control, botInfo },
   )
   const calls: Array<{ method: string; payload: Record<string, unknown> }> = []
   telegram.bot.api.config.use(async (_previous, method, payload) => {
     calls.push({ method, payload: payload as Record<string, unknown> })
     return { ok: true, result: true } as never
   })
-  return { ...telegram, sessions, calls }
+  return { ...telegram, sessions, calls, control }
 }
 
 beforeEach(() => vi.clearAllMocks())
@@ -121,25 +122,36 @@ describe("Retired Telegram settings controls", () => {
     await stop()
   })
 
-  it.each(["native", "qemu"] as const)("advertises /bash only on native: %s", async (backend) => {
-    const { bot, start, stop, calls } = setup(backend)
-    await bot.handleUpdate(command("/help"))
-    expect(telegramPayloadText(calls[0]?.payload)?.includes("/bash 指令")).toBe(
-      backend === "native",
-    )
-    await start()
-    const commands = calls[1]?.payload.commands as { command: string }[]
-    expect(commands.some(({ command }) => command === "bash")).toBe(backend === "native")
-    await stop()
-  })
+  it.each([
+    ["native", true, true],
+    ["native", false, false],
+    ["qemu", true, false],
+    ["qemu", false, false],
+  ] as const)(
+    "advertises /bash on %s with native_bash=%s: %s",
+    async (backend, granted, visible) => {
+      const { bot, start, stop, calls, control } = setup(backend)
+      if (granted) control.registerTools(["native_bash"])
+      await bot.handleUpdate(command("/help"))
+      expect(telegramPayloadText(calls[0]?.payload)?.includes("/bash 指令")).toBe(visible)
+      await start()
+      const menus = calls.slice(1, 3)
+      expect(menus.map((call) => call.method)).toEqual(["setMyCommands", "setMyCommands"])
+      for (const call of menus) {
+        const commands = call.payload.commands as { command: string }[]
+        expect(commands.some(({ command }) => command === "bash")).toBe(visible)
+      }
+      await stop()
+    },
+  )
 
   it("keeps polling if menu registration fails", async () => {
     const { bot, start, stop } = setup()
     vi.spyOn(bot.api, "setMyCommands").mockRejectedValueOnce(new Error("Telegram unavailable"))
     await start()
-    expect(logger.warn).toHaveBeenCalledWith(
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
       "Could not register Telegram command menu",
-      expect.any(Error),
+      { "telegram.scope": "default" },
     )
     expect(runTelegramPolling).toHaveBeenCalledOnce()
     await stop()
