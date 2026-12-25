@@ -213,6 +213,7 @@ main {
 }
 .sidebar a:hover {
   background: var(--gray-4);
+  color: var(--teal-12);
 }
 .sidebar a[aria-current="page"] {
   color: var(--surface-main);
@@ -392,8 +393,7 @@ main a:not(.rt-Button) {
   text-underline-offset: 3px;
   overflow-wrap: anywhere;
 }
-main a:not(.rt-Button):hover,
-.sidebar a:hover {
+main a:not(.rt-Button):hover {
   color: var(--teal-12);
 }
 .rt-Button.rt-variant-ghost {
