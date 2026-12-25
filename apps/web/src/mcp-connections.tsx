@@ -50,6 +50,20 @@ type Props = {
   load(): Promise<void>
 }
 
+/** Forget a lost discovery in both the per-server list and the combined inventory. */
+export function withoutMcpDiscovery(inventory: Inventory, name: string): Inventory {
+  const lost = new Set(inventory.mcp.find((server) => server.name === name)?.tools)
+  const mcp = inventory.mcp.map((server) =>
+    server.name === name ? { ...server, observation: undefined, tools: [] } : server,
+  )
+  const retained = new Set([
+    ...(inventory.builtInTools ?? []),
+    ...mcp.flatMap((server) => server.tools),
+  ])
+  const tools = inventory.tools.filter((tool) => !lost.has(tool) || retained.has(tool))
+  return { ...inventory, mcp, tools }
+}
+
 export function mcpObservationView(server: Inventory["mcp"][number], revision: number) {
   const observed = server.observation
   const observation =

@@ -52,7 +52,12 @@ async function setup(
     const data: Record<string, unknown> = {
       "/api/session": { actor: "42", csrf: "fixture" },
       "/api/settings": { revision: 1, applied: 1, epoch: 1, status: "applied", policy: saved },
-      "/api/inventory": inventory,
+      "/api/inventory": {
+        ...inventory,
+        tools: [
+          ...new Set([...inventory.builtInTools, ...servers.flatMap((server) => server.tools)]),
+        ],
+      },
       "/api/chats": [],
       "/api/imports": [],
       "/api/audit": [],
@@ -192,6 +197,44 @@ for (const outcome of ["success", "failure", "lost"] as const) {
     expect(state.saved.tools).not.toContain("mcp__fixture__new")
   })
 }
+
+test("lost discovery cannot move unapproved names into an unrelated group grant", async ({
+  page,
+}) => {
+  const success = { state: "succeeded", revision: 1, completedAt: 1000 } as const
+  const state = await setup(
+    page,
+    [
+      connection("fixture", success, ["old-name", "approved", "bash", "shared"]),
+      connection("other", success, ["shared"]),
+    ],
+    "lost",
+  )
+  state.saved.servers = ["fixture"]
+  state.saved.tools.push("approved")
+  await page.reload()
+  const button = (name: string) => page.getByRole("button", { name, exact: true })
+  const tool = (name: string) =>
+    page.getByRole("checkbox", { name: `Allow tool ${name}`, exact: true })
+  await button("Test and discover fixture").click()
+  await state.release()
+  await expect(page.getByRole("region", { name: "fixture connection" })).toContainText(
+    "Connection test: Unknown",
+  )
+  await button("Manage tool and MCP server permissions").click()
+  await button("Expand all").click()
+  await expect(tool("bash")).toHaveCount(1)
+  await expect(tool("shared")).toHaveCount(1)
+  const unknown = page.getByRole("region", { name: "Unknown source", exact: true })
+  await expect(tool("approved")).toBeChecked()
+  await unknown.getByRole("button", { name: "Clear group", exact: true }).click()
+  await expect(tool("approved")).not.toBeChecked()
+  await unknown.getByRole("button", { name: "Allow group", exact: true }).click()
+  await expect(tool("approved")).toBeChecked()
+  await expect(tool("old-name")).toHaveCount(0)
+  await expect(page.locator(".changes-bar")).toBeHidden()
+  expect(state.writes.map(({ path }) => path)).toEqual(["/api/mcp/fixture/discover"])
+})
 
 test("MCP existing edit sends only a masked patch and no permission write", async ({ page }) => {
   const state = await setup(page, [connection("fixture", { state: "untested" })])

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it } from "vitest"
 import type { Inventory } from "./api.js"
 import { setLocale } from "./i18n.js"
-import { McpConnections, mcpObservationView } from "./mcp-connections.js"
+import { McpConnections, mcpObservationView, withoutMcpDiscovery } from "./mcp-connections.js"
 
 const server: Inventory["mcp"][number] = {
   name: "fixture",
@@ -44,6 +44,22 @@ function markup(connection = server, draft = policy) {
 }
 
 afterEach(() => setLocale("en"))
+
+it("removes only the lost server's exclusive names from the combined inventory", () => {
+  const observation = { state: "succeeded", revision: 2, completedAt: 2000 } as const
+  const other = { ...server, name: "other", tools: ["shared"], observation }
+  const inventory = {
+    tools: ["unrelated", "read", "shared", "exclusive"],
+    builtInTools: ["read"],
+    providers: [],
+    mcp: [{ ...server, tools: ["shared", "read", "exclusive"], observation }, other],
+  }
+  const before = structuredClone(inventory)
+  const next = withoutMcpDiscovery(inventory, "fixture")
+  expect(next.tools).toEqual(["unrelated", "read", "shared"])
+  expect(next.mcp).toEqual([{ ...server, observation: undefined }, other])
+  expect(inventory).toEqual(before)
+})
 
 describe("MCP observation presentation", () => {
   it.each([

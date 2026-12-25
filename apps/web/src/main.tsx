@@ -39,7 +39,7 @@ import { GithubNotifications } from "./github-notifications.js"
 import { errorMessage, initializeLocale, LocalizedError, t, useLocale } from "./i18n.js"
 import { Issues } from "./issues.js"
 import { readIssuesMcpRequest } from "./issues-mcp-oauth.js"
-import { McpConnections } from "./mcp-connections.js"
+import { McpConnections, withoutMcpDiscovery } from "./mcp-connections.js"
 import { ModelRemovalImpact } from "./model-removal-impact.js"
 import {
   type EditorTarget,
@@ -117,13 +117,9 @@ function App() {
   const [refreshError, setRefreshError] = useState<Error | string>("")
   const [inventory, setInventory] = useState<Inventory>(emptyInventory)
   function forgetDiscovery(name: string) {
-    setInventory((current) => {
-      if (current !== inventory) return current
-      const mcp = current.mcp.map((server) =>
-        server.name === name ? { ...server, observation: undefined, tools: [] } : server,
-      )
-      return { ...current, mcp }
-    })
+    setInventory((current) =>
+      current === inventory ? withoutMcpDiscovery(current, name) : current,
+    )
   }
   const runtimeGuard = useRef<(() => boolean) | undefined>(undefined)
   const [runtimePending, setRuntimePending] = useState(false)
