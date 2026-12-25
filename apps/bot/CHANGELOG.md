@@ -1,5 +1,37 @@
 # @narumitw/sumire
 
+## 0.27.0
+
+### Minor Changes
+
+- [#426](https://github.com/narumiruna/sumire/pull/426) [`b15b09a`](https://github.com/narumiruna/sumire/commit/b15b09acaffd5ec940186451fdcb6f737b3caef0) Thanks [@yokonosumire](https://github.com/yokonosumire)! - Let group members correct their own running task by replying to its progress message in the same topic. Other members' replies still open separate branches.
+
+- [#428](https://github.com/narumiruna/sumire/pull/428) [`0b72b68`](https://github.com/narumiruna/sumire/commit/0b72b68d337e5d7b659146c5b8cde0c53044ab59) Thanks [@narumiruna](https://github.com/narumiruna)! - Add `just_bash` for offline commands on the native backend. It can read and write the chat workspace but cannot run host programs or use GitHub or Otter credentials.
+
+- [#424](https://github.com/narumiruna/sumire/pull/424) [`b67e675`](https://github.com/narumiruna/sumire/commit/b67e675939c442b0e9f3283643378dfdadf42dbf) Thanks [@narumiruna](https://github.com/narumiruna)! - Return canvas metadata after confirmed delivery. Add an optional `threejs_read_project` permission so creators can inspect the active live build and its saved source before editing.
+
+- [#430](https://github.com/narumiruna/sumire/pull/430) [`73e5e11`](https://github.com/narumiruna/sumire/commit/73e5e116bdaf0dc62c9563380d2aaded8f35b0f4) Thanks [@narumiruna](https://github.com/narumiruna)! - Restrict native `read`, `write`, `edit`, and `just_bash` to the current chat’s `/workspace` and read-only enabled skills under `/skills`, including CodeMode calls. Existing files stay in `.telegramagent/sessions/<chat-id>/native-workspace`. Use relative paths or `/workspace/...` instead of old absolute host paths. `just_bash` can read and write the workspace without file tool grants. Native does not provide VM isolation.
+  
+  Drain work and replies and back up state and workspaces before upgrading. Roll back only with a matching backup. Older native file tools can access host files as the bot user.
+
+- [#434](https://github.com/narumiruna/sumire/pull/434) [`06a5ed6`](https://github.com/narumiruna/sumire/commit/06a5ed6e190311ac93c05b34d4032658f776cd48) Thanks [@narumiruna](https://github.com/narumiruna)! - Restore Pi’s host `bash` on the native backend as a separate, opt-in tool. Existing `native_bash` grants become `just_bash`, not host `bash`. Rename the native file permissions to `read`, `write`, and `edit`. QEMU and native keep separate grants. If the tool list is full, the bot starts and retries the remaining grants on a later startup.
+  
+  Telegram `/bash` now uses host `bash`. Disable the slash command before granting `bash` if only Pi should run host commands.
+
+- [#435](https://github.com/narumiruna/sumire/pull/435) [`9051682`](https://github.com/narumiruna/sumire/commit/9051682ae79eb00f618c9090acfbb7b3f0dc852e) Thanks [@narumiruna](https://github.com/narumiruna)! - Keep each live Three.js canvas in its own persistent working directory. Members of the original group and topic can reply to resume edits and publish to the same canvas. Only the creator can withdraw it in Telegram.
+
+- [#431](https://github.com/narumiruna/sumire/pull/431) [`3eeca18`](https://github.com/narumiruna/sumire/commit/3eeca1860ee6ac4e4472b4477326ee824d5c9c45) Thanks [@narumiruna](https://github.com/narumiruna)! - Manage Telegram slash commands for all chats in the WebUI. Pause commands without losing your selections, or disable direct `/bash` without revoking Pi's shell permission. The bot enforces saved restrictions even when Telegram shows a cached menu.
+
+- [#429](https://github.com/narumiruna/sumire/pull/429) [`d1946de`](https://github.com/narumiruna/sumire/commit/d1946de11ce20c10a99b31e81bc1249c276190e4) Thanks [@narumiruna](https://github.com/narumiruna)! - Add `/bash <command>` to run host Bash directly in Telegram without Pi. On native, this requires `bash` and an enabled, unpaused `/bash` command. Anyone in an active chat can then run commands as the bot user. Results stay in the originating chat.
+
+### Patch Changes
+
+- [#422](https://github.com/narumiruna/sumire/pull/422) [`34f8e45`](https://github.com/narumiruna/sumire/commit/34f8e45e199dbe7592ad1cb774b2c1c6d85c7b66) Thanks [@narumiruna](https://github.com/narumiruna)! - With Live Canvas enabled, publish requested 3D works and their bundled assets by default without a separate confirmation, even in private chats. Respect requests not to publish. Explain in the Telegram link message that the canvas starts empty and updates automatically. Report completion only after the final version is published, not after a local browser test.
+
+- [#425](https://github.com/narumiruna/sumire/pull/425) [`0e80a06`](https://github.com/narumiruna/sumire/commit/0e80a06414ce342afe02c2d7819a7b85e0e2aaf6) Thanks [@narumiruna](https://github.com/narumiruna)! - Simplify the Three.js creation skill and clarify how to handle workspace changes after a rollback.
+
+- [#427](https://github.com/narumiruna/sumire/pull/427) [`c835bfb`](https://github.com/narumiruna/sumire/commit/c835bfbd08c17ff6d3fa037af0a33445b7ad8607) Thanks [@narumiruna](https://github.com/narumiruna)! - Withdraw queued corrections when a group task fails so they do not stay pending or affect another member's next question.
+
 ## 0.26.0
 
 ### Minor Changes
