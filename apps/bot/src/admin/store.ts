@@ -40,6 +40,13 @@ export type { Snapshot } from "@narumitw/sumire-contracts"
 /** One process owns this database. Secrets are never stored in audit values. */
 export class AdminStore {
   readonly db: DatabaseSync
+  #policyChange = new AbortController()
+
+  /** Cancel work outside Pi as soon as its policy is superseded. */
+  get policySignal(): AbortSignal {
+    return this.#policyChange.signal
+  }
+
   constructor(
     readonly file: string,
     readonly adminId: number,
@@ -280,6 +287,8 @@ export class AdminStore {
       this.db.exec("ROLLBACK")
       throw error
     }
+    this.#policyChange.abort()
+    this.#policyChange = new AbortController()
     return this.snapshot()
   }
   /** Remember tools. Enable first-seen names only when enableNew is true. */
@@ -475,6 +484,7 @@ export class AdminStore {
     this.db.prepare("DELETE FROM passkey_challenges WHERE created<=?").run(now - 5 * 60_000)
   }
   close() {
+    this.#policyChange.abort()
     this.db.close()
   }
 }

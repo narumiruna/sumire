@@ -50,6 +50,7 @@ import { createBotUrlLoader } from "../url-loader.js"
 import { singleUrlFingerprint, traceUrlLoad } from "../url-telemetry.js"
 import { type AbortButton, registerAbortButtons } from "./abort-button.js"
 import { type AudioTranscriber, promptWithAudioContext, TelegramAudioTranscriber } from "./audio.js"
+import { replyBash } from "./bash.js"
 import { ChannelImageIndex } from "./channel-images.js"
 import { ChatAttachmentIndex } from "./chat-attachments.js"
 import { createTelegramDelivery, type DeliveryMode, morselPublicationFailure } from "./delivery.js"
@@ -214,7 +215,7 @@ export function createTelegramAgentBot(
   const finalizingBotReplies = new Map<number, Map<number, string>>()
   const articleUsageMessage = "請使用 /f <內容>，或回覆要整理的訊息、圖片或文件後傳送 /f。"
   const activeArticleLoads = new Map<number, Set<AbortController>>()
-  const activeAudioLoads = new Map<number, Set<AbortController>>()
+  const interruptibleInputs = new Map<number, Set<AbortController>>()
   const submissionGenerations = new Map<
     number,
     { generation: number; reason: "reset" | "cancel" }
@@ -503,6 +504,9 @@ export function createTelegramAgentBot(
         "",
         "- /f 內容 — 將內容或回覆的訊息整理成繁體中文文章",
         "- /t 代碼 — 查詢股票、虛擬貨幣或匯率",
+        ...(settings.vmBackend === "native"
+          ? ["- /bash 指令 — 直接用離線 just-bash 執行，例如 `/bash ls`（需 native_bash 權限）"]
+          : []),
         "- /reset — 清除目前對話狀態",
         "- /cancel — 取消目前任務與所有待處理輸入",
         "- 執行中可按 Abort streaming：限發起者或 bot 管理員，取消範圍同 /cancel。",
@@ -550,6 +554,31 @@ export function createTelegramAgentBot(
       cancelled ? "已取消目前任務。" : "目前沒有執行中的任務。",
       replyOptions(context),
     )
+  })
+  bot.command("bash", async (context) => {
+    const message = context.message
+    if (
+      !message?.from ||
+      message.from.is_bot ||
+      message.sender_chat ||
+      message.forward_origin ||
+      message.via_bot
+    )
+      return
+    const chatId = context.chat.id
+    const { control } = dependencies
+    const policy = control.policySignal
+    await inSubmissionOrder(chatId, async (release) => {
+      release()
+      if (policy.aborted) return
+      const controller = new AbortController()
+      const done = trackInterruptibleInput(chatId, controller)
+      try {
+        await replyBash(context, settings, control, AbortSignal.any([controller.signal, policy]))
+      } finally {
+        done()
+      }
+    })
   })
   bot.command("f", (context) => submitArticle(context, context.match.trim()))
   bot.on("message:caption_entities:bot_command", async (context, next) => {
@@ -914,11 +943,10 @@ export function createTelegramAgentBot(
       text: string
     }> = []
     const audioController = audioRefs.length > 0 ? new AbortController() : undefined
-    if (audioController && chatId !== undefined) {
-      const controllers = activeAudioLoads.get(chatId) ?? new Set<AbortController>()
-      controllers.add(audioController)
-      activeAudioLoads.set(chatId, controllers)
-    }
+    const finishAudio =
+      audioController && chatId !== undefined
+        ? trackInterruptibleInput(chatId, audioController)
+        : undefined
     try {
       for (const reference of audioRefs) {
         const text = await audioTranscriber.transcribe(
@@ -961,11 +989,7 @@ export function createTelegramAgentBot(
       )
       return inputFailureOutcome(error)
     } finally {
-      if (audioController && chatId !== undefined) {
-        const controllers = activeAudioLoads.get(chatId)
-        controllers?.delete(audioController)
-        if (controllers?.size === 0) activeAudioLoads.delete(chatId)
-      }
+      finishAudio?.()
     }
 
     if (!isCurrent()) return { outcome: "cancelled" }
@@ -1875,6 +1899,16 @@ export function createTelegramAgentBot(
     }
   }
 
+  function trackInterruptibleInput(chatId: number, controller: AbortController) {
+    const controllers = interruptibleInputs.get(chatId) ?? new Set<AbortController>()
+    controllers.add(controller)
+    interruptibleInputs.set(chatId, controllers)
+    return () => {
+      controllers.delete(controller)
+      if (!controllers.size) interruptibleInputs.delete(chatId)
+    }
+  }
+
   function invalidateSubmissionOrder(
     chatId: number,
     reason: "reset" | "cancel" = "reset",
@@ -1885,7 +1919,7 @@ export function createTelegramAgentBot(
     })
     projects?.invalidateChat(chatId)
     for (const controller of activeArticleLoads.get(chatId) ?? []) controller.abort()
-    for (const controller of activeAudioLoads.get(chatId) ?? []) controller.abort()
+    for (const controller of interruptibleInputs.get(chatId) ?? []) controller.abort()
     const { gate, release } = submissionGate(chatId, Promise.resolve())
     submissionTails.set(chatId, gate)
     submissionBarriers.set(chatId, gate)
@@ -1929,6 +1963,9 @@ export function createTelegramAgentBot(
           { command: "help", description: "查看可用指令" },
           { command: "f", description: "將內容整理成文章" },
           { command: "t", description: "查詢股票、虛擬貨幣或匯率" },
+          ...(settings.vmBackend === "native"
+            ? [{ command: "bash", description: "直接執行離線 just-bash 指令" }]
+            : []),
           { command: "reset", description: "清除這個 chat 的對話狀態" },
           { command: "cancel", description: "取消目前任務" },
           { command: "id", description: "顯示 chat ID 與 user ID" },
@@ -1971,7 +2008,7 @@ export function createTelegramAgentBot(
       if (stopPromise) return stopPromise
       stopping = true
       schedules.stop()
-      for (const controllers of activeAudioLoads.values()) {
+      for (const controllers of interruptibleInputs.values()) {
         for (const controller of controllers) controller.abort()
       }
       // Stop accepting updates before notification I/O; drain both before disposal.
