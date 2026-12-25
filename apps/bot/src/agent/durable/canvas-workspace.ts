@@ -118,7 +118,11 @@ export function createCanvasWorkspaces(
         const root = `/threejs/${canvas.id}`
         const role =
           canvas.owner.userId === pending?.projectAdmission?.userId ? "creator" : "collaborator"
-        return `The requester is the ${role}. This request selects only ${root}/. Check for unpublished edits before writing. Build with path ${root}. Do not open another canvas for an edit. If an already-published canvas has an empty directory, ask the creator to confirm the original source and assets before copying them. Never import a published bundle or overwrite working files from a snapshot.`
+        return [
+          `The requester is the ${role}. This request selects only ${root}/. Check for unpublished edits before writing. Build with path ${root}. Do not open another canvas for an edit.`,
+          "Your answer stays linked to this canvas even without a build. For follow-ups, including creator confirmation, ask users to reply directly to this answer in the same chat and topic. Do not require the original canvas message.",
+          "If a published canvas has an empty directory, copy verified original source and assets only when the current requester is the creator and explicitly confirms the copy. Never import a published bundle or overwrite working files from a snapshot.",
+        ].join(" ")
       }, context)
     }),
   }
