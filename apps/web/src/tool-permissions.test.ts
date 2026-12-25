@@ -72,7 +72,7 @@ describe("shared tool permissions", () => {
 
   it.each(locales)("keeps native paths and permission names in the %s guidance", (locale) => {
     const warning = translate(locale, "permissions.hostWarning")
-    for (const name of ["/workspace", "/skills", "just_bash", "/bash", "QEMU", "MCP"]) {
+    for (const name of ["/workspace", "/skills", "/threejs", "just_bash", "/bash", "QEMU", "MCP"]) {
       expect(warning).toContain(name)
     }
   })
@@ -125,6 +125,7 @@ describe("shared tool permissions", () => {
     expect(html).toContain("MCP server permission required: fixture")
     expect(html).toContain("Review server gate fixture")
     expect(html).toContain("bash runs as the bot user")
+    expect(html).toContain("including all canvas directories")
     expect(html).toContain("anyone in an active chat can run host commands directly")
     expect(html).toContain("just_bash use the chat’s /workspace and read-only /skills")
     expect(html).toContain("Review MCP separately")

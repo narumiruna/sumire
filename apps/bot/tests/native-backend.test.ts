@@ -1,9 +1,14 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context"
 import { afterEach, expect, it, vi } from "vitest"
 import { McpAdmin } from "../src/admin/mcp.js"
-import { codingWorkspace, createCodingExecutionFactory } from "../src/agent/coding-execution.js"
+import {
+  codingWorkspace,
+  createCodingExecutionFactory,
+  createNativeWorkspace,
+} from "../src/agent/coding-execution.js"
 import { OutboxDoc } from "../src/agent/durable/state.js"
 import { createPiSessionFactory } from "../src/agent/pi-session-factory.js"
 import { callDurableTool } from "./helpers/durable-session.js"
@@ -249,6 +254,88 @@ it.each(["direct", "codemode"])(
     }
   },
 )
+
+it("scopes restricted native tools to one canvas per call without changing the base workspace", async () => {
+  const { settings } = await setup()
+  const selected = new AsyncLocalStorage<{ id: string; root: string }>()
+  const create = await createCodingExecutionFactory(settings)
+  const execution = await create({
+    chatId: 123,
+    skills: [],
+    authorize: vi.fn(),
+    authorizeShell: () => () => {},
+    shellEnvironment: async () => ({}),
+    currentCanvas: () => selected.getStore(),
+  })
+  cleanup.push(execution.close)
+  const env = execution.env?.()
+  if (!env) throw new Error("Missing native environment")
+  const direct = await createNativeWorkspace(settings, 123, vi.fn())
+  cleanup.push(() => direct.cleanup(context))
+  const call = (name: string, args: object) => {
+    const tool = execution.tools.find((tool) => tool.name === name)
+    if (!tool) throw new Error("Missing native tool")
+    return tool.execute(args, { env } as never, context)
+  }
+  const a = { id: "a".repeat(32), root: path.join(settings.botSessionLogDir, "canvas-a") }
+  const b = { id: "b".repeat(32), root: path.join(settings.botSessionLogDir, "canvas-b") }
+  await mkdir(a.root)
+  await mkdir(b.root)
+  const file = (id: string) => `/threejs/${id}/src/scene.ts`
+  await Promise.all(
+    [a, b].map((canvas) =>
+      selected.run(canvas, async () => {
+        const own = file(canvas.id)
+        const other = file(canvas === a ? b.id : a.id)
+        await call("write", { path: own, content: "start" })
+        await call("edit", { path: own, edits: [{ oldText: "start", newText: canvas.id }] })
+        await expect(call("read", { path: own })).resolves.toMatchObject({
+          structuredOutput: canvas.id,
+        })
+        await expect(call("write", { path: other, content: "wrong" })).rejects.toThrow()
+        expect(
+          await env.exec(
+            `test ! -e ${other} && cd /threejs/${canvas.id} && printf worker >> src/scene.ts`,
+            undefined,
+            context,
+          ),
+        ).toMatchObject({
+          ok: true,
+          value: { exitCode: 0 },
+        })
+      }),
+    ),
+  )
+  await symlink(b.root, path.join(a.root, "link"))
+  await selected.run(a, async () => {
+    const alias = `/threejs/${a.id}/link/src/scene.ts`
+    await expect(call("read", { path: alias })).rejects.toThrow()
+    expect(
+      await env.exec(`! cat ${alias} && ! echo wrong > ${file(b.id)}`, undefined, context),
+    ).toMatchObject({
+      ok: true,
+      value: { exitCode: 0 },
+    })
+    expect(await direct.exec(`test ! -e ${file(a.id)}`, undefined, context)).toMatchObject({
+      ok: true,
+      value: { exitCode: 0 },
+    })
+  })
+  await expect(call("read", { path: file(a.id) })).rejects.toThrow()
+  expect(
+    await env.exec(`test ! -e ${file(a.id)} && test ! -e ${file(b.id)}`, undefined, context),
+  ).toMatchObject({
+    ok: true,
+    value: { exitCode: 0 },
+  })
+  for (const canvas of [a, b])
+    expect(await readFile(path.join(canvas.root, "src/scene.ts"), "utf8")).toBe(
+      `${canvas.id}worker`,
+    )
+  await expect(
+    readFile(path.join(codingWorkspace(settings, 123), "src/scene.ts")),
+  ).rejects.toMatchObject({ code: "ENOENT" })
+})
 
 it("mounts only the native chat workspace and rejects symlinks to other files", async () => {
   const { settings, enable, open } = await setup()

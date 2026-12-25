@@ -33,7 +33,7 @@ export function createJustBashTool(): ReturnType<typeof createBashTool> {
   return {
     ...bash,
     name: "just_bash",
-    description: `Run just-bash offline. Only this chat's /workspace persists. Approved /skills are read-only. /tmp is temporary. No host programs, git, gh, otter, Python or Node.js. Returns stdout followed by stderr. Keeps the last 2000 lines or 50KB and saves longer output in the working directory. Maximum: ${maxSeconds} seconds.`,
+    description: `Run just-bash offline. This chat's /workspace persists. When a canvas is bound, its /threejs/<canvasId>/ is also writable and persistent. Approved /skills are read-only. /tmp is temporary. No host programs, git, gh, otter, Python or Node.js. Returns stdout followed by stderr. Keeps the last 2000 lines or 50KB and saves longer output in the working directory. Maximum: ${maxSeconds} seconds.`,
     parameters: {
       ...bash.parameters,
       properties: {
@@ -105,7 +105,6 @@ export class RestrictedExecutionEnv extends RestrictedFiles implements Execution
     const release = await capacity.acquire(signal)
     try {
       signal.throwIfAborted()
-      this.authorize("just_bash")
       return await this.#runWorker(command, signal)
     } finally {
       release()
@@ -114,8 +113,11 @@ export class RestrictedExecutionEnv extends RestrictedFiles implements Execution
 
   // Isolate just-bash's global hooks and make CPU-bound commands interruptible.
   async #runWorker(command: string, signal: AbortSignal) {
+    const spec = await this.currentSpec()
+    signal.throwIfAborted()
+    this.authorize("just_bash")
     const worker = new Worker(workerURL, {
-      workerData: { command, spec: this.spec },
+      workerData: { command, spec },
       env: {},
       execArgv: [],
       resourceLimits: { maxOldGenerationSizeMb: 128 },

@@ -12,6 +12,7 @@ async function selectedScene(tx: Tx, pending: PendingResponse) {
   const admission = pending.sceneAdmission
   if (!admission || pending.openingCanvas) return undefined
   if (pending.canvasId) return pending.canvasId
+  if (pending.replyCanvasId) return pending.replyCanvasId
   if (admission.selection.kind === "private") {
     const { sceneIds } = await tx.doc(
       SceneConversationDoc,
@@ -39,7 +40,12 @@ export function createOpenCanvasTool(open: OpenCanvas) {
     try {
       const canvas = await open(api, context)
       return canvas
-        ? { canvasId: canvas.id, url: canvas.url, canvasRevision: canvas.revision }
+        ? {
+            canvasId: canvas.id,
+            url: canvas.url,
+            canvasRevision: canvas.revision,
+            workspacePath: `/threejs/${canvas.id}`,
+          }
         : "unavailable"
     } catch (error) {
       if (!(error instanceof SceneStoreError)) throw error

@@ -1,6 +1,8 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { Readable } from "node:stream"
 import { setTimeout as delay } from "node:timers/promises"
 import { ReadonlyProvider, RealFSProvider, type VM, type VMOptions } from "@earendil-works/gondolin"
 import { afterEach, expect, it, vi } from "vitest"
@@ -237,6 +239,150 @@ it("rejects symlink workspace roots and maps traversal only in the guest namespa
   expect(create).not.toHaveBeenCalled()
   expect(guestPath("../../.telegramagent/admin.sqlite")).toBe("/.telegramagent/admin.sqlite")
   expect(guestPath("~/file")).toBe("/root/file")
+})
+
+it("mounts only the calling canvas in coding VMs, never the canvas parent or attachments", async () => {
+  const current = new AsyncLocalStorage<{ id: string; root: string }>()
+  const settings = await options({ currentCanvas: () => current.getStore() })
+  const dir = path.dirname(settings.workspace)
+  const a = { id: "a".repeat(32), root: path.join(dir, "a") }
+  const b = { id: "b".repeat(32), root: path.join(dir, "b") }
+  await mkdir(a.root)
+  await mkdir(b.root)
+  await symlink(b.root, path.join(a.root, "link"))
+  const create = vi.fn(async (_options: VMOptions) => fakeVm())
+  const sandbox = new GondolinSandbox(settings, create)
+  const run = (name: string) => sandbox.run(name, undefined, 5, async () => {})
+  await Promise.all([
+    current.run(a, () => run("bash")),
+    current.run(b, () => run("edit")),
+    current.run(a, () => run("read_chat_attachment")),
+    run("read"),
+  ])
+  const mounts = create.mock.calls.map(([o]) => o.vfs?.mounts ?? {})
+  expect(mounts.filter((m) => Object.keys(m).length === 1)).toEqual([
+    { "/workspace": expect.any(RealFSProvider) },
+    { "/workspace": expect.any(RealFSProvider) },
+  ])
+  for (const canvas of [a, b]) {
+    const point = `/threejs/${canvas.id}`
+    const view = mounts.find((m) => m[point])
+    expect(Object.keys(view ?? {})).toEqual(["/workspace", point])
+    const provider = view?.[point]
+    if (!(provider instanceof RealFSProvider)) throw new Error("Missing writable canvas provider")
+    const file = await provider.open("/scene.ts", "w")
+    try {
+      await file.writeFile(canvas.id)
+    } finally {
+      await file.close()
+    }
+    expect(await readFile(path.join(canvas.root, "scene.ts"), "utf8")).toBe(canvas.id)
+    if (canvas === a) await expect(provider.open("/link/other.ts", "w")).rejects.toThrow()
+  }
+})
+
+it("rejects invalid, missing, overlapping and linked canvas roots before VM creation", async () => {
+  const settings = await options()
+  const dir = path.dirname(settings.workspace)
+  const root = path.join(dir, "canvas")
+  const alias = path.join(dir, "alias")
+  const skill = path.join(dir, "skill")
+  const id = "a".repeat(32)
+  await mkdir(root)
+  await mkdir(skill)
+  await symlink(root, alias)
+  const create = vi.fn(async () => fakeVm())
+  let canvas = { id, root }
+  const sandbox = new GondolinSandbox(
+    {
+      ...settings,
+      skills: [{ name: "alpha", filePath: path.join(skill, "SKILL.md") }],
+      currentCanvas: () => canvas,
+    },
+    create,
+  )
+  for (const invalid of [id.toUpperCase(), id.slice(1), `${id}0`, `../${id}`, `${id}/a`]) {
+    canvas = { id: invalid, root }
+    await expect(sandbox.run("write", undefined, 5, async () => {})).rejects.toThrow("canvas mount")
+  }
+  for (const invalid of [
+    "/",
+    "relative",
+    dir,
+    settings.workspace,
+    skill,
+    alias,
+    path.join(dir, "missing"),
+    `${root}/../canvas`,
+  ]) {
+    canvas = { id, root: invalid }
+    await expect(sandbox.run("bash", undefined, 5, async () => {})).rejects.toThrow("canvas mount")
+  }
+  expect(create).not.toHaveBeenCalled()
+})
+
+it("uses the bound absolute path in read, write and edit and refuses disposable canvas aliases", async () => {
+  const settings = await options()
+  const canvas = { id: "a".repeat(32), root: path.join(path.dirname(settings.workspace), "canvas") }
+  const mount = `/threejs/${canvas.id}`
+  const file = `${mount}/src/scene.ts`
+  await mkdir(canvas.root)
+  let bound = true
+  const fs = {
+    mkdir: vi.fn(),
+    access: vi.fn(),
+    readFileStream: vi.fn(async () => Readable.from([Buffer.from("before")])),
+    writeFile: vi.fn(),
+  }
+  const sandbox = new GondolinSandbox(
+    { ...settings, currentCanvas: () => (bound ? canvas : undefined) },
+    async () => Object.assign(fakeVm(), { fs }),
+  )
+  const tools = await gondolinCodingTools(sandbox, (tool) => ({
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.parameters,
+    async execute(args) {
+      await tool.execute("call", args, undefined, undefined, undefined as never)
+      return {}
+    },
+  }))
+  const call = (name: string, target: string) => {
+    const tool = tools.find((t) => t.name === name)
+    if (!tool) throw new Error("Missing coding tool")
+    return tool.execute(
+      {
+        path: target,
+        content: "new",
+        edits: [{ oldText: "before", newText: "after" }],
+      },
+      {} as never,
+      {} as never,
+    )
+  }
+  await expect(call("read", file)).resolves.toMatchObject({ structuredOutput: "before" })
+  await call("write", file)
+  await call("edit", file)
+  expect(fs.mkdir).toHaveBeenCalledWith(`${mount}/src`, expect.anything())
+  expect(fs.readFileStream).toHaveBeenCalledWith(file, expect.anything())
+  expect(fs.writeFile).toHaveBeenNthCalledWith(1, file, "new", expect.anything())
+  expect(fs.writeFile).toHaveBeenNthCalledWith(2, file, "after", expect.anything())
+  for (const tool of tools) expect(tool.description).toContain("/threejs/<canvasId>/")
+  for (const target of [
+    "/threejs",
+    `${mount}2/scene.ts`,
+    `${mount}/../${canvas.id}/file`,
+    `${mount}/../../workspace/file`,
+    `..${file}`,
+    `/threejs/${"b".repeat(32)}/file`,
+  ])
+    await expect(call("write", target)).rejects.toThrow("canvas mount")
+  bound = false
+  for (const name of ["read", "write", "edit"])
+    await expect(call(name, file)).rejects.toThrow("canvas mount")
+  expect(fs.writeFile).toHaveBeenCalledTimes(2)
+  await call("write", "ordinary")
+  expect(fs.writeFile).toHaveBeenLastCalledWith("/workspace/ordinary", "new", expect.anything())
 })
 
 it("uses Gondolin's actual host provider to reject escaping symlinks", async () => {

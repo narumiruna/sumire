@@ -14,6 +14,7 @@ import { assistantText, checkpointId } from "./entries.js"
 import type { GeneratedMedia, GeneratedMediaFiles } from "./media.js"
 import {
   canAdmitSavedInput,
+  canvasBindingKey,
   captureAnswerBindings,
   captureInterruptedBindings,
   OutboxDoc,
@@ -46,6 +47,7 @@ export class DurableOutbox {
     private readonly harness: Harness,
     private readonly files?: GeneratedMediaFiles,
     private readonly beforeSubmit?: (pending: PendingResponse) => Promise<() => void>,
+    private readonly admitCanvas?: (pending: PendingResponse) => void,
   ) {}
 
   async record(pending: PendingResponse): Promise<void> {
@@ -56,10 +58,23 @@ export class DurableOutbox {
         this.harness.snapshot(ProjectBindingDoc, projectBindingKey(project, reference), context)
       for (const reference of [project.checkpoint, project.replyToBotMessageId]) {
         if (reference === undefined) continue
+        if (project.liveCanvas) {
+          const shared = await this.harness.snapshot(
+            ProjectBindingDoc,
+            canvasBindingKey(project, reference),
+            context,
+          )
+          if (shared?.canvasId) {
+            pending.replyCanvasId = shared.canvasId
+            if (shared.projectId) project.projectId = shared.projectId
+            break
+          }
+        }
         let binding = await bindingFor(reference)
         if (!binding) continue
         const retry = binding.retryReference
         if (retry !== undefined) binding = await bindingFor(retry)
+        if (binding?.canvasId) pending.replyCanvasId = binding.canvasId
         if (binding?.projectId) project.projectId = binding.projectId
         else if (retry !== undefined && binding?.retryReference === retry)
           pending.projectRetryReference = retry
@@ -69,12 +84,14 @@ export class DurableOutbox {
     const admission = pending.sceneAdmission
     if (admission?.selection.kind === "reply") {
       const { checkpoint, messageId } = admission.selection
-      if (
-        checkpoint &&
-        (await this.harness.snapshot(SceneBindingDoc, checkpoint, context))?.sceneId
-      )
+      const scene =
+        checkpoint && (await this.harness.snapshot(SceneBindingDoc, checkpoint, context))?.sceneId
+      if (checkpoint && scene) {
         admission.selection = { kind: "reply", checkpoint }
-      else if (
+        // Older live answers predate topic-wide project bindings but kept an exact scene ID.
+        if (project?.liveCanvas && project.checkpoint === checkpoint && !project.projectId)
+          pending.replyCanvasId ??= scene
+      } else if (
         messageId !== undefined &&
         (
           await this.harness.snapshot(
@@ -87,6 +104,7 @@ export class DurableOutbox {
         admission.selection = { kind: "reply", messageId }
       else admission.selection = { kind: "none" }
     }
+    this.admitCanvas?.(pending)
     await this.harness.commit(async (tx) => {
       ;(await tx.doc(OutboxDoc)).pending.push(pending)
     }, context)
@@ -236,7 +254,10 @@ export class DurableOutbox {
       requestId,
       ...(entry ? { entryId: checkpointId(entry) } : {}),
       ...(entry && pending?.projectPreview ? { projectPreview: pending.projectPreview } : {}),
-      ...((pending?.projectBuildFailed || pending?.projectCheckpoint) &&
+      ...((pending?.projectBuildFailed ||
+        pending?.projectCheckpoint ||
+        pending?.canvasId ||
+        pending?.replyCanvasId) &&
       pending.projectAdmission?.topicId !== undefined
         ? { projectTopicId: pending.projectAdmission.topicId }
         : {}),

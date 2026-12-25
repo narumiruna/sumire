@@ -10,9 +10,13 @@ const withdraw = /^canvas:withdraw:([a-f0-9]{32})$/u
 
 export function telegramCanvas(api: Api): SendCanvas {
   return async (owner, source, url, id, signal) => {
+    const sharing =
+      owner.chatId < 0
+        ? "原群組同一話題的成員都可以用本人帳號回覆這則訊息，要求修改並發布作品。"
+        : ""
     const message = await api.sendMessage(
       owner.chatId,
-      `即時畫布：${url}\n畫布一開始是空白的，第一版通過驗證後會自動顯示。\n每個通過驗證的版本（含創作中的版本）和所有隨附素材都會自動公開。任何取得連結的人都能查看。只有建立者可以撤下畫布。`,
+      `即時畫布：${url}\n畫布一開始是空白的，第一版通過驗證後會自動顯示。\n每個通過驗證的版本（含創作中的版本）和所有隨附素材都會自動公開。任何取得連結的人都能查看。${sharing}只有建立者可以撤下畫布。`,
       {
         ...(owner.topicId !== null ? { message_thread_id: owner.topicId } : {}),
         reply_parameters: { message_id: source },

@@ -2,7 +2,7 @@
 
 This private workspace builds, previews, and serves Three.js projects. It does not depend on the Telegram bot or manage approvals.
 
-The bot uses `projectComponents(path)` from the worker entry point to compare validated workspace-relative directories across builds. The worker still checks the path and opens each directory inside the workspace when it takes the source snapshot.
+The bot selects the [private canvas root](../../docs/webui.md#canvas-working-files) for live builds or a chat workspace directory for standalone builds. A live build normally uses `.` within that root. The worker validates relative paths with `projectComponents(path)` and opens each directory inside the selected workspace when it takes the source snapshot.
 
 ## Quick start
 

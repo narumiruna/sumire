@@ -6,6 +6,11 @@ import { type IFileSystem, InMemoryFs, MountableFs, OverlayFs, ReadWriteFs } fro
 export const workspace = "/workspace"
 export const maxFileBytes = 20_000_000
 
+export interface CanvasMount {
+  id: string
+  root: string
+}
+
 interface Mount {
   mountPoint: string
   root: string
@@ -14,6 +19,7 @@ interface Mount {
 /** Only trusted setup creates this description. Workers reconstruct their own mounts from it. */
 export interface MountSpec {
   workspace: Mount
+  canvas?: Mount
   skills: Mount[]
 }
 
@@ -90,8 +96,35 @@ export async function createMountSpec(
   }
 }
 
-function mountFor(spec: MountSpec, file: string) {
+/** Never add a request's private tree to the chat's shared mount description. */
+export async function withCanvasMount(
+  spec: MountSpec,
+  { id, root }: CanvasMount,
+): Promise<MountSpec> {
+  try {
+    if (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)) denied()
+    const canonical = await directory(root, false)
+    if (
+      [spec.workspace, ...spec.skills].some(
+        (other) => within(other.root, canonical) || within(canonical, other.root),
+      )
+    )
+      denied()
+    return { ...spec, canvas: { mountPoint: `/threejs/${id}`, root: canonical } }
+  } catch {
+    throw new Error("Invalid Native canvas mount")
+  }
+}
+
+export function writableMount(spec: MountSpec, file: string) {
   if (within(workspace, file)) return spec.workspace
+  if (spec.canvas && within(spec.canvas.mountPoint, file)) return spec.canvas
+  return undefined
+}
+
+function mountFor(spec: MountSpec, file: string) {
+  const writable = writableMount(spec, file)
+  if (writable) return writable
   return spec.skills.find(({ mountPoint }) => within(mountPoint, file))
 }
 
@@ -154,7 +187,7 @@ export async function createPrivateFile(
   bytes: string | Uint8Array,
   signal?: AbortSignal,
 ) {
-  if (!within(workspace, file)) denied()
+  if (!writableMount(spec, file)) denied()
   const { target } = await inspect(spec, file)
   signal?.throwIfAborted()
   const handle = await open(target, "wx", 0o600)
@@ -198,7 +231,8 @@ export async function openForRead(spec: MountSpec, file: string) {
 /** MountableFs routes /skills/name/file as /file. The overlay must therefore start at /. */
 export function createFilesystem(spec: MountSpec): IFileSystem {
   // Revalidate before a worker constructs backends that canonicalize roots at startup.
-  for (const { root } of [spec.workspace, ...spec.skills]) {
+  const writable = spec.canvas ? [spec.workspace, spec.canvas] : [spec.workspace]
+  for (const { root } of [...writable, ...spec.skills]) {
     if (realpathSync(root) !== root) denied()
   }
   const base = new InMemoryFs({}, { maxTotalBytes: 64 * 1024 * 1024 })
@@ -206,14 +240,14 @@ export function createFilesystem(spec: MountSpec): IFileSystem {
   const fs = new MountableFs({
     base,
     mounts: [
-      {
-        mountPoint: workspace,
+      ...writable.map(({ mountPoint, root }) => ({
+        mountPoint,
         filesystem: new ReadWriteFs({
-          root: spec.workspace.root,
+          root,
           maxFileReadSize: maxFileBytes,
           maxCopySize: maxFileBytes,
         }),
-      },
+      })),
       ...spec.skills.map(({ mountPoint, root }) => ({
         mountPoint,
         filesystem: new OverlayFs({
@@ -227,7 +261,7 @@ export function createFilesystem(spec: MountSpec): IFileSystem {
   })
   async function checked(input: string, write = false, tree = false) {
     const file = posix.resolve(workspace, input)
-    if (write && !within(workspace, file) && !within("/tmp", file)) denied()
+    if (write && !writableMount(spec, file) && !within("/tmp", file)) denied()
     if (mountFor(spec, file)) {
       try {
         await inspect(spec, file, tree)

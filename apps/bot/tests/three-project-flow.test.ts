@@ -371,10 +371,10 @@ async function setup(
     if (!button) throw new Error("Missing project confirmation")
     return button
   }
-  const publish = async (reply?: number, previous = false) => {
+  const publish = async (reply?: number, previous = false, from: User = user) => {
     pi.enqueue(threeProjectToolName, previous ? { previous: true } : { path: "demo" }, false)
     pi.enqueueAnswer("Updated the project on your canvas.")
-    await send(reply)
+    await send(reply, from)
     return latest("Updated the project on your canvas.")
   }
   const reopen = async () => {
@@ -724,6 +724,45 @@ it("rechecks live grants before publishing a new project from an ordinary reply"
   expect(f.canvas.sent).toHaveBeenCalledOnce()
 })
 
+it("carries blank and failed canvas links through replies by different members and a restart", async () => {
+  const f = await setup(forum, 42, true)
+  f.pi.enqueue(openCanvasToolName, {}, false)
+  f.pi.enqueueAnswer("A blank canvas.")
+  await f.send()
+  const { id, button } = f.canvasReceipt()
+  f.pi.enqueueAnswer("What should change?")
+  await f.send(button.id, other)
+  const linked = f.latest("What should change?")
+  expect(JSON.stringify(f.pi.requests.at(-1))).toContain(`/threejs/${id}`)
+  const failure = await f.failBuild(linked)
+  expect(f.worker.build).toHaveBeenCalledOnce()
+  expect(f.store.targetForCanvas(f.owner, id)).toBeUndefined()
+
+  // Another canvas with the same title must not affect selection.
+  f.pi.enqueue(openCanvasToolName, {})
+  await f.send()
+  const second = f.canvasReceipt(1)
+  const registry = await f.reopen()
+  f.pi.enqueue(openCanvasToolName, {}, false)
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  const retried = await liveRequest(registry, 7200, failure, other)
+  const release = f.store.activeCanvasRelease(f.actor, id)
+  expect(release?.revision).toBe(1)
+  expect(retried).toMatchObject({
+    projectPreview: {
+      userId: other.id,
+      projectId: release?.projectId,
+      published: { canvasId: id, revision: 1, ownerId: user.id },
+    },
+  })
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  expect(await liveRequest(registry, 7202, f.latest("A blank canvas."), user)).toMatchObject({
+    projectPreview: { projectId: release?.projectId, published: { canvasId: id, revision: 2 } },
+  })
+  expect(f.store.activeCanvasRelease(f.actor, second.id)).toBeUndefined()
+  expect(f.canvas.sent).toHaveBeenCalledTimes(2)
+})
+
 it("reuses the blank canvas on a creator retry and keeps the last release on a failed edit", async () => {
   const f = await setup(forum, 42, true)
   f.pi.enqueue(openCanvasToolName, {}, false)
@@ -836,7 +875,7 @@ it("does not confuse a non-forum reply thread with a Telegram forum topic", asyn
   expect(f.scenes.publicCanvas(id)).toBeUndefined()
 })
 
-it("reads the committed source, not workspace changes, through creator replies and rollback", async () => {
+it("reads the committed source, not workspace changes, through same-topic replies and rollback", async () => {
   const f = await setup(forum, 42, "with-read")
   const answer = await f.publish()
   expect(f.offeredThreeTools()).toContain(readProjectToolName)
@@ -852,13 +891,12 @@ it("reads the committed source, not workspace changes, through creator replies a
     "original code: original",
   )
   expect(await read(button.id, { tree: "published", path: "index.html" })).toContain("./view.js")
-  for (const [from, topic] of [
-    [other, 42],
-    [user, 43],
-  ] as const)
-    expect(await read(button.id, { path: "src/main.js" }, from, topic)).toContain(
-      "Reply to your original public canvas",
+  for (const reply of [button.id, answer]) {
+    expect(await read(reply, { path: "src/main.js" }, other)).toContain("original code: original")
+    expect(await read(reply, { path: "src/main.js" }, other, 43)).toContain(
+      "Reply to the original public canvas",
     )
+  }
   expect(f.worker.build).toHaveBeenCalledOnce()
   f.source.text = "updated"
   await f.publish(button.id)
@@ -872,7 +910,7 @@ it("reads the committed source, not workspace changes, through creator replies a
   await f.click(button)
   expect(f.scenes.publicCanvas(id)).toBeUndefined()
   expect(await read(answer, { path: "src/main.js" })).toContain(
-    "Reply to your original public canvas",
+    "Reply to the original public canvas",
   )
 })
 
@@ -908,22 +946,17 @@ it("reads a live checkpoint without changing its build slot or delivery", async 
   expect(f.canvas.sent).toHaveBeenCalledOnce()
 })
 
-it("builds on the original blank canvas and edits or rolls back only for its creator", async () => {
+it("shares a blank canvas, edits and rollback in its topic without transferring ownership", async () => {
   const f = await setup(forum, 42, true)
   f.pi.enqueue(openCanvasToolName, {})
   await f.send()
   const { id, button: canvas } = f.canvasReceipt()
   expect(f.scenes.readOwned(f.actor, id)).toMatchObject(blankCanvas)
   expect(f.store.targetForCanvas(f.owner, id)).toBeUndefined()
-  for (const [sender, topic] of [
-    [other, 42],
-    [user, 99],
-  ] as const) {
-    f.pi.enqueue(threeProjectToolName, { path: "demo" })
-    await f.send(canvas.id, sender, topic)
-  }
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  await f.send(canvas.id, user, 99)
   expect(f.worker.build).not.toHaveBeenCalled()
-  const first = await f.publish(canvas.id)
+  const first = await f.publish(canvas.id, false, other)
   const release = f.store.activeCanvasRelease(f.actor, id)
   if (!release) throw new Error("Missing project")
   expect(release.revision).toBe(1)
@@ -934,7 +967,11 @@ it("builds on the original blank canvas and edits or rolls back only for its cre
   expect(edited?.manifest).not.toEqual(release.manifest)
   f.pi.enqueueAnswer("Which part?")
   await f.send(first)
-  await f.publish(f.latest("Which part?"), true)
+  await f.publish(f.latest("Which part?"), true, other)
+  expect(f.store.target({ ...f.owner, userId: other.id }, canvas.id)).toBeUndefined()
+  expect(f.store.targetForCanvas({ ...f.owner, userId: other.id }, id)).toBeUndefined()
+  await f.click(canvas, canvas.id, other)
+  expect(f.scenes.publicCanvas(id)?.owner).toEqual(f.actor)
   expect(f.worker.preview).toHaveBeenCalledOnce()
   expect(f.store.activeCanvasRelease(f.actor, id)).toEqual({ ...release, revision: 3 })
   expect(f.store.target(f.owner, canvas.id)).toEqual({ projectId: release.projectId, revision: 3 })
@@ -1589,18 +1626,28 @@ it("creates one project for the first checkpoint and pins its path and canvas un
   expect(f.canvas.sent).toHaveBeenCalledOnce()
 })
 
-function liveRequest(registry: ChatSessionRegistry, sourceMessageId: number, reply?: number) {
+function liveRequest(
+  registry: ChatSessionRegistry,
+  sourceMessageId: number,
+  reply?: number,
+  from: User = user,
+) {
   return registry.submit(forum.id, "Build on the live canvas", {
     routing: reply ? "reply" : "main",
     replyToMessageId: reply,
-    sceneActor: { userId: user.id, topicId: 42, hasReply: !!reply },
+    sceneActor: { userId: from.id, topicId: 42, hasReply: !!reply },
     projectAdmission: {
-      userId: user.id,
+      userId: from.id,
       topicId: 42,
       liveCanvas: true,
       replyToBotMessageId: reply,
     },
-    delivery: { mode: "default", sourceMessageId, statusMessageId: sourceMessageId + 1 },
+    delivery: {
+      mode: "default",
+      sourceMessageId,
+      statusMessageId: sourceMessageId + 1,
+      groupSender: { userId: from.id, topicId: 42 },
+    },
   })
 }
 
@@ -1751,6 +1798,54 @@ it.each(["checkpoint", "final"] as const)(
   },
 )
 
+it("recovers a collaborator's committed release and Telegram reply without replay or ownership transfer", async () => {
+  const f = await setup(forum, 42, true)
+  const answer = await f.publish()
+  const { id } = f.canvasReceipt()
+  const first = f.store.activeCanvasRelease(f.actor, id)
+  const publish = f.store.publishCanvas.bind(f.store)
+  vi.spyOn(f.store, "publishCanvas").mockImplementationOnce((...args) => {
+    publish(...args)
+    throw new Error("Lost store response")
+  })
+  vi.spyOn(f.store, "canvasReceipt").mockImplementationOnce(() => {
+    throw new Error("Interrupted before recovery")
+  })
+  f.pi.enqueue(threeProjectToolName, { path: "demo" }, false)
+  f.pi.enqueueAnswer("")
+  await liveRequest(f.registry, 7100, answer, other)
+  expect(f.store.activeCanvasRelease(f.actor, id)).toMatchObject({
+    projectId: first?.projectId,
+    revision: 2,
+  })
+  const registry = await f.reopen()
+  const delivery = createTelegramDelivery(
+    {
+      isConfigured: false,
+      publish: async () => {
+        throw new Error("Unexpected post")
+      },
+    },
+    f.pi.logger,
+  )
+  await recoverTelegramResponses(f.bot, registry, delivery, [forum.id], f.pi.logger, {
+    store: f.store,
+    scenes: f.scenes,
+    authorize: (owner) => assertThreeProjectAccess(f.control, owner),
+  })
+  await vi.waitFor(() =>
+    expect(f.messages.find((m) => m.id === 7101)?.text).toContain("作品已發布到原畫布。"),
+  )
+  expect(f.store.publishCanvas).toHaveBeenCalledOnce()
+  expect(f.worker.build).toHaveBeenCalledTimes(2)
+  expect(f.store.targetForCanvas({ ...f.owner, userId: other.id }, id)).toBeUndefined()
+  f.pi.enqueue(threeProjectToolName, { path: "demo" })
+  expect(await liveRequest(registry, 7102, 7101)).toMatchObject({
+    projectPreview: { projectId: first?.projectId, published: { canvasId: id, revision: 3 } },
+  })
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+})
+
 it("does not admit a checkpoint for an old standalone request even when live tools are now enabled", async () => {
   const f = await setup(forum, 42, true)
   f.pi.enqueue(threeProjectToolName, milestone)
@@ -1869,7 +1964,7 @@ it("recovers an interrupted checkpoint in the same topic without reporting or re
   expect(f.messages.map((m) => m.text)).not.toContain("作品已發布到原畫布。")
   expect(f.worker.build).toHaveBeenCalledOnce()
   f.pi.enqueue(threeProjectToolName, { path: "demo" })
-  expect(await liveRequest(registry, 5082, 5081)).toMatchObject({
+  expect(await liveRequest(registry, 5082, 5081, other)).toMatchObject({
     projectPreview: { published: { canvasId: id, revision: 2 } },
   })
   expect(f.canvas.sent).toHaveBeenCalledOnce()

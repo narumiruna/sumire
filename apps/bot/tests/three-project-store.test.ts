@@ -4,6 +4,8 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { type ProjectArtifact, threeProjectLimits } from "@narumitw/sumire-three-projects/types"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { admitCanvas, resolveCanvas } from "../src/agent/durable/canvas-target.js"
+import type { PendingResponse } from "../src/agent/durable/state.js"
 import { type SceneOwner, SceneStore } from "../src/scenes/store.js"
 import { ThreeProjectStore } from "../src/three-projects/store.js"
 import type { ProjectTarget } from "../src/three-projects/types.js"
@@ -93,6 +95,84 @@ function state(project: string) {
   const path = join(options.publicPath, project, "state.json")
   return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined
 }
+
+describe("live canvas selection", () => {
+  const creator = { userId: owner.userId, chatId: -100, topicId: 42 }
+  const editor = { userId: other.userId, topicId: creator.topicId }
+  const reply = (messageId: number): PendingResponse => ({
+    requestId: "edit",
+    conversationId: 1 as PendingResponse["conversationId"],
+    content: "Edit",
+    delivery: { sourceMessageId: 100, groupSender: editor, mode: "default" },
+    sceneAdmission: { ...editor, selection: { kind: "none" } },
+    projectAdmission: { ...editor, liveCanvas: true, replyToBotMessageId: messageId },
+  })
+  const select = (pending: PendingResponse, chatId = creator.chatId) =>
+    resolveCanvas(pending, chatId, store, scenes)
+
+  it("checks the authenticated editor, exact receipt and scope before exposing even a blank canvas", () => {
+    const id = deliveredCanvas(10, creator)
+    const otherId = deliveredCanvas(11, creator)
+    const pending = reply(10)
+    const before = structuredClone(pending)
+    expect(select(pending)).toEqual({ id, owner: creator })
+    expect(pending).toEqual(before)
+    expect(select(pending, -101)).toBeUndefined()
+    expect(
+      select({ ...pending, delivery: { ...pending.delivery, groupSender: undefined } }),
+    ).toBeUndefined()
+    expect(
+      select({
+        ...pending,
+        delivery: { ...pending.delivery, groupSender: { ...editor, userId: 777 } },
+      }),
+    ).toBeUndefined()
+    expect(select({ ...pending, canvasId: otherId })).toBeUndefined()
+    const conflict = { ...pending, replyCanvasId: otherId }
+    expect(select(conflict)).toBeUndefined()
+    admitCanvas(conflict, creator.chatId, store, scenes)
+    expect(select(conflict)).toBeUndefined()
+    expect(select({ ...pending, openingCanvas: true })).toBeUndefined()
+    expect(select({ ...pending, sceneAdmission: undefined })).toBeUndefined()
+    const pasted = {
+      ...pending,
+      content: `https://showcase.example/three/${id}`,
+      projectAdmission: { ...editor, liveCanvas: true as const },
+    }
+    expect(select(pasted)).toBeUndefined()
+    expect(select({ ...pasted, canvasId: id })).toBeUndefined()
+    const sending = scenes.openCanvas(creator, "sending")
+    scenes.claimCanvas(creator, sending.id)
+    expect(select({ ...reply(12), replyCanvasId: sending.id })).toBeUndefined()
+    expect(scenes.canvasByMessage({ ...creator, ...editor }, 10)).toBeUndefined()
+    expect(scenes.canvasDelivery({ ...creator, ...editor }, id)).toBeUndefined()
+    admitCanvas(pending, creator.chatId, store, scenes)
+    expect(pending.replyCanvasId).toBe(id)
+    scenes.unpublish(creator, id, "withdraw")
+    expect(select(pending)).toBeUndefined()
+  })
+
+  it("shares only a published canvas notice, never a preview, standalone notice or withdrawal right", () => {
+    const id = deliveredCanvas(10, creator)
+    const draft = store.save(creator, undefined, "legacy", fixture("one"), undefined, id)
+    const token = store.bindPreview(creator, draft.id, 11, [12])
+    const receipt = store.confirm(creator, token, 11, authorize)
+    store.bindPublication(creator, draft.projectId, receipt.withdrawToken, 13)
+    const standalone = store.save(creator, undefined, "standalone", fixture("two"))
+    const standaloneToken = store.bindPreview(creator, standalone.id, 14)
+    const standaloneReceipt = store.confirm(creator, standaloneToken, 14, authorize)
+    store.bindPublication(creator, standalone.projectId, standaloneReceipt.withdrawToken, 15)
+    restart()
+    for (const message of [11, 12, 14, 15]) expect(select(reply(message))).toBeUndefined()
+    expect(select(reply(13))).toEqual({ id, owner: creator })
+    expect(() =>
+      store.withdraw({ ...creator, ...editor }, receipt.withdrawToken, 13, authorize),
+    ).toThrow()
+    store.withdraw(creator, receipt.withdrawToken, 13, authorize)
+    expect(select(reply(13))).toBeUndefined()
+    expect(select(reply(10))).toBeUndefined()
+  })
+})
 
 describe("Three.js project storage", () => {
   it("publishes only fresh bytes, binds the canvas for edits, and verifies the current release on replay", () => {

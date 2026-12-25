@@ -63,8 +63,35 @@ export class SandboxCapacity {
   }
 }
 
+interface CanvasMount {
+  id: string
+  root: string
+}
+
+function within(root: string, file: string) {
+  return file === root || file.startsWith(root === "/" ? "/" : `${root}/`)
+}
+
+async function canvasMount({ id, root }: CanvasMount, otherRoots: string[]) {
+  try {
+    if (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)) throw new Error()
+    if (!path.isAbsolute(root) || path.resolve(root) !== root || root === "/") throw new Error()
+    // macOS exposes temporary directories through these system aliases.
+    if (process.platform === "darwin" && (within("/var", root) || within("/tmp", root)))
+      root = `/private${root}`
+    if (!(await lstat(root)).isDirectory() || (await realpath(root)) !== root) throw new Error()
+    if (otherRoots.some((other) => within(other, root) || within(root, other))) throw new Error()
+    const provider = new RealFSProvider(root)
+    if (provider.rootPath !== root) throw new Error()
+    return { mountPoint: `/threejs/${id}`, provider }
+  } catch {
+    throw new Error("Invalid sandbox canvas mount")
+  }
+}
+
 export interface GondolinOptions {
   workspace: string
+  currentCanvas?: () => CanvasMount | undefined
   skills: { name: string; filePath: string }[]
   image?: string
   allowedHosts?: string[]
@@ -74,6 +101,12 @@ export interface GondolinOptions {
   authorizeShell(): (environment: NodeJS.ProcessEnv) => void
 }
 export type CreateVm = (options: VMOptions) => Promise<VM>
+
+type SandboxAction<T> = (
+  vm: VM,
+  signal: AbortSignal,
+  resolvePath: (file: string) => string,
+) => Promise<T>
 
 /** Workspace files belong to a chat. VM, root disk, processes and /tmp belong to one tool call. */
 export class GondolinSandbox {
@@ -95,7 +128,7 @@ export class GondolinSandbox {
     name: string,
     signal: AbortSignal | undefined,
     seconds: number,
-    action: (vm: VM, signal: AbortSignal) => Promise<T>,
+    action: SandboxAction<T>,
   ): Promise<T> {
     if (this.closed) throw new Error("Sandbox is closed")
     if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 3_600)
@@ -122,11 +155,7 @@ export class GondolinSandbox {
     }
   }
 
-  private async invoke<T>(
-    name: string,
-    signal: AbortSignal,
-    action: (vm: VM, signal: AbortSignal) => Promise<T>,
-  ): Promise<T> {
+  private async invoke<T>(name: string, signal: AbortSignal, action: SandboxAction<T>): Promise<T> {
     const release = await this.options.capacity.acquire(signal)
     let vm: VM | undefined
     let closing: Promise<void> | undefined
@@ -141,16 +170,21 @@ export class GondolinSandbox {
       await mkdir(this.options.workspace, { recursive: true, mode: 0o700 })
       if ((await lstat(this.options.workspace)).isSymbolicLink())
         throw new Error("Sandbox workspace must not be a symlink")
-      const mounts: NonNullable<VMOptions["vfs"]>["mounts"] = {
-        [guestWorkdir]: new RealFSProvider(await realpath(this.options.workspace)),
-      }
+      const workspace = new RealFSProvider(await realpath(this.options.workspace))
+      const mounts: NonNullable<VMOptions["vfs"]>["mounts"] = { [guestWorkdir]: workspace }
+      const roots = [workspace.rootPath]
       for (const skill of this.options.skills) {
         if (!/^[a-z0-9][a-z0-9_-]*$/iu.test(skill.name))
           throw new Error("Invalid sandbox skill name")
-        mounts[`/skills/${skill.name}`] = new ReadonlyProvider(
-          new RealFSProvider(path.dirname(skill.filePath)),
-        )
+        const provider = new RealFSProvider(path.dirname(skill.filePath))
+        mounts[`/skills/${skill.name}`] = new ReadonlyProvider(provider)
+        roots.push(provider.rootPath)
       }
+      const canvas = ["read", "write", "edit", "bash"].includes(name)
+        ? this.options.currentCanvas?.()
+        : undefined
+      const mount = canvas && (await canvasMount(canvas, roots))
+      if (mount) mounts[mount.mountPoint] = mount.provider
       const validateShell = name === "bash" ? this.options.authorizeShell() : undefined
       const environment = name === "bash" ? await this.options.shellEnvironment(signal) : {}
       signal.throwIfAborted()
@@ -210,7 +244,7 @@ export class GondolinSandbox {
       authorize()
       await vm.start()
       authorize()
-      return await action(vm, signal)
+      return await action(vm, signal, (file) => guestPath(file, mount?.mountPoint))
     } finally {
       close()
       try {
@@ -223,16 +257,30 @@ export class GondolinSandbox {
   }
 }
 
-export function guestPath(file: string): string {
+export function guestPath(file: string, canvasPath?: string): string {
   if (file.includes("\0")) throw new Error("Invalid guest path")
-  if (file === "~" || file.startsWith("~/")) return path.posix.resolve("/root", file.slice(2))
-  return path.posix.resolve(guestWorkdir, file)
+  const resolved =
+    file === "~" || file.startsWith("~/")
+      ? path.posix.resolve("/root", file.slice(2))
+      : path.posix.resolve(guestWorkdir, file)
+  // Never silently write an unbound canvas path to the disposable guest disk.
+  if (within("/threejs", file) || within("/threejs", resolved)) {
+    if (
+      !canvasPath ||
+      !within(canvasPath, file) ||
+      file.split("/").includes("..") ||
+      file.includes("\\") ||
+      /\p{Surrogate}/u.test(file)
+    )
+      throw new Error("Use an absolute path under the current canvas mount")
+  }
+  return resolved
 }
 
 export async function boundedFile(vm: VM, file: string, signal: AbortSignal): Promise<Buffer> {
   const chunks: Buffer[] = []
   let size = 0
-  for await (const chunk of await vm.fs.readFileStream(guestPath(file), { signal })) {
+  for await (const chunk of await vm.fs.readFileStream(file, { signal })) {
     const bytes = Buffer.from(chunk)
     size += bytes.length
     if (size > 20_000_000) throw new Error("File exceeds 20000000 byte limit")
@@ -246,8 +294,8 @@ export async function imageType(
   file: string,
   signal: AbortSignal,
 ): Promise<string | undefined> {
-  await vm.fs.access(guestPath(file), { mode: constants.R_OK, signal })
-  const stream = await vm.fs.readFileStream(guestPath(file), { signal, chunkSize: 64 })
+  await vm.fs.access(file, { mode: constants.R_OK, signal })
+  const stream = await vm.fs.readFileStream(file, { signal, chunkSize: 64 })
   try {
     for await (const chunk of stream) {
       const b = Buffer.from(chunk)

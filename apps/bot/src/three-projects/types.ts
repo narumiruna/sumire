@@ -36,7 +36,8 @@ export type ProjectAdmission = ProjectActor & {
 // Keep the existing outbox field so old previews retain their original delivery contract.
 export type ProjectPreviewReceipt = ProjectActor & { projectId: string } & (
     | { id: string }
-    | { published: { canvasId: string; revision: number } }
+    // The outer userId is always the requesting human. Older receipts were creator-only.
+    | { published: { canvasId: string; revision: number; ownerId?: number } }
   )
 
 export interface ProjectTarget {

@@ -32,11 +32,15 @@ With live tools enabled, a request to create or edit a 3D work defaults to **pub
 
 Only a published final confirms completion. A local HTML file or browser test does not deliver the project to Telegram. These are model instructions, not a text parser or a new permission grant. Standalone previews still require the creator's confirmation.
 
-After confirmed delivery, `threejs_open_canvas` returns `canvasId`, `url`, `canvasRevision`, `status: "published"` and `delivered: true` in the first line of text and in `details`. These fields describe the public canvas, not a project build. Do not pass the ID or URL to the build or read tool.
+After confirmed delivery, `threejs_open_canvas` returns `canvasId`, `url`, `canvasRevision`, `workspacePath`, `status: "published"` and `delivered: true` in the first line of text and in `details`. This confirms delivery, not a build. For edits the bot supplies the selected root in the request prompt.
+
+Any identified human in the original approved group and topic can edit and publish by replying to the original public canvas message or a confirmed linked reply. The existing tool grants still apply. A URL or path never authorizes an edit. Private chats, standalone projects and Telegram withdrawal remain creator-only. An administrator can restore visibility.
+
+Use coding tools to inspect and edit the private files at `/threejs/<canvasId>/`. Preserve unpublished changes. For an older live project with an empty root, [verify and copy the originals once](../../docs/webui.md#canvas-working-files) with explicit creator confirmation.
 
 ## Read contract
 
-`threejs_read_project` reads the creator's current public canvas project in the original chat and topic. It never opens a canvas, reads the workspace or selects a project by URL. Use the original canvas reply or a linked answer.
+`threejs_read_project` optionally inspects the current live revision, not the working files. It neither opens a canvas nor grants workspace access. Do not overwrite unpublished work with its results.
 
 | Model input | Effect |
 | --- | --- |
@@ -52,10 +56,13 @@ The optional [source snapshot](../../docs/webui.md#enable-project-publishing) co
 
 | Model input | Effect |
 | --- | --- |
-| `{"path":"shrine"}` or `{"path":"shrine","stage":"final"}` | Publish the live final or prepare a standalone preview for creator confirmation. |
-| `{"path":"shrine","stage":"checkpoint"}` | Publish an intermediate revision on an authorized Live Canvas only. |
-| `{"previous":true}` | Explicit rollback to the preceding final, even from a checkpoint. Use alone, without checkpoints in the same request. Standalone approval still applies. |
+| `{"path":"/threejs/0123456789abcdef0123456789abcdef"}` | Publish the live final (`stage` defaults to `"final"`). |
+| `{"path":"/threejs/0123456789abcdef0123456789abcdef","stage":"checkpoint"}` | Publish an intermediate revision on the same live canvas. |
+| `{"path":"shrine"}` | Prepare a standalone preview for creator confirmation. |
+| `{"previous":true}` | Restore the preceding final, not the working files. Use alone, without checkpoints in the same request. Standalone approval still applies. |
 
-Use a workspace-relative project directory (1–240 characters). The host supplies the owner, canvas, revision and limits. Each live request allows up to two checkpoint attempts, including worker failures, and one successful final. After a successful checkpoint, keep the same path and canvas. The worker rebuilds the project and checks desktop and mobile rendering at each stage. A successful live build makes **all bundled assets public immediately**.
+For live builds Pi must pass the exact `workspacePath` or prompt root `/threejs/<canvasId>` as `path`, not a subdirectory. The host still accepts validated legacy relative paths, but resolves them inside the bound canvas, never the chat workspace. Standalone previews use a directory relative to `/workspace`. Paths must be 1–240 characters. The host checks the caller, canvas, revision and limits.
+
+Each live request allows up to two checkpoint attempts, including worker failures, and one successful final. After a successful checkpoint, keep the same path and canvas. The worker rebuilds the project and checks desktop and mobile rendering at each stage. A successful live build makes **all bundled assets public immediately**.
 
 Live success returns `stage`, `published: true`, `revision` and `nextAction` in `details`. For a checkpoint the host must return `remainingCheckpoints` (even zero); the tool reports `continue`. Omit it for a final (`complete`). A third checkpoint attempt returns `isError: true` with `error: "checkpoint_limit"`, `remainingCheckpoints: 0` and `nextAction: "finish_project"` in `details`. A failed final can be corrected and retried.

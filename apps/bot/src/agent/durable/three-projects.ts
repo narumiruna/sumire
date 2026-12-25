@@ -20,6 +20,8 @@ import {
   threeProjectToolName,
   validProjectOwner,
 } from "../../three-projects/types.js"
+import { canvasActor, resolveCanvas } from "./canvas-target.js"
+import type { CanvasWorkspaces } from "./canvas-workspace.js"
 import { completeProjectBinding, reconcilePublication, recordPublication } from "./live-build.js"
 import type { OpenCanvas } from "./live-canvas.js"
 import { livePendingRequest } from "./live-pending.js"
@@ -38,32 +40,14 @@ export function createReadProjectTool(
   return readProjectTool(async (input, api, context) => {
     return api.commit(async (tx) => {
       const pending = await livePendingRequest(tx, api)
-      const admission = pending?.projectAdmission
-      const actor = pending?.sceneAdmission
-      if (
-        !admission ||
-        !actor ||
-        pending.openingCanvas ||
-        pending.projectPublication ||
-        actor.userId !== admission.userId ||
-        actor.topicId !== (admission.topicId ?? null)
-      )
-        return
-      const owner = { userId: admission.userId, topicId: admission.topicId, chatId }
-      if (!validProjectOwner(owner)) return
-      const sceneOwner = { ...owner, topicId: actor.topicId }
+      if (!pending || pending.projectPublication) return
       context.abortSignal?.throwIfAborted()
       authorize(readProjectToolName)
       try {
-        const bound = admission.projectId
-          ? store.canvasForProject(owner, admission.projectId)
-          : admission.replyToBotMessageId !== undefined
-            ? scenes.canvasByMessage(sceneOwner, admission.replyToBotMessageId)
-            : undefined
-        if (pending.canvasId && bound && pending.canvasId !== bound) return
-        const canvasId = pending.canvasId ?? bound
-        if (!canvasId) return
-        return store.readCanvasProject(sceneOwner, canvasId, scenes, input)
+        const canvas = resolveCanvas(pending, chatId, store, scenes)
+        if (!canvas) return
+        const owner = { ...canvas.owner, topicId: canvas.owner.topicId ?? null }
+        return store.readCanvasProject(owner, canvas.id, scenes, input)
       } catch {
         return { error: "The current project files could not be verified." }
       }
@@ -81,6 +65,7 @@ export function createThreeProjectTool(
   openCanvas?: OpenCanvas,
   scenes?: SceneStore,
   canReadSource?: () => boolean,
+  workspaces?: CanvasWorkspaces,
 ) {
   return buildProjectTool(Boolean(openCanvas), threeProjectLimits, async (input, api, context) => {
     let mode = "new"
@@ -121,7 +106,11 @@ export function createThreeProjectTool(
     const checkpoint = stage === "checkpoint"
     let step = "admission"
     try {
-      const projectPath = input.path && (projectComponents(input.path).join("/") || ".")
+      // A virtual path can only assert the server-selected target, never select one.
+      const pathId = input.path && /^\/threejs\/([a-f0-9]{32})\/?$/u.exec(input.path)?.[1]
+      const projectPath = pathId
+        ? "."
+        : input.path && (projectComponents(input.path).join("/") || ".")
       const selection = await api.commit(async (tx) => {
         const pending = await livePendingRequest(tx, api)
         requestId = pending?.requestId
@@ -130,7 +119,7 @@ export function createThreeProjectTool(
         const owner = { userId: admission.userId, chatId, topicId: admission.topicId }
         if (!validProjectOwner(owner) || pending.openingCanvas) return undefined
         if (pending.projectPublication) {
-          await reconcilePublication(tx, pending, store, chatId)
+          await reconcilePublication(tx, pending, store, chatId, scenes)
           if (pending.projectPreview) return
           if (pending.projectPublication)
             return rejected(
@@ -156,68 +145,35 @@ export function createThreeProjectTool(
             "path_mismatch",
             "Use the same project directory as the first successful checkpoint.",
           )
-        const actor = pending.sceneAdmission
-        if (
-          admission.liveCanvas &&
-          openCanvas &&
-          (!actor || actor.userId !== owner.userId || actor.topicId !== (owner.topicId ?? null))
-        )
-          return undefined
+        if (admission.liveCanvas && openCanvas && !canvasActor(pending, chatId)) return
         check()
-        // A new work can start in an ordinary reply. Only count a canvas already
-        // delivered for this request, not one resolved from a retry or the reply below.
-        const openedForNewProject = Boolean(
-          admission.liveCanvas &&
-            openCanvas &&
-            projectPath &&
-            pending.canvasId &&
-            !pending.projectRetryReference &&
-            !pending.projectCheckpoint &&
-            !admission.projectId,
-        )
         let retry = pending.projectRetryReference
         const retryBinding = retry ? await activeProjectRetry(tx, admission, retry) : undefined
-        if (retry !== undefined && !retryBinding) return undefined
-        // A creator can fix a failed first build by replying to the original
-        // canvas instead of the failure notice. Both replies now target that project.
-        if (retryBinding?.canvasId && admission.liveCanvas && openCanvas) {
-          const bound = store.targetForCanvas(owner, retryBinding.canvasId)
+        if (retry !== undefined && !retryBinding) return
+        // Pre-sharing failures used a sender-scoped retry. New live replies bind the
+        // exact canvas, even when its first build never produced a project.
+        if (retryBinding?.canvasId) {
+          if (pending.replyCanvasId && pending.replyCanvasId !== retryBinding.canvasId) return
+          pending.replyCanvasId = retryBinding.canvasId
+        }
+        const selected = scenes && resolveCanvas(pending, chatId, store, scenes)
+        if (admission.liveCanvas && (pending.canvasId || pending.replyCanvasId) && !selected) return
+        if (selected && !openCanvas) return
+        if (selected && retryBinding) {
+          const bound = store.targetForCanvas(selected.owner, selected.id)
           if (bound && bound.revision > 0) {
-            if (pending.canvasId && pending.canvasId !== retryBinding.canvasId) return
-            pending.canvasId = retryBinding.canvasId
             admission.projectId = bound.projectId
             completeProjectBinding(pending, bound.projectId, retryBinding)
             retry = undefined
           }
         }
-        // A Telegram reply identifies the owner-bound receipt. Never infer a target from a URL.
-        const repliedCanvas =
-          openCanvas &&
-          !retry &&
-          !admission.projectId &&
-          admission.replyToBotMessageId !== undefined
-            ? scenes?.canvasByMessage(
-                { ...owner, topicId: owner.topicId ?? null },
-                admission.replyToBotMessageId,
-              )
-            : undefined
-        if (repliedCanvas) {
-          if (
-            (pending.canvasId && pending.canvasId !== repliedCanvas) ||
-            !scenes?.publicCanvas(repliedCanvas)
-          )
-            return undefined
-          pending.canvasId = repliedCanvas
-        }
         return {
           requestId: pending.requestId,
           live: admission.liveCanvas,
-          openedForNewProject,
           prior: pending.projectCheckpoint && { ...pending.projectCheckpoint },
-          repliedCanvas,
-          // A retry cannot fall back to standalone publication if a scene grant was revoked.
-          canvasId: pending.canvasId ?? retryBinding?.canvasId,
-          owner,
+          canvasId: selected?.id ?? pending.canvasId,
+          owner: selected?.owner ?? owner,
+          actor: owner,
           retry,
           reply: admission.projectId ?? admission.replyToBotMessageId,
         }
@@ -229,10 +185,18 @@ export function createThreeProjectTool(
         )
       if ("error" in selection) return selection
       signal.throwIfAborted()
+      if (pathId && (!selection.live || pathId !== selection.canvasId))
+        return rejected("path_mismatch", "Use only the current request's mounted canvas path.")
+      let mount =
+        selection.live && selection.canvasId
+          ? await workspaces?.acquire(api, context, selection.canvasId)
+          : undefined
+      if (selection.live && selection.canvasId && !mount)
+        return rejected("canvas_unavailable", "The selected canvas is unavailable.")
       const target = selection.prior
         ? store.target(selection.owner, selection.prior.projectId)
-        : selection.repliedCanvas
-          ? store.targetForCanvas(selection.owner, selection.repliedCanvas)
+        : selection.canvasId && selection.live
+          ? store.targetForCanvas(selection.owner, selection.canvasId)
           : store.target(selection.owner, selection.reply)
       if (selection.prior && target?.revision !== selection.prior.revision)
         return rejected(
@@ -249,12 +213,11 @@ export function createThreeProjectTool(
         selection.reply !== undefined &&
         !target &&
         selection.retry === undefined &&
-        !selection.repliedCanvas &&
-        !selection.openedForNewProject
+        !selection.canvasId
       )
         return rejected(
           "unlinked",
-          "Only the creator can update a project. Reply to its original canvas, preview, publication, or linked follow-up in the original chat and topic, or send a new message for a new project.",
+          "Reply to the original canvas or a linked answer in the original chat and topic. Standalone previews and publications require the creator.",
         )
       const previous = usePrevious && target ? store.previous(selection.owner, target) : undefined
       if (!projectPath && !previous)
@@ -267,7 +230,7 @@ export function createThreeProjectTool(
         : selection.canvasId
       if (target && selection.canvasId && selection.canvasId !== canvasId)
         return rejected("canvas_mismatch", "The selected project does not belong to this canvas.")
-      if (openCanvas && !target && (!selection.retry || selection.canvasId)) {
+      if (openCanvas && !target && !selection.retry && !canvasId) {
         step = "canvas"
         const canvas = await openCanvas(api, context)
         if (!canvas)
@@ -287,13 +250,14 @@ export function createThreeProjectTool(
         )
       if (live) {
         step = "canvas"
-        const actor = { ...selection.owner, topicId: selection.owner.topicId ?? null }
         check(true)
-        if (
-          !openCanvas ||
-          !scenes?.publicCanvas(live) ||
-          typeof scenes.canvasDelivery(actor, live) !== "number"
-        )
+        if (input.path?.startsWith("/workspace"))
+          return rejected(
+            "path_mismatch",
+            "Live builds use the mounted /threejs/<canvasId> directory, not /workspace.",
+          )
+        mount ??= await workspaces?.acquire(api, context, live)
+        if (!openCanvas || !scenes || mount?.id !== live)
           return rejected(
             "canvas_unavailable",
             "The original public canvas is unavailable. Do not send a replacement link.",
@@ -310,6 +274,8 @@ export function createThreeProjectTool(
           )
             return
           check(true)
+          const canvas = resolveCanvas(pending, chatId, store, scenes)
+          if (canvas?.id !== live || canvas.owner.userId !== selection.owner.userId) return
           if (checkpoint) {
             pending.checkpointTasks ??= []
             const tasks = pending.checkpointTasks
@@ -324,6 +290,9 @@ export function createThreeProjectTool(
               ? `${pending.requestId}:checkpoint:${pending.checkpointTasks?.length}`
               : pending.requestId,
             canvasId: live,
+            ...(selection.owner.userId !== selection.actor.userId
+              ? { ownerId: selection.owner.userId }
+              : {}),
             stage,
             ...(target ? { base: target } : {}),
             ...(projectPath ? { path: projectPath } : {}),
@@ -343,7 +312,7 @@ export function createThreeProjectTool(
       try {
         artifact = await traceProjectWorker(logger, api.callId, signal, async (report) =>
           projectPath
-            ? worker.build(workspace, projectPath, signal, report, includeSource)
+            ? worker.build(mount?.root ?? workspace, projectPath, signal, report, includeSource)
             : previous && {
                 files: previous,
                 ...(await worker.preview(previous, signal, report)),
@@ -370,19 +339,22 @@ export function createThreeProjectTool(
         // Separate reply forks can finish builds for the same failed first attempt.
         const retry =
           selection.retry !== undefined
-            ? await activeProjectRetry(tx, selection.owner, selection.retry)
+            ? await activeProjectRetry(tx, selection.actor, selection.retry)
             : undefined
         if (selection.retry !== undefined && !retry)
           return failure(
             "Another retry already succeeded. Reply to its canvas or project receipt to update it.",
           )
         check()
-        const { userId, topicId } = selection.owner
+        const { userId, topicId } = selection.actor
         const actor = { userId, ...(topicId !== undefined ? { topicId } : {}) }
         if (live) {
           const operation = pending.projectPublication
+          const canvas = scenes && resolveCanvas(pending, chatId, store, scenes)
           if (
             !scenes ||
+            canvas?.id !== live ||
+            canvas.owner.userId !== selection.owner.userId ||
             !operation ||
             operation.stage !== stage ||
             operation.canvasId !== live ||
@@ -446,8 +418,7 @@ export function createThreeProjectTool(
             const pending = await livePendingRequest(tx, api)
             if (!pending || pending.requestId !== requestId || !pending.projectPublication) return
             check(true)
-            if (!scenes?.publicCanvas(pending.projectPublication.canvasId)) return
-            return reconcilePublication(tx, pending, store, chatId)
+            return reconcilePublication(tx, pending, store, chatId, scenes)
           }, context)
           .catch(() => undefined)
         signal.throwIfAborted()

@@ -34,7 +34,7 @@ export function projectOwner(
   sender: User | undefined = message.from,
 ): ProjectOwner | undefined {
   const { chat, sender_chat, is_topic_message, message_thread_id } = message
-  if (!sender || sender.is_bot || sender_chat) return
+  if (sender?.is_bot !== false || sender_chat) return
   if (chat.type === "private") {
     if (chat.id !== sender.id) return
   } else if ((chat.type !== "group" && chat.type !== "supergroup") || chat.id >= 0) return
@@ -56,7 +56,19 @@ export function threeProjectAdmission(
   const owner = projectOwner(message)
   if (!owner) return
   const { userId, topicId } = owner
+  const reply = message.reply_to_message
   const replyToBotMessageId = repliedBotMessageId(message, botId)
+  if (
+    replyToBotMessageId !== undefined &&
+    (!reply?.from?.is_bot ||
+      reply.sender_chat ||
+      reply.chat.id !== owner.chatId ||
+      !Number.isSafeInteger(replyToBotMessageId) ||
+      replyToBotMessageId <= 0 ||
+      (reply.is_topic_message &&
+        (reply.message_thread_id === undefined || reply.message_thread_id !== topicId)))
+  )
+    return
   const projectId =
     replyToBotMessageId !== undefined ? store.boundProjectId(owner, replyToBotMessageId) : undefined
   return {
@@ -79,12 +91,19 @@ export function canvasBuildReply(
   const owner = context.message && projectOwner(context.message)
   const { canvasId, revision } = receipt.published
   if (owner && owner.userId === receipt.userId && owner.topicId === receipt.topicId) {
-    const actor = { ...owner, topicId: owner.topicId ?? null }
+    const creator = scenes?.publicCanvas(canvasId)?.owner
+    const delivery = creator && scenes?.canvasDelivery(creator, canvasId)
     if (
-      scenes?.publicCanvas(canvasId) &&
-      typeof scenes.canvasDelivery(actor, canvasId) === "number"
+      creator &&
+      creator.chatId === owner.chatId &&
+      creator.topicId === (owner.topicId ?? null) &&
+      creator.userId === (receipt.published.ownerId ?? receipt.userId) &&
+      (owner.chatId < 0 || creator.userId === owner.userId) &&
+      typeof delivery === "number" &&
+      Number.isSafeInteger(delivery) &&
+      delivery > 0
     ) {
-      const release = store?.activeCanvasRelease(actor, canvasId)
+      const release = store?.activeCanvasRelease(creator, canvasId)
       if (release?.projectId === receipt.projectId && release.revision === revision) return text
     }
   }

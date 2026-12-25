@@ -6,7 +6,11 @@ import { BACKGROUND_CONTEXT as context, withAbortSignal } from "@earendil-works/
 import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env"
 import { afterEach, expect, it, vi } from "vitest"
 import { RestrictedExecutionEnv } from "../src/agent/just-bash.js"
-import { createMountSpec } from "../src/agent/restricted-filesystem.js"
+import {
+  createMountSpec,
+  virtualPath,
+  withCanvasMount,
+} from "../src/agent/restricted-filesystem.js"
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -88,6 +92,44 @@ it("validates mount boundaries and rejects unsafe, overlapping and duplicate roo
     createMountSpec(disk, [{ name: "alias", filePath: path.join(alias, "SKILL.md") }]),
   ).rejects.toThrow("Skill mount")
   await expect(readFile(path.join(skill, "child"))).rejects.toMatchObject({ code: "ENOENT" })
+})
+
+it("accepts only a private, existing canvas directory and an exact canvas path", async () => {
+  const { root, disk, skill, env } = await fixture()
+  const id = "a".repeat(32)
+  const tree = path.join(root, "canvas")
+  const alias = path.join(root, "alias")
+  await mkdir(tree)
+  await symlink(tree, alias)
+  for (const invalid of ["", "a".repeat(31), id.toUpperCase(), `${id}a`, `../${id}`, `${id}/x`])
+    await expect(withCanvasMount(env.spec, { id: invalid, root: tree })).rejects.toThrow(
+      "canvas mount",
+    )
+  for (const invalid of [
+    "/",
+    "relative",
+    root,
+    disk,
+    skill,
+    path.join(skill, "references"),
+    alias,
+    path.join(root, "missing"),
+    `${tree}/../canvas`,
+  ])
+    await expect(withCanvasMount(env.spec, { id, root: invalid })).rejects.toThrow("canvas mount")
+  const spec = await withCanvasMount(env.spec, { id, root: tree })
+  const mount = `/threejs/${id}`
+  expect(virtualPath(spec, `${mount}/src/./main.ts`)).toBe(`${mount}/src/main.ts`)
+  for (const file of [
+    "/threejs",
+    `${mount}2/file`,
+    `${mount}/../${id}/file`,
+    `${mount}/../../workspace/file`,
+    `..${mount}/file`,
+    tree,
+  ])
+    expect(() => virtualPath(spec, file)).toThrow("EACCES")
+  expect(() => virtualPath(env.spec, mount)).toThrow("EACCES")
 })
 
 it("shares approved Skill files but neither mutations nor shell scratch space", async () => {

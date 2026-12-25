@@ -371,7 +371,7 @@
   "permissions.shared": "共用權限",
   "permissions.sharedHelp": "儲存後，變更會套用至所有已啟用的聊天。",
   "permissions.credentialAccess": "程式設計工具的存取範圍",
-  "permissions.hostWarning": "在 native 模式下，bash 以機器人的身分執行，可存取主機檔案、網路，以及已設定的 GitHub 和 Otter 憑證。若已授予 bash 權限且 Telegram 的 /bash 已啟用、未暫停，所有使用中聊天的成員都能直接在主機執行指令。停用 /bash 不會撤銷 Pi 的 bash 權限。檔案工具與離線的 just_bash 使用目前聊天的 /workspace 和唯讀的 /skills。即使沒有檔案工具權限，just_bash 仍可讀寫工作目錄。與 QEMU 不同，native 不提供虛擬機器隔離。請另外檢查 MCP 權限。",
+  "permissions.hostWarning": "在 native 模式下，bash 以機器人的身分執行，可存取主機檔案（包括所有畫布的工作目錄）、網路，以及已設定的 GitHub 和 Otter 憑證。若已授予 bash 權限且 Telegram 的 /bash 已啟用、未暫停，所有使用中聊天的成員都能直接在主機執行指令。停用 /bash 不會撤銷 Pi 的 bash 權限。檔案工具與離線的 just_bash 使用目前聊天的 /workspace 和唯讀的 /skills。即使沒有檔案工具權限，just_bash 仍可讀寫聊天工作目錄與 /threejs 下本次請求獲准存取的即時畫布。與 QEMU 不同，native 不提供虛擬機器隔離。請另外檢查 MCP 權限。",
   "permissions.search": "搜尋工具與伺服器",
   "permissions.toolStatus": "工具狀態",
   "permissions.all": "全部",

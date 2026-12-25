@@ -9,11 +9,12 @@ import type { SaveChatAttachment } from "./durable/chat-attachments.js"
 import { adaptTool, restrictedCodingTools } from "./durable/tools.js"
 import { withHostBash } from "./host-bash.js"
 import { RestrictedExecutionEnv } from "./just-bash.js"
-import { createMountSpec } from "./restricted-filesystem.js"
+import { type CanvasMount, createMountSpec } from "./restricted-filesystem.js"
 
 export type CodingExecutionFactory = (
   options: ShellPolicy & {
     chatId: number
+    currentCanvas?: () => CanvasMount | undefined
     skills: { name: string; filePath: string }[]
     authorize(name: string): void
   },
@@ -35,25 +36,26 @@ export async function createNativeWorkspace(
   chatId: number,
   authorize: (name: string) => void,
   skills: { name: string; filePath: string }[] = [],
+  currentCanvas?: () => CanvasMount | undefined,
 ) {
   if (settings.vmBackend !== "native") throw new Error("Native shell is unavailable")
-  // Telegram /bash shares the workspace but has no Pi session to select skills.
+  // Telegram /bash shares the chat directory, not Pi's virtual skill or canvas mounts.
   const spec = await createMountSpec(codingWorkspace(settings, chatId), skills)
-  return new RestrictedExecutionEnv(spec, authorize)
+  return new RestrictedExecutionEnv(spec, authorize, currentCanvas)
 }
 
 export async function createCodingExecutionFactory(
   settings: Settings,
 ): Promise<CodingExecutionFactory> {
   if (settings.vmBackend === "native") {
-    return async ({ chatId, authorize, skills, ...policy }) => {
-      const env = await createNativeWorkspace(settings, chatId, authorize, skills)
+    return async ({ chatId, authorize, skills, currentCanvas, ...policy }) => {
+      const env = await createNativeWorkspace(settings, chatId, authorize, skills, currentCanvas)
       const bash = createBashTool()
       // Never install the host environment on the Harness: only Pi's bash gets it.
       const hostBash: typeof bash = {
         ...bash,
         replay: "unsafe",
-        description: `${bash.description} Runs on the bot host without a sandbox. Use relative paths for this chat's files; /workspace and /skills are virtual paths, not host mounts.`,
+        description: `${bash.description} Runs on the bot host without a sandbox. Use relative paths for this chat's files; /workspace, /skills and /threejs are virtual paths, not host mounts. Use restricted file tools or just_bash for canvas files.`,
         execute(args, api, context) {
           return withHostBash(env, policy, context, (host, scoped) =>
             bash.execute(args, { ...api, env: host }, scoped),

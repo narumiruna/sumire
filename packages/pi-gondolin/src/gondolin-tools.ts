@@ -17,13 +17,10 @@ import {
   DEFAULT_IMAGE_LIMITS,
 } from "@earendil-works/pi-durable/tools"
 import type { TSchema } from "typebox"
-import {
-  boundedFile,
-  type GondolinSandbox,
-  guestPath,
-  guestWorkdir,
-  imageType,
-} from "./gondolin.js"
+import { boundedFile, type GondolinSandbox, guestWorkdir, imageType } from "./gondolin.js"
+
+const paths =
+  "Relative paths use this chat's /workspace. When a canvas is bound, use /threejs/<canvasId>/ for its persistent files."
 
 /** Bounded selection, including for a file with a multi-gigabyte single line. */
 async function textRange(
@@ -74,7 +71,7 @@ async function textRange(
       }
     }
   }
-  const stream = await vm.fs.readFileStream(guestPath(file), { signal, chunkSize: 64 * 1024 })
+  const stream = await vm.fs.readFileStream(file, { signal, chunkSize: 64 * 1024 })
   try {
     for await (const chunk of stream) {
       signal.throwIfAborted()
@@ -99,31 +96,30 @@ export async function gondolinCodingTools(
   adaptTool: (tool: ToolDefinition<TSchema>) => ToolRegistration,
 ): Promise<ToolRegistration[]> {
   const images = await createNodePhotonImages({ worker: false })
+  const readTool = createReadTool({ images })
   const read = defineTool({
-    ...createReadTool({ images }),
+    ...readTool,
+    description: `${readTool.description} ${paths} Approved /skills are read-only.`,
     replay: "safe",
     async execute(args, api, context) {
-      return sandbox.run("read", context.abortSignal, 300, async (vm, signal) => {
-        const mimeType = await imageType(vm, args.path, signal)
+      return sandbox.run("read", context.abortSignal, 300, async (vm, signal, resolvePath) => {
+        const file = resolvePath(args.path)
+        const mimeType = await imageType(vm, file, signal)
         if (mimeType) {
           const ref = (await api.agent(context)).model
           const model = ref && api.models.getModel(ref.provider, ref.modelId)
           const resize = model?.inputLimits?.images?.resize
-          const prepared = await images.prepare(
-            await boundedFile(vm, args.path, signal),
-            mimeType,
-            {
-              maxWidth: resize?.maxWidth ?? DEFAULT_IMAGE_LIMITS.maxWidth,
-              maxHeight: resize?.maxHeight ?? DEFAULT_IMAGE_LIMITS.maxHeight,
-              maxBytes: resize?.maxBytes ?? DEFAULT_IMAGE_LIMITS.maxBytes,
-            },
-          )
+          const prepared = await images.prepare(await boundedFile(vm, file, signal), mimeType, {
+            maxWidth: resize?.maxWidth ?? DEFAULT_IMAGE_LIMITS.maxWidth,
+            maxHeight: resize?.maxHeight ?? DEFAULT_IMAGE_LIMITS.maxHeight,
+            maxBytes: resize?.maxBytes ?? DEFAULT_IMAGE_LIMITS.maxBytes,
+          })
           signal.throwIfAborted()
           if (!prepared) throw new Error("Image cannot be prepared within model limits")
           const block = { type: "image" as const, data: prepared.data, mimeType: prepared.mimeType }
           return { output: [block], structuredOutput: block }
         }
-        const text = await textRange(vm, args.path, args.offset ?? 1, args.limit, signal)
+        const text = await textRange(vm, file, args.offset ?? 1, args.limit, signal)
         if (text.truncated)
           api.diagnostic({
             severity: "info",
@@ -144,26 +140,26 @@ export async function gondolinCodingTools(
     const native: ToolDefinition<TSchema> = {
       name: definition.name,
       label: definition.label,
-      description: definition.description,
+      description: `${definition.description} ${paths}`,
       parameters: definition.parameters,
       constrainedSampling: definition.constrainedSampling,
       prepareArguments: definition.prepareArguments,
       execute: (id, args, signal, update, context) =>
-        sandbox.run(definition.name, signal, 300, async (vm, scopedSignal) => {
+        sandbox.run(definition.name, signal, 300, async (vm, scopedSignal, resolvePath) => {
           const writeFile = (file: string, content: string) =>
-            vm.fs.writeFile(guestPath(file), content, { signal: scopedSignal })
+            vm.fs.writeFile(resolvePath(file), content, { signal: scopedSignal })
           if (definition.name === "write") {
             const tool = createWriteToolDefinition(guestWorkdir, {
               operations: {
                 writeFile,
                 mkdir: (dir) =>
-                  vm.fs.mkdir(guestPath(dir), { recursive: true, signal: scopedSignal }),
+                  vm.fs.mkdir(resolvePath(dir), { recursive: true, signal: scopedSignal }),
               },
             })
             const input = args as WriteToolInput
             return tool.execute(
               id,
-              { ...input, path: guestPath(input.path) },
+              { ...input, path: resolvePath(input.path) },
               scopedSignal,
               update,
               context,
@@ -172,9 +168,9 @@ export async function gondolinCodingTools(
           const tool = createEditToolDefinition(guestWorkdir, {
             operations: {
               writeFile,
-              readFile: (file) => boundedFile(vm, file, scopedSignal),
+              readFile: (file) => boundedFile(vm, resolvePath(file), scopedSignal),
               access: (file) =>
-                vm.fs.access(guestPath(file), {
+                vm.fs.access(resolvePath(file), {
                   mode: constants.R_OK | constants.W_OK,
                   signal: scopedSignal,
                 }),
@@ -183,7 +179,7 @@ export async function gondolinCodingTools(
           const input = args as EditToolInput
           return tool.execute(
             id,
-            { ...input, path: guestPath(input.path) },
+            { ...input, path: resolvePath(input.path) },
             scopedSignal,
             update,
             context,
@@ -194,8 +190,7 @@ export async function gondolinCodingTools(
   })
   const bash = defineTool({
     ...createBashTool(),
-    description:
-      "Execute bash inside a disposable Gondolin VM. Only /workspace persists. Combined output is limited to the last 2000 lines or 50KB; full output is saved under /workspace/.sumire-output. Default timeout: 300 seconds; maximum: 3600 seconds.",
+    description: `Execute bash inside a disposable Gondolin VM. This chat's /workspace persists. When a canvas is bound, its /threejs/<canvasId>/ is also writable and persistent. Approved /skills are read-only. Combined output is limited to the last 2000 lines or 50KB; full output is saved under /workspace/.sumire-output. Default timeout: 300 seconds; maximum: 3600 seconds.`,
     replay: "unsafe",
     async execute(args, api, context) {
       return sandbox.run("bash", context.abortSignal, args.timeout ?? 300, async (vm, signal) => {

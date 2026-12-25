@@ -106,8 +106,8 @@ export async function restrictedCodingTools(): Promise<ToolRegistration[]> {
     if (tool.name === "just_bash") return tool
     const paths =
       tool.name === "read"
-        ? "Use paths relative to /workspace or absolute paths under /workspace or approved /skills/<name> directories."
-        : "Only this chat's /workspace is writable."
+        ? "Use paths relative to /workspace or absolute paths under /workspace, the current authorized /threejs/<canvasId>/ or approved /skills/<name> directories."
+        : "Use this chat's /workspace or the current authorized /threejs/<canvasId>/."
     return {
       ...tool,
       description: `${tool.description} ${paths}`,
