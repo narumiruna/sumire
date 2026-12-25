@@ -81,6 +81,11 @@ describe("Native filesystem upgrade", () => {
       generation: "just-bash-v1:native_bash",
       args: { command: `printf changed > ${file}` },
     },
+    {
+      name: "bash",
+      generation: "native-fs-v1:native_bash",
+      args: { command: `printf changed > ${file}` },
+    },
   ]
 
   it.each([
@@ -188,7 +193,7 @@ describe("Native filesystem upgrade", () => {
     20_000,
   )
 
-  it("keeps QEMU and unrelated attachment search selections compatible", async () => {
+  it("preserves QEMU, restricted file and attachment selections across the shell split", async () => {
     for (const vmBackend of ["qemu", "native"] as const) {
       const fixture = await createPiFixture({ vmBackend })
       cleanups.push(fixture.cleanup)
@@ -206,6 +211,13 @@ describe("Native filesystem upgrade", () => {
       if (vmBackend === "qemu") {
         expect(generation("read_chat_attachment")).toBe("capability-v1:read_chat_attachment")
         for (const { name } of codingCalls) expect(generation(name)).toBe(`coding-v2:${name}`)
+        expect(generation("just_bash")).toBeUndefined()
+      } else {
+        for (const name of ["read", "write", "edit"])
+          expect(generation(name)).toBe(`native-fs-v1:native_${name}`)
+        expect(generation("read_chat_attachment")).toBe("native-fs-v1:read_chat_attachment")
+        expect(generation("bash")).toBe("host-bash-v1:bash")
+        expect(generation("just_bash")).toBe("native-fs-v1:just_bash")
       }
     }
   })

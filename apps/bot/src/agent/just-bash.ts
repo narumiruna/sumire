@@ -32,6 +32,7 @@ export function createJustBashTool(): ReturnType<typeof createBashTool> {
   })
   return {
     ...bash,
+    name: "just_bash",
     description: `Run just-bash offline. Only this chat's /workspace persists. Approved /skills are read-only. /tmp is temporary. No host programs, git, gh, otter, Python or Node.js. Returns stdout followed by stderr. Keeps the last 2000 lines or 50KB and saves longer output in the working directory. Maximum: ${maxSeconds} seconds.`,
     parameters: {
       ...bash.parameters,
@@ -66,7 +67,7 @@ export class RestrictedExecutionEnv extends RestrictedFiles implements Execution
       ...(context.abortSignal ? [context.abortSignal] : []),
     ])
     try {
-      const result = await this.runExclusive("bash", signal, async () => {
+      const result = await this.runExclusive("just_bash", signal, async () => {
         const { stdout, stderr, exitCode } = await this.#run(command, signal)
         signal.throwIfAborted()
         if (stdout) options?.onOutput?.(stdout, context, { stream: "stdout" })
@@ -79,7 +80,7 @@ export class RestrictedExecutionEnv extends RestrictedFiles implements Execution
             output.split("\n").length - Number(output.endsWith("\n")) > spill.afterLines)
         ) {
           const spillPath = `${this.cwd}/.bash-output-${randomUUID()}.txt`
-          this.authorize("bash")
+          this.authorize("just_bash")
           await createPrivateFile(this.spec, spillPath, output, signal)
           return { exitCode, spillPath }
         }
@@ -104,7 +105,7 @@ export class RestrictedExecutionEnv extends RestrictedFiles implements Execution
     const release = await capacity.acquire(signal)
     try {
       signal.throwIfAborted()
-      this.authorize("bash")
+      this.authorize("just_bash")
       return await this.#runWorker(command, signal)
     } finally {
       release()

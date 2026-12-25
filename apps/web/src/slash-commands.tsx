@@ -17,9 +17,9 @@ function commandStatus(id: CommandId, policy: Policy, inventory: Inventory) {
   if (paused) return <StatusLabel tone="warning">{t("commands.paused")}</StatusLabel>
   if (!enabled.includes(id)) return <StatusLabel>{t("settings.disabled")}</StatusLabel>
   if (id === "bash") {
-    if (!inventory.builtInTools?.includes("native_bash"))
+    if (inventory.vmBackend !== "native" || !inventory.builtInTools?.includes("bash"))
       return <StatusLabel tone="warning">{t("commands.needsNative")}</StatusLabel>
-    if (!policy.tools.includes("native_bash"))
+    if (!policy.tools.includes("bash"))
       return <StatusLabel tone="warning">{t("commands.needsPermission")}</StatusLabel>
   }
   if (id === "admin") return <StatusLabel>{t("commands.adminOnly")}</StatusLabel>

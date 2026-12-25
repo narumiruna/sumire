@@ -236,7 +236,7 @@ for (const width of [1440, 390]) {
 }
 
 test("explains native shell access without granting file tools", async ({ page }) => {
-  const tools = ["native_read", "native_write", "native_edit", "native_bash"]
+  const tools = ["read", "write", "edit", "bash", "just_bash"]
   const state = await setup(page, {
     inventory: { tools, builtInTools: tools, providers: [], mcp: [] },
   })
@@ -244,13 +244,17 @@ test("explains native shell access without granting file tools", async ({ page }
   const warning = page.getByLabel("Coding tool access", { exact: true })
   await expect(warning).toBeVisible()
   await expect(warning).toContainText(
-    "Even without file tool permissions, native_bash can read and write the workspace",
+    "Even without file tool permissions, just_bash can read and write the workspace",
   )
   await expect(warning).toContainText("Unlike QEMU, native has no VM isolation")
-  const allow = (name: string) => page.getByRole("checkbox", { name: `Allow tool ${name}` })
-  await expect(allow("native_bash")).not.toBeChecked()
-  await allow("native_bash").check()
-  for (const name of ["native_read", "native_write", "native_edit"]) {
+  await expect(warning).toContainText("anyone in an active chat can run host commands directly")
+  const allow = (name: string) =>
+    page.getByRole("checkbox", { name: `Allow tool ${name}`, exact: true })
+  await allow("read").uncheck()
+  await allow("bash").uncheck()
+  await expect(allow("just_bash")).not.toBeChecked()
+  await allow("just_bash").check()
+  for (const name of ["read", "write", "edit", "bash"]) {
     await expect(allow(name)).not.toBeChecked()
   }
   expect(state.saved()).toEqual(state.initial)

@@ -127,23 +127,20 @@ describe("Retired Telegram settings controls", () => {
     ["native", false, false],
     ["qemu", true, false],
     ["qemu", false, false],
-  ] as const)(
-    "advertises /bash on %s with native_bash=%s: %s",
-    async (backend, granted, visible) => {
-      const { bot, start, stop, calls, control } = setup(backend)
-      if (granted) control.registerTools(["native_bash"])
-      await bot.handleUpdate(command("/help"))
-      expect(telegramPayloadText(calls[0]?.payload)?.includes("/bash 指令")).toBe(visible)
-      await start()
-      const menus = calls.slice(1, 3)
-      expect(menus.map((call) => call.method)).toEqual(["setMyCommands", "setMyCommands"])
-      for (const call of menus) {
-        const commands = call.payload.commands as { command: string }[]
-        expect(commands.some(({ command }) => command === "bash")).toBe(visible)
-      }
-      await stop()
-    },
-  )
+  ] as const)("advertises /bash on %s with bash=%s: %s", async (backend, granted, visible) => {
+    const { bot, start, stop, calls, control } = setup(backend)
+    if (granted) control.registerTools(["bash"])
+    await bot.handleUpdate(command("/help"))
+    expect(telegramPayloadText(calls[0]?.payload)?.includes("/bash 指令")).toBe(visible)
+    await start()
+    const menus = calls.slice(1, 3)
+    expect(menus.map((call) => call.method)).toEqual(["setMyCommands", "setMyCommands"])
+    for (const call of menus) {
+      const commands = call.payload.commands as { command: string }[]
+      expect(commands.some(({ command }) => command === "bash")).toBe(visible)
+    }
+    await stop()
+  })
 
   it("keeps polling if menu registration fails", async () => {
     const { bot, start, stop } = setup()

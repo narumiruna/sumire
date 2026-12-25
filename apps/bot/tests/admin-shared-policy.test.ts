@@ -124,12 +124,12 @@ it("defaults missing command settings on read and keeps an empty selection acros
   expect(upgraded.snapshot()).toMatchObject({ revision: 1, policy: { slashCommands } })
   const selected = { paused: true, enabled: [] }
   upgraded.save({ ...legacy, slashCommands: selected }, 1, "7")
-  upgraded.save({ ...legacy, tools: ["native_bash"] }, 2, "7")
+  upgraded.save({ ...legacy, tools: ["just_bash"] }, 2, "7")
   close(upgraded)
   const reopened = open(store.file)
   expect(reopened.snapshot()).toMatchObject({
     revision: 3,
-    policy: { slashCommands: selected, tools: ["native_bash"] },
+    policy: { slashCommands: selected, tools: ["just_bash"] },
   })
   expect(reopened.listAudit(0)[0]).toMatchObject({
     revision: 3,

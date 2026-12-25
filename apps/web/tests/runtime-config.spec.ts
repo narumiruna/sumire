@@ -180,9 +180,9 @@ test("GH_TOKEN uses existing secret controls without exposing tokens or starting
   let popups = 0
   page.on("framenavigated", (frame) => navigations.push(frame.url()))
   page.on("popup", () => popups++)
-  const guidance = page.getByText(/^For GitHub CLI in QEMU,/)
-  await expect(guidance).toContainText("All chats with QEMU bash access can use this account.")
-  await expect(guidance).toContainText("Native just-bash receives no token.")
+  const guidance = page.getByText(/^For GitHub CLI,/)
+  await expect(guidance).toContainText("All chats with bash access can use this account.")
+  await expect(guidance).toContainText("Native bash receives the token; just_bash does not.")
   await expect(page.getByRole("region", { name: "GitHub connection", exact: true })).toHaveCount(0)
   await page.getByRole("button", { name: "Manage GitHub connection", exact: true }).click()
   await expect(page.getByRole("region", { name: "GitHub connection", exact: true })).toContainText(

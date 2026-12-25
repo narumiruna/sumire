@@ -516,7 +516,7 @@ describe("Telegram bot update routing", () => {
     "consumes disabled and paused /%s without execution, replies or passive input",
     async (id) => {
       const control = approvedStore([7, 8, -100])
-      control.registerTools(["native_bash"])
+      control.registerTools(["bash"])
       const sessions = createSessions()
       const marketDataQuery = vi.fn(async () => "quote")
       const publish = vi.fn()
@@ -630,7 +630,7 @@ describe("Telegram bot update routing", () => {
     const calls = installApiMock(telegram.bot)
     await telegram.bot.handleUpdate(commandMessage(1, "/help"))
     expect(telegramPayloadText(calls[0]?.payload)).not.toContain("/bash")
-    control.registerTools(["native_bash"])
+    control.registerTools(["bash"])
     await telegram.bot.handleUpdate(commandMessage(2, "/help"))
     expect(telegramPayloadText(calls[1]?.payload)).toContain("/bash ls")
     const { policy, revision } = control.snapshot()
@@ -1901,7 +1901,7 @@ describe("Telegram bot update routing", () => {
   })
 
   describe("/bash", () => {
-    function setup(vmBackend: "native" | "qemu" = "native", grants = ["native_bash"]) {
+    function setup(vmBackend: "native" | "qemu" = "native", grants = ["bash"]) {
       const control = approvedStore([7, 8, -100])
       control.registerTools(grants)
       const sessions = createSessions()
@@ -1924,11 +1924,9 @@ describe("Telegram bot update routing", () => {
       return { telegram, calls, sessions, publish, send, control, workspace }
     }
 
-    it("runs only the supplied script, sharing the native workspace but not Pi or other chats", async () => {
+    it("runs host Bash without Pi from each chat’s own working directory", async () => {
       const { calls, send, sessions, workspace } = setup()
-      await send(
-        `/bash test "$PWD:$HOME" = /workspace:/workspace && printf '**hi**' > /workspace/note`,
-      )
+      await send(`/bash test -n "$BASH_VERSION" && node -e "process.stdout.write('**hi**')" > note`)
       expect(await readFile(path.join(workspace, "note"), "utf8")).toBe("**hi**")
       expect(calls[0]?.payload.rich_message).toMatchObject({ blocks: [{ text: "exit 0" }] })
       await send("/bash cat note\nprintf '!' >&2; exit 7")
@@ -1990,8 +1988,8 @@ describe("Telegram bot update routing", () => {
     })
 
     it.each([
-      ["native", ["bash"]],
-      ["qemu", ["native_bash", "bash"]],
+      ["native", ["just_bash"]],
+      ["qemu", ["just_bash", "bash"]],
     ] as const)(
       "rejects missing native access on %s without falling through to Pi",
       async (backend, grants) => {
@@ -2000,9 +1998,9 @@ describe("Telegram bot update routing", () => {
         await send("/bash")
         await send("/bash echo nope > note")
         expect(calls).toHaveLength(2)
-        expect(calls[0]?.payload.text).toContain("native_bash")
+        expect(calls[0]?.payload.text).toContain("需要 native 模式和 bash 權限")
         expect(calls[0]?.payload.text).not.toContain("echo hello")
-        expect(calls[1]?.payload.text).toContain("native_bash")
+        expect(calls[1]?.payload.text).toContain("需要 native 模式和 bash 權限")
         await expect(readFile(path.join(workspace, "note"))).rejects.toMatchObject({
           code: "ENOENT",
         })
@@ -2011,7 +2009,7 @@ describe("Telegram bot update routing", () => {
     )
 
     it.each(["cancel", "reset", "stop", "revoke", "disable", "pause"])(
-      "interrupts the worker on %s",
+      "interrupts host Bash on %s",
       async (action) => {
         const { calls, send, control, telegram, workspace } = setup()
         const pending = send("/bash printf ready > marker; sleep 10; printf stale")

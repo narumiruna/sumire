@@ -7,11 +7,11 @@ import { SlashCommands } from "./slash-commands.js"
 
 afterEach(() => setLocale("en"))
 
-function render(policy = initialPolicy(), builtInTools?: string[]) {
+function render(policy = initialPolicy(), vmBackend?: "native" | "qemu", builtInTools = ["bash"]) {
   return renderToStaticMarkup(
     createElement(SlashCommands, {
       policy,
-      inventory: { tools: ["native_bash"], builtInTools, providers: [], mcp: [] },
+      inventory: { vmBackend, tools: ["bash", "just_bash"], builtInTools, providers: [], mcp: [] },
       onChange() {},
     }),
   )
@@ -44,11 +44,12 @@ describe("slash command editor", () => {
 
   it("requires the built-in tool, not just a same-named tool or a historical grant", () => {
     const policy = initialPolicy()
-    policy.tools = ["native_bash"]
+    policy.tools = ["bash"]
     expect(render(policy)).toContain("Needs native backend")
-    expect(render(policy, ["bash"])).toContain("Needs native backend")
-    expect(render(policy, ["native_bash"])).not.toContain("Needs native")
-    policy.tools = []
-    expect(render(policy, ["native_bash"])).toContain("Needs native_bash permission")
+    expect(render(policy, "qemu")).toContain("Needs native backend")
+    expect(render(policy, "native", ["just_bash"])).toContain("Needs native backend")
+    expect(render(policy, "native")).not.toContain("Needs ")
+    policy.tools = ["just_bash"]
+    expect(render(policy, "native", ["bash", "just_bash"])).toContain("Needs bash permission")
   })
 })

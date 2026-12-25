@@ -74,7 +74,7 @@ Secret drafts stay in component memory, not in browser storage, URLs, the shared
   - Existing MCP field, credential-byte, transport, redaction, and exposure limits still apply. A stored 8 KiB value can exceed MCP's stricter 4 KiB per-credential bound and make that connection unavailable.
   - A running administrator connection test blocks runtime-value writes. Apply saved settings before starting a new test.
 - `read_variable` cannot reveal or enumerate secrets. This tool and newly introduced publishing capability names start denied until explicitly approved in Tool permissions.
-- Native `just-bash` does not receive host environment variables or managed credentials.
+- Native `just_bash` receives no host environment or managed credentials. Native `bash` and Telegram `/bash` run as the bot user and receive the configured GitHub and Otter tokens.
 
 Credential saves and MCP discovery never grant chat, tool, skill, server, or model permissions. Newly discovered MCP tools require explicit approval; existing saved approvals remain unchanged. Local configured/available status does not prove that a provider accepts the key. No remote verification, model request, or publication starts automatically.
 
@@ -82,7 +82,7 @@ Each service operation retains its own credential for response/error redaction, 
 
 ## GitHub CLI authentication
 
-The QEMU guest includes `gh`. Native `just-bash` cannot run `gh` or use the shared GitHub token. The Secrets tab supports **Connect GitHub** through Device Flow and the existing manual PAT controls.
+The QEMU guest and native bot image include `gh`. Offline `just_bash` cannot run `gh` or use the shared GitHub token. The Secrets tab supports **Connect GitHub** through Device Flow and the existing manual PAT controls.
 
 ### Connect with a GitHub OAuth App
 
@@ -91,7 +91,7 @@ The QEMU guest includes `gh`. Native `just-bash` cannot run `gh` or use the shar
 3. Open **Secrets & variables → Secrets → Configure GitHub Client ID**. Enter the app's public Client ID, then select **Save GitHub Client ID**. It is saved as the non-confidential runtime variable `GITHUB_OAUTH_CLIENT_ID`; no environment or GitHub Actions variable is required. Wait for successful application.
 4. Select **Connect GitHub** and review the fixed `repo` and `read:org` scopes. `repo` includes public/private repository read/write and some organization resources. OAuth cannot restrict access to one selected repository. Explicitly confirm replacement if `GH_TOKEN` is already configured.
 5. Select **Start GitHub authorization**, open the displayed GitHub device link, and enter the temporary user code. Only authorize a code from your own current interaction. No credential is saved yet.
-6. Check the verified account and actual granted scopes, then select **Save and apply this account**. Account verification contacts GitHub; it does not prove access to every repository. Successful application makes the token available to the next authorized direct or CodeMode `bash` call in QEMU without restart.
+6. Check the verified account and actual granted scopes, then select **Save and apply this account**. Account verification contacts GitHub; it does not prove access to every repository. Successful application makes the token available to the next authorized `bash` call on either backend without restart.
 
 A settings revision change invalidates an unfinished login. Cancellation, logout, session expiry, and shutdown stop the local flow. Pending authorizations do not resume after restart. Only the administrator session that started the flow can inspect or cancel it. Device codes expire within 15 minutes.
 
@@ -101,7 +101,7 @@ If a response is lost, select **Reload GitHub status**. Completed receipts keep 
 
 The access token remains encrypted as `GH_TOKEN`. Its server-owned companion, `GITHUB_OAUTH_STATE`, stores encrypted refresh credentials and account/expiry metadata. This entry is not available through generic secret controls, variable reads, MCP bindings, or browser responses. No schema migration is needed. The existing 256-entry and 8 KiB-per-value bounds apply; a new OAuth connection needs two credential entries.
 
-An authorized QEMU shell call refreshes an expiring token when less than 60 seconds remain. Refresh uses the app that issued the stored token. Editing the Client ID changes later authorizations, not the existing grant. Concurrent callers share one refresh. An encrypted attempt marker is committed before exchange; success rotates the access/refresh pair atomically. Rotation does not advance the policy revision, call global application, or abort the requesting model turn. Current application and tool authorization are checked again before dispatch.
+An authorized `bash` call refreshes an expiring token when less than 60 seconds remain. Refresh uses the app that issued the stored token. Editing the Client ID changes later authorizations, not the existing grant. Concurrent callers share one refresh. An encrypted attempt marker is committed before exchange; success rotates the access/refresh pair atomically. Rotation does not advance the policy revision, call global application, or abort the requesting model turn. Current application and tool authorization are checked again before dispatch.
 
 An unresolved attempt after restart, uncertain exchange/persistence, expired refresh token, or invalid stored pair requires **Reconnect GitHub**. No exchange is automatically repeated after an uncertain outcome. Malformed/orphaned companion state or a digest mismatch fails closed; it is not treated as a manual PAT. A late refresh cannot restore a manually replaced/deleted credential or invalidate a newer connection.
 
@@ -115,7 +115,7 @@ For fine-grained repository restrictions, create a GitHub PAT and use **Add secr
 
 Allow `bash` only if you trust **every approved, unpaused chat** to use the shared GitHub account. The shared tool permission cannot exclude one active chat. Connection does not grant permissions and is not an admin-only GitHub action. The account owner must explicitly verify intended repository access, including organization/SSO approval where required; `gh api user --jq .login` is a read-only account check. Never send credentials through Telegram or include them in commands, URLs, or logs.
 
-Sumire resolves the token for each QEMU shell call without changing `process.env`. It does not run `gh auth login` or write the token to CLI credential files. Host `GH_TOKEN`, `GITHUB_TOKEN`, and enterprise tokens are not inherited or imported. GitHub Enterprise, multiple accounts, and SSH-key provisioning are not included.
+Sumire resolves the token for each `bash` call without changing `process.env`. It does not run `gh auth login` or write the token to CLI credential files. Host `GH_TOKEN`, `GITHUB_TOKEN`, and enterprise tokens are not inherited or imported. GitHub Enterprise, multiple accounts, and SSH-key provisioning are not included.
 
 Disconnecting or deleting the managed credential stops its injection after application. It does not revoke the token on GitHub, remove manually configured GitHub CLI credentials, erase backups/history, or undo an already started GitHub operation. Revoke obsolete or compromised tokens on GitHub. Do not print tokens with shell commands or `gh auth token`; tool output can remain in conversation history. The deployment administrator must maintain a recoverable database/key backup. Verify production sign-in and ingress log redaction before real token entry.
 
@@ -206,9 +206,9 @@ Production verification remains with these roles:
 
 ## Trust boundary
 
-Encryption does not isolate host processes. [QEMU](gondolin-sandbox.md#network-and-credentials) runs coding tools in disposable VMs and gives the shell scoped credential placeholders. [Native coding tools](gondolin-sandbox.md#native-files-and-permissions) enforce file access in the application, without VM isolation. Direct and CodeMode calls can access host files only in the current chat’s `/workspace` and the read-only directories of enabled skills under `/skills`. Old absolute host paths no longer work.
+Encryption does not isolate host processes. [QEMU](gondolin-sandbox.md#network-and-credentials) runs coding tools in disposable VMs and gives the shell scoped credential placeholders. On [native](gondolin-sandbox.md#native-files-and-permissions), only the file tools and `just_bash` are restricted to the chat’s `/workspace` and enabled read-only skills under `/skills`. Native `bash` and Telegram `/bash` run without a sandbox and can access files and credentials available to the bot user.
 
-Keep secrets out of workspaces and skill files. Even without file tool permissions, `native_bash` can read and write workspace files. The offline shell receives no managed credentials. Administrator-supplied stdio MCP servers and other host tools are outside both boundaries and can still access files readable by the bot user. Review their access separately.
+Keep secrets out of workspaces and skill files. Even without file tool permissions, `just_bash` can read and write workspace files. The offline shell receives no managed credentials. Administrator-supplied stdio MCP servers and other host tools are outside both boundaries and can still access files readable by the bot user. Review their access separately.
 
 ## GitHub mention replies
 
@@ -240,7 +240,7 @@ Names are stored in lowercase; duplicates are rejected regardless of case. The p
 
 The v5 step of the admin database upgrade replaces the incorrect Telegram-recipient policy. Valid legacy `allowedUserIds` lists become **empty** GitHub allowlists, never usernames. Converted settings receive a new pending revision and must apply before use. Missing blocks default empty. Current save requests reject the legacy field; malformed legacy state stops migration. Never open v6 state with an older image; restore the matching pre-upgrade state and key.
 
-Only the applied encrypted `GH_TOKEN` is used. There is no host environment or GitHub CLI credential fallback. Chats with QEMU `bash` access can independently use this shared account. The guest receives a placeholder. `native_bash` receives no token. The mention-author allowlist does not restrict shell API operations; trusted host tools can still access credentials.
+Only the applied encrypted `GH_TOKEN` is used. There is no host environment or GitHub CLI credential fallback. Chats with `bash` access can independently use this shared account. QEMU receives a placeholder. Native `bash` and Telegram `/bash` receive the real token. `just_bash` receives no token. The mention-author allowlist does not restrict shell API operations; trusted host tools can still access credentials.
 
 Allowed mention data is sent to the selected model and retained in dedicated durable transcripts. Replies are published in the source repository. Removing a username does not erase transcripts, backups, or posted replies. Approve only authors and repositories for which these transfers are acceptable.
 

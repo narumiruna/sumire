@@ -9,7 +9,7 @@ const descriptions: Record<CommandId, string> = {
   help: "查看可用指令",
   f: "將內容整理成文章",
   t: "查詢股票、虛擬貨幣或匯率",
-  bash: "直接執行離線 just-bash 指令",
+  bash: "直接在主機執行 Bash 指令",
   reset: "清除這個 chat 的對話狀態",
   cancel: "取消目前任務",
   id: "顯示 chat ID 與 user ID",
@@ -43,7 +43,7 @@ export function commandAvailable(
 ) {
   if (!commandEnabled(policy, id)) return false
   if (id === "admin") return privateAdmin
-  if (id === "bash") return settings.vmBackend === "native" && policy.tools.includes("native_bash")
+  if (id === "bash") return settings.vmBackend === "native" && policy.tools.includes("bash")
   return true
 }
 

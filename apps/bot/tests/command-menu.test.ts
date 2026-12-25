@@ -75,7 +75,7 @@ it.each(["native", "qemu"] as const)(
       { scope: "default", ids: ["id"] },
       { scope: 7, ids: ["id", "admin"] },
     ])
-    await save({ tools: ["native_bash"] })
+    await save({ tools: ["bash"] })
     const ids = backend === "native" ? ["bash", "id"] : ["id"]
     const granted = [
       { scope: "default", ids },
