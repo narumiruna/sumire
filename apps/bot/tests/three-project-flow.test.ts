@@ -529,6 +529,7 @@ it.each([privateChat, group, forum])(
       const notice = f.messages.find(({ text }) => text.includes(`/three/${pending.id}`))
       expect(notice?.text).toContain("畫布一開始是空白的，第一版通過驗證後會自動顯示")
       expect(notice?.text).toContain("所有隨附素材都會自動公開")
+      expect(notice?.text).toContain("回覆這則訊息或我對這張畫布的後續答覆")
       expect(f.store.activeCanvasRelease(f.actor, pending.id)).toBeUndefined()
       expect(bind).not.toHaveBeenCalled()
       expect(f.worker.build).not.toHaveBeenCalled()
@@ -721,6 +722,35 @@ it("rechecks live grants before publishing a new project from an ordinary reply"
   await f.createFromReply(reply)
   expect(f.worker.build).toHaveBeenCalledOnce()
   expect(f.store.targetForCanvas(f.owner, f.canvasReceipt().id)).toBeUndefined()
+  expect(f.canvas.sent).toHaveBeenCalledOnce()
+})
+
+it("lets the creator confirm on a collaborator's follow-up and publish to the same canvas", async () => {
+  const f = await setup(group, undefined, "with-read")
+  await f.publish()
+  const { id, button } = f.canvasReceipt()
+  const original = f.store.activeCanvasRelease(f.actor, id)
+  expect(original?.revision).toBe(1)
+
+  f.pi.enqueueAnswer("Proposed changes")
+  await f.sendText("Suggest an edit", button.id, other)
+  f.pi.enqueue(readProjectToolName, {}, false)
+  f.pi.enqueueAnswer("Please confirm the import")
+  await f.sendText("Apply the changes", f.latest("Proposed changes"), other)
+  const request = f.pi.requests.at(-1)
+  expect(request?.messages.at(-1)?.content).toContain(`"canvasId":"${id}"`)
+  const prompt = JSON.stringify(request?.messages)
+  expect(prompt).toContain("requester is the collaborator")
+  expect(prompt).toContain("reply directly to this answer")
+  expect(f.worker.build).toHaveBeenCalledOnce()
+
+  f.pi.enqueue(threeProjectToolName, { path: `/threejs/${id}` })
+  await f.sendText("I confirm the import and edit", f.latest("Please confirm the import"), user)
+  expect(JSON.stringify(f.pi.requests.at(-1)?.messages)).toContain("requester is the creator")
+  expect(f.store.activeCanvasRelease(f.actor, id)).toMatchObject({
+    projectId: original?.projectId,
+    revision: 2,
+  })
   expect(f.canvas.sent).toHaveBeenCalledOnce()
 })
 
