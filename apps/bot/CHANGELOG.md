@@ -1,5 +1,15 @@
 # @narumitw/sumire
 
+## 0.28.0
+
+### Minor Changes
+
+- [#438](https://github.com/narumiruna/sumire/pull/438) [`7f7231d`](https://github.com/narumiruna/sumire/commit/7f7231d138103350b5da4ea526d5019dc2085ec8) Thanks [@narumiruna](https://github.com/narumiruna)! - Filter Tool permissions by one or more sources and review which tools gain or lose permission when an MCP server gate changes. The directory keeps pending edits while you search or switch views.
+
+### Patch Changes
+
+- [#436](https://github.com/narumiruna/sumire/pull/436) [`cb64c77`](https://github.com/narumiruna/sumire/commit/cb64c77acdf3e00289c4adc93a34f0221b80ed23) Thanks [@narumiruna](https://github.com/narumiruna)! - Clarify that users can reply directly to linked Three.js follow-ups, including requests for the creator to confirm a one-time import, without finding the original canvas message.
+
 ## 0.27.0
 
 ### Minor Changes
