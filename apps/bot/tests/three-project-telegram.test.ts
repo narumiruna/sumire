@@ -222,6 +222,37 @@ it("admits identified group members, not senders hidden behind a chat, bots, or 
   expect(store.boundProjectId).not.toHaveBeenCalled()
 })
 
+it("does not treat pasted links or foreign, hidden or cross-topic senders as canvas replies", () => {
+  const group = { id: -100, type: "supergroup", title: "Forum", is_forum: true } as const
+  const message = {
+    message_id: 1,
+    date: 1,
+    chat: group,
+    from: user,
+    text: `https://example.test/three/${projectId}`,
+    is_topic_message: true,
+    message_thread_id: 10,
+  } as const
+  const reply = { ...message, message_id: 2, from: botInfo, reply_to_message: undefined }
+  const store = { boundProjectId: vi.fn() }
+  expect(threeProjectAdmission(message, botInfo.id, store)?.replyToBotMessageId).toBeUndefined()
+  for (const invalid of [
+    { ...reply, from: user },
+    { ...reply, chat: { ...group, id: -101 } },
+    { ...reply, message_thread_id: 11 },
+    { ...reply, sender_chat: group },
+  ])
+    expect(
+      threeProjectAdmission({ ...message, reply_to_message: invalid }, botInfo.id, store)
+        ?.replyToBotMessageId,
+    ).toBeUndefined()
+  expect(store.boundProjectId).not.toHaveBeenCalled()
+  expect(
+    threeProjectAdmission({ ...message, reply_to_message: reply }, botInfo.id, store)
+      ?.replyToBotMessageId,
+  ).toBe(2)
+})
+
 describe("Telegram Three.js project preview", () => {
   it("sends two private local PNGs and a fixed disclosure before binding and attaching a button", async () => {
     const f = fixture()

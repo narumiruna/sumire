@@ -212,6 +212,23 @@ export class ThreeProjectStore {
     )?.id
   }
 
+  /** A legacy publication notice may link a live canvas. Preview buttons never grant group access. */
+  publishedCanvasForReply(actor: ProjectOwner, messageId: number) {
+    requireOwner(actor)
+    if (!positiveId(messageId)) return
+    return this.#get<{ canvasId: string; projectId: string }>(
+      `SELECT o.canvas_id AS canvasId, p.id AS projectId
+       FROM bindings b JOIN projects p ON p.id=b.project_id AND p.chat_id=b.chat_id
+       JOIN operations o ON o.project_id=p.id AND o.token=b.binding_key
+       WHERE b.chat_id=? AND b.message_id=? AND p.topic_id=? AND (p.chat_id<0 OR p.user_id=?)
+       AND o.kind='publish' AND o.done=1 AND o.bound_message_id=b.message_id AND o.canvas_id IS NOT NULL`,
+      actor.chatId,
+      messageId,
+      actor.topicId ?? 0,
+      actor.userId,
+    )
+  }
+
   target(owner: ProjectOwner, reference?: number | string): ProjectTarget | undefined {
     requireOwner(owner)
     const id = typeof reference === "number" ? this.boundProjectId(owner, reference) : reference

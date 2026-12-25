@@ -3,7 +3,9 @@ import type { ToolExecutionApi } from "@earendil-works/pi-durable"
 import { threeSceneUrl } from "@narumitw/sumire-contracts/three-scenes"
 import type { Logger } from "../../logging.js"
 import type { SceneOwner, SceneStore } from "../../scenes/store.js"
-import { liveCanvasToolNames, validProjectOwner } from "../../three-projects/types.js"
+import type { ThreeProjectStore } from "../../three-projects/store.js"
+import { liveCanvasToolNames } from "../../three-projects/types.js"
+import { canvasActor, resolveCanvas } from "./canvas-target.js"
 import { livePendingRequest } from "./live-pending.js"
 import { activeProjectRetry, SceneBindingDoc, sceneStatusKey } from "./state.js"
 
@@ -22,6 +24,7 @@ export function liveCanvas(
   authorize: (name: string) => void,
   send: SendCanvas,
   logger: Logger,
+  store: ThreeProjectStore,
 ) {
   return async (api: ToolExecutionApi, context: Context) => {
     const start = performance.now()
@@ -55,30 +58,28 @@ export function liveCanvas(
       const plan = await api.commit(async (tx) => {
         const request = await livePendingRequest(tx, api)
         requestId = request?.requestId
-        const actor = request?.sceneAdmission
-        const project = request?.projectAdmission
         if (
-          !actor ||
-          !project ||
+          !request ||
           request.projectPreview ||
           request.projectCheckpoint ||
-          request.projectPublication ||
-          actor.userId !== project.userId ||
-          actor.topicId !== (project.topicId ?? null)
+          request.projectPublication
         )
           return
-        const owner = { chatId, userId: actor.userId, topicId: actor.topicId }
-        const projectOwner = { ...owner, topicId: owner.topicId ?? undefined }
-        if (!validProjectOwner(projectOwner)) return
+        const projectOwner = canvasActor(request, chatId)
+        if (!projectOwner) return
         const source = request.delivery.sourceMessageId
-        if (!Number.isSafeInteger(source) || source <= 0) return
-        request.openingCanvas = true
         const ref = request.projectRetryReference
         const retry = ref && (await activeProjectRetry(tx, projectOwner, ref))
         if (ref && !retry) return
+        const reuse = request.replyCanvasId && (!request.projectAdmission?.projectId || ref)
+        const linked = reuse ? resolveCanvas(request, chatId, store, scenes) : undefined
+        if (reuse && !linked) return
+        const creator = linked?.owner ?? projectOwner
+        const owner = { ...creator, topicId: creator.topicId ?? null }
+        request.openingCanvas = true
         check()
         log("admission", "accepted")
-        const existing = request.canvasId ?? (retry ? retry.canvasId : undefined)
+        const existing = request.canvasId ?? linked?.id ?? (retry ? retry.canvasId : undefined)
         step = "open"
         try {
           const record = existing

@@ -52,7 +52,7 @@ The bot keeps Logfire logs and traces when `LOGFIRE_TOKEN` is configured. Set `S
 
 Local runs and Compose default to `qemu` for `read`, `write`, `edit`, and `bash`, including calls through CodeMode. GitHub Actions deployment defaults to `native` for **trusted chats only**, without QEMU or guest images. Set the repository variable `BOT_VM_BACKEND=qemu` to keep VM isolation. Native uses application-level file restrictions, not a VM.
 
-Native coding tools use the current chat’s persistent `/workspace`. Enabled skills are read-only under `/skills/<name>`. Old absolute host paths no longer work. Use relative paths or `/workspace/...` for existing files. The `native_bash` permission alone allows offline `just-bash` to read and write workspace files. These restrictions do not cover MCP or other host tools. [Review permissions and upgrade or roll back safely](docs/gondolin-sandbox.md#vm-backend).
+Both backends use the current chat’s persistent `/workspace`. For authorized live requests, Pi also gets the selected canvas at `/threejs/<canvasId>/`; Telegram’s `/bash` does not. Enabled skills are read-only under `/skills/<name>`. Old absolute host paths no longer work. Use relative paths or `/workspace/...` for chat files. The `native_bash` permission alone allows offline `just-bash` to read and write workspace files. These restrictions do not cover MCP or other host tools. [Review permissions and upgrade or roll back safely](docs/gondolin-sandbox.md#vm-backend).
 
 ### WebUI
 
@@ -64,7 +64,9 @@ Set the bot model and thinking level once in **Providers & models**. Review **To
 
 Use **Chats** to approve, pause, resume, or revoke access by Telegram ID. In [**Slash commands**](docs/webui.md#slash-commands), select or pause Telegram commands for all chats. If enabled, send `/allow` in a private chat or group to request access. The administrator opens the returned link, signs in with a Passkey, and explicitly approves the displayed chat. Confirming a paused chat resumes it. Localhost links must open on the Sumire host. The database controls chat access; environment allowlists do not grant access.
 
-All new 3D works, including simple shapes, use [Three.js projects](docs/webui.md#threejs-project-publishing). When [Live Canvas](apps/bot/README.md#share-a-3d-scene) is enabled, 3D works are **public by default**, even in private chats. At `/three/<id>`, Sumire can publish the final version directly or attempt up to two intermediate versions (checkpoints) per request. Each verified version and all bundled assets are public immediately. Checkpoints trigger no extra Telegram notifications. Existing JSON drawings remain viewable but cannot be edited. The canvas uses the same HTTPS `SUMIRE_ORIGIN` as the WebUI. No wildcard DNS or second site is required for live canvases.
+All new 3D works, including simple shapes, use [Three.js projects](docs/webui.md#threejs-project-publishing). When [Live Canvas](apps/bot/README.md#share-a-3d-scene) is enabled, 3D works are **public by default**, even in private chats. In the original approved group and topic, any identified human can edit and publish by replying to the public canvas message or a confirmed linked reply. [Review existing grants and back up private working files](docs/webui.md#enable-project-publishing) before upgrading.
+
+At `/three/<id>`, Sumire can publish the final version directly or attempt up to two intermediate versions (checkpoints) per request. Each verified version and all bundled assets are public immediately. Checkpoints trigger no extra Telegram notifications. Existing JSON drawings remain viewable but cannot be edited. The canvas uses the same HTTPS `SUMIRE_ORIGIN` as the WebUI. No wildcard DNS or second site is required for live canvases.
 
 For coding agents, see [Issues MCP setup](docs/issues-mcp.md) to read feedback and screenshots, or manage issues with OAuth write access.
 

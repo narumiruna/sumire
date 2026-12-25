@@ -46,6 +46,8 @@ import {
   codingWorkspace,
   createCodingExecutionFactory,
 } from "./coding-execution.js"
+import { admitCanvas } from "./durable/canvas-target.js"
+import { createCanvasWorkspaces } from "./durable/canvas-workspace.js"
 import { chatAttachmentToolNames, createChatAttachmentTools } from "./durable/chat-attachments.js"
 import {
   createDurableCodemode,
@@ -246,33 +248,35 @@ export async function createPiSessionFactory(
           native_read: {
             available: true,
             reason:
-              "Reads files in this chat's /workspace and approved read-only skills under /skills without VM isolation.",
+              "Reads this chat's /workspace, the authorized canvas under /threejs and approved skills under /skills without VM isolation.",
           },
           native_write: {
             available: true,
-            reason: "Creates or overwrites files in this chat's /workspace without VM isolation.",
+            reason:
+              "Creates or overwrites files in this chat's /workspace and the authorized canvas under /threejs without VM isolation.",
           },
           native_edit: {
             available: true,
-            reason: "Reads and edits files in this chat's /workspace without VM isolation.",
+            reason:
+              "Reads and edits files in this chat's /workspace and the authorized canvas under /threejs without VM isolation.",
           },
           native_bash: {
             available: true,
             reason:
-              "Enables offline just-bash for Pi in every active chat. Direct Telegram /bash also requires an enabled, unpaused slash command. Both can read and write the chat's /workspace without VM isolation or separate file permissions. Only Pi can read approved skills under /skills. No network or host programs.",
+              "Enables offline just-bash for Pi in every active chat. Direct Telegram /bash also requires an enabled, unpaused slash command. Both can read and write the chat's /workspace without VM isolation or separate file permissions. Only Pi can access the selected canvas under /threejs and approved skills under /skills. No network or host programs.",
           },
         }),
         [threeProjectToolName]: {
           available: Boolean(projects),
           reason: projects
-            ? "Three.js project publishing is configured for authorized private chats and groups."
+            ? "Publishes Three.js projects. In groups, members in the original topic can edit and publish shared live canvases."
             : "Requires an HTTPS SUMIRE_ORIGIN with a DNS hostname and a configured project worker.",
         },
         [readProjectToolName]: {
           available: Boolean(sceneStore && projects),
           reason:
             sceneStore && projects
-              ? "Save private source snapshots for new live builds and let creators read their current canvas project."
+              ? "Save source snapshots for new live builds and let authorized members read the current published project. This does not control coding access to the canvas working files."
               : "Requires an HTTPS SUMIRE_ORIGIN, a scene store and a configured Three.js project worker.",
         },
         [openCanvasToolName]: {
@@ -396,8 +400,27 @@ export async function createPiSessionFactory(
             throw new Error("GitHub credentials changed before shell dispatch")
         }
       }
+      let harness: Harness | undefined
+      const getHarness = () => {
+        if (!harness) throw new Error("Durable harness is not open")
+        return harness
+      }
+      const live =
+        projects && sceneStore && control.sendCanvas && liveCanvasToolNames.every(allowsTool)
+      const workspaces =
+        live && sceneStore && projects
+          ? createCanvasWorkspaces(
+              path.join(settings.projectRoot, ".telegramagent", "threejs"),
+              chatId,
+              projects.store,
+              sceneStore,
+              getHarness,
+              authorize,
+            )
+          : undefined
       const execution = await createExecution({
         chatId,
+        currentCanvas: workspaces?.current,
         skills: selectedSkills,
         shellEnvironment,
         authorize,
@@ -430,12 +453,16 @@ export async function createPiSessionFactory(
           ? "Native coding tools run without VM isolation. Use relative paths or /workspace/... for this chat's persistent files. Approved skills are read-only under /skills. Host paths from earlier history are not available. MCP and other host services are separate from these coding tools."
           : formatSkillsForPrompt(promptSkills),
         guest
-          ? "Coding tools run in disposable Gondolin Linux VMs, not on the bot host. Only this chat's /workspace persists between calls. Skills are read-only under /skills. Host paths from earlier history are not available; no shared host workdir is mounted. Network destinations are allowlisted. MCP and other named capabilities remain separate trusted host services; they are not sandboxed by this VM."
+          ? "Coding tools run in disposable Gondolin Linux VMs, not on the bot host. This chat's /workspace persists between calls. Skills are read-only under /skills. Host paths from earlier history are not available; no shared host workdir is mounted. Network destinations are allowlisted. MCP and other named capabilities remain separate trusted host services; they are not sandboxed by this VM."
+          : "",
+        workspaces
+          ? "For live Three.js work use only the current canvas_workspace section or the workspacePath from this turn's confirmed canvas delivery. Use absolute /threejs/<canvasId>/ paths for files and /threejs/<canvasId> for the build. Check for unpublished edits before writing. Do not substitute /workspace or an old canvas path."
           : "",
       ]
         .filter(Boolean)
         .join("\n\n")
-      const chatCoding = [...execution.tools, ...imageTools].filter((tool) => allowsTool(tool.name))
+      const codingTools = workspaces ? execution.tools.map(workspaces.coding) : execution.tools
+      const chatCoding = [...codingTools, ...imageTools].filter((tool) => allowsTool(tool.name))
       const chatBaseTools = [...baseTools, ...polymarket.tools].filter(allowed).map(guard)
       const attachmentTools = createChatAttachmentTools(
         attachments,
@@ -446,7 +473,7 @@ export async function createPiSessionFactory(
         execution.saveAttachment,
       ).filter((tool) => control.store.allowsTool(chatId, tool.name))
       const openCanvas =
-        projects && sceneStore && control.sendCanvas && liveCanvasToolNames.every(allowsTool)
+        live && projects && sceneStore && control.sendCanvas
           ? liveCanvas(
               sceneStore,
               settings.admin.origin,
@@ -454,6 +481,7 @@ export async function createPiSessionFactory(
               authorize,
               control.sendCanvas,
               logger,
+              projects.store,
             )
           : undefined
       const sceneTools = [
@@ -478,6 +506,7 @@ export async function createPiSessionFactory(
                 openCanvas,
                 sceneStore,
                 () => allowsTool(readProjectToolName),
+                workspaces,
               ),
             ]
           : []
@@ -593,6 +622,7 @@ export async function createPiSessionFactory(
           ].map(guardedTool),
           sections: [
             section("system", () => systemPrompt, { tag: false }),
+            ...(workspaces ? [workspaces.section] : []),
             section("tool_access", ({ agent }) => {
               const direct = agent.tools.map((tool) => tool.name)
               const indirect = direct.includes("codemode")
@@ -620,16 +650,12 @@ export async function createPiSessionFactory(
       )
       if (control.store.allowsTool(chatId, "update_progress"))
         registry.install(createProgressExtension(() => authorize("update_progress")))
-      let harness: Harness | undefined
       let session: DurableSession | undefined
       let storage: Awaited<ReturnType<typeof openNodeSqliteStorage>> | undefined
       try {
         const codemode = createDurableCodemode(
           Math.round(settings.botCodemodeTimeoutSeconds * 1_000),
-          () => {
-            if (!harness) throw new Error("Durable harness is not open")
-            return harness
-          },
+          getHarness,
           generations,
           mcpNamespaceAliases,
           (signal) => mcp?.ready(signal) ?? Promise.resolve(),
@@ -731,9 +757,13 @@ export async function createPiSessionFactory(
           // Preserve existing QEMU work, but never recover it on the host (or vice versa).
           trustKey: native ? `admin:${state.epoch}:native` : `admin:${state.epoch}`,
           authorizeMedia,
+          admitCanvas:
+            projects && sceneStore
+              ? (pending) => admitCanvas(pending, chatId, projects.store, sceneStore)
+              : undefined,
           cleanup,
         })
-        if (projects) await recoverLiveBuilds(harness, projects.store, chatId)
+        if (projects) await recoverLiveBuilds(harness, projects.store, chatId, sceneStore)
         assertSessionPolicy()
         admissionReady = true
         logger.info("Pi chat tool access", {

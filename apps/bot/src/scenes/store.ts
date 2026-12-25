@@ -349,6 +349,17 @@ export class SceneStore {
     return row && String(row.scene_id)
   }
 
+  /** Look up only an original Telegram canvas receipt, never a scene supplied by a caller. */
+  canvasForReply(actor: SceneOwner, messageId: number): string | undefined {
+    if (!Number.isSafeInteger(messageId) || messageId <= 0) return
+    const [userId, chatId, topicId] = ownerKey(actor)
+    const row = this.db
+      .prepare(`SELECT scene_id FROM live_canvases JOIN scenes ON id=scene_id
+        WHERE message_id=? AND chat_id=? AND topic_id=? AND (chat_id<0 OR user_id=?)`)
+      .get(messageId, chatId, topicId, userId)
+    return row && String(row.scene_id)
+  }
+
   /** Recover a publication that committed before the conversation recorded its binding. */
   readCreated(owner: SceneOwner, invocationKey: string): SceneRecord | undefined {
     const key = ownerKey(owner)

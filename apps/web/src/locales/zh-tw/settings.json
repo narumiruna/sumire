@@ -371,7 +371,7 @@
   "permissions.shared": "共用權限",
   "permissions.sharedHelp": "儲存後，變更會套用至所有已啟用的聊天。",
   "permissions.credentialAccess": "程式設計工具的存取範圍",
-  "permissions.hostWarning": "Native 模式的程式設計工具只能存取目前聊天的 /workspace 和 /skills 下已啟用的技能檔案。技能檔案唯讀，啟用技能不會授予工具權限。即使未授予檔案工具權限，native_bash 仍可讀寫工作目錄。舊的主機絕對路徑已失效。與 QEMU 不同，Native 模式不提供虛擬機器隔離。請另外檢查 MCP 和其他主機工具的權限。若要在 Telegram 使用 /bash，必須授予 native_bash 權限，並在「斜線指令」啟用 /bash 且未暫停全部指令。停用 /bash 不會撤銷 Pi 的 native_bash 權限。",
+  "permissions.hostWarning": "Native 模式的程式設計工具只能存取目前聊天的 /workspace、/skills 下已啟用的技能檔案，以及 /threejs 下本次請求獲准存取的即時畫布。技能檔案唯讀，啟用技能不會授予工具權限。即使未授予檔案工具權限，Pi 仍可透過 native_bash 讀寫這兩個工作目錄。Telegram 的 /bash 不會掛載畫布。舊的主機絕對路徑已失效。與 QEMU 不同，Native 模式不提供虛擬機器隔離。請另外檢查 MCP 和其他主機工具的權限。若要在 Telegram 使用 /bash，必須授予 native_bash 權限，並在「斜線指令」啟用 /bash 且未暫停全部指令。停用 /bash 不會撤銷 Pi 的 native_bash 權限。",
   "permissions.search": "搜尋工具與伺服器",
   "permissions.toolStatus": "工具狀態",
   "permissions.all": "全部",

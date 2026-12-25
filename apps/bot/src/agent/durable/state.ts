@@ -153,13 +153,17 @@ export type PendingResponse = {
   projectPublication?: {
     key: string
     canvasId: string
+    ownerId?: number
     stage: "checkpoint" | "final"
     base?: { projectId: string; revision: number }
     path?: string
   }
   projectPreview?: ProjectPreviewReceipt
   sceneIds?: string[]
+  // A reply binding is distinct from a canvas opened by this request.
+  replyCanvasId?: string
   canvasId?: string
+  canvasLease?: { id: string; mode: "build" | "edit" }
   openingCanvas?: true
   media?: GeneratedMedia[]
   textMessageIds?: number[]
@@ -193,6 +197,7 @@ export async function replySceneId(tx: Tx, admission: SceneAdmission) {
 async function sceneReferences(tx: Tx, pending: PendingResponse, admission: SceneAdmission) {
   if (pending.openingCanvas) return []
   if (pending.sceneIds?.length) return pending.sceneIds
+  if (pending.replyCanvasId) return [pending.replyCanvasId]
   const inherited = await replySceneId(tx, admission)
   return inherited ? [inherited] : []
 }
@@ -200,6 +205,12 @@ async function sceneReferences(tx: Tx, pending: PendingResponse, admission: Scen
 export function projectBindingKey(actor: ProjectAdmission, reference: string | number) {
   const key = typeof reference === "number" ? `status:${reference}` : reference
   return `${actor.userId}:${actor.topicId ?? 0}:${key}`
+}
+
+// Session-scoped (one Telegram chat). Only live canvases have topic-wide bindings.
+export function canvasBindingKey(actor: ProjectAdmission, reference: string | number) {
+  const key = typeof reference === "number" ? `status:${reference}` : reference
+  return `canvas:${actor.topicId ?? 0}:${key}`
 }
 
 export function projectRetryKey(pending: PendingResponse) {
@@ -217,6 +228,20 @@ async function captureProjectBinding(tx: Tx, pending: PendingResponse, reference
   const key = projectBindingKey(admission, reference)
   const projectId =
     pending.projectPreview?.projectId ?? pending.projectCheckpoint?.projectId ?? admission.projectId
+  const canvasId = pending.canvasId ?? pending.replyCanvasId
+  if (admission.liveCanvas && canvasId) {
+    // Never let a conflicting opening, a preview or an uncertain send become a shared link.
+    if (
+      !pending.openingCanvas &&
+      (!pending.replyCanvasId || pending.replyCanvasId === canvasId) &&
+      (!pending.projectPreview || "published" in pending.projectPreview)
+    )
+      await tx.doc(ProjectBindingDoc, canvasBindingKey(admission, reference), {
+        canvasId,
+        ...(projectId ? { projectId } : {}),
+      })
+    return
+  }
   if (projectId) await tx.doc(ProjectBindingDoc, key, { projectId })
   else if (pending.projectBuildFailed) {
     // Status, replacement and later failures share one retry even across restarts.
@@ -238,7 +263,12 @@ export async function captureInterruptedBindings(
 ) {
   if (pending.answerEntryId !== undefined) return
   const status = pending.delivery.statusMessageId
-  if (pending.projectBuildFailed || pending.projectCheckpoint) {
+  if (
+    pending.projectBuildFailed ||
+    pending.projectCheckpoint ||
+    pending.canvasId ||
+    pending.replyCanvasId
+  ) {
     for (const id of delivered)
       if (id !== status && Number.isSafeInteger(id) && id > 0)
         await captureProjectBinding(tx, pending, id)

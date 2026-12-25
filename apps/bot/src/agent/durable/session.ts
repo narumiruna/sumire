@@ -106,6 +106,7 @@ export class DurableSession implements SessionHandle {
       throw new Error("Image delivery is unavailable")
     },
     private readonly owner?: DurableSession,
+    private readonly admitCanvas?: (pending: PendingResponse) => void,
   ) {
     this.#conversation = conversation
     this.#outbox = new DurableOutbox(
@@ -117,6 +118,7 @@ export class DurableSession implements SessionHandle {
         root.#unsentAdmissions.delete(pending.requestId)
         return reserved ?? root.#admission.acquire()
       },
+      admitCanvas,
     )
   }
 
@@ -133,6 +135,7 @@ export class DurableSession implements SessionHandle {
     trustKey: string
     logger: Logger
     cleanup?: () => Promise<void>
+    admitCanvas?: (pending: PendingResponse) => void
     inspection?: DurableInspectionReader
     authorizeMedia?: (media: readonly GeneratedMedia[]) => void | Promise<void>
     chatId?: number
@@ -187,6 +190,8 @@ export class DurableSession implements SessionHandle {
       options.inspection,
       options.chatId,
       options.authorizeMedia,
+      undefined,
+      options.admitCanvas,
     )
     session.sessionId = saved.sessionId
     // Restored agent settings never override the applied policy.
@@ -770,6 +775,7 @@ export class DurableSession implements SessionHandle {
       this.chatId,
       this.authorizeMedia,
       owner,
+      owner.admitCanvas,
     )
     child.sessionId = owner.sessionId
     owner.#children.add(child)

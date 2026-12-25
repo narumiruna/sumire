@@ -18,8 +18,10 @@ import {
   ok,
   type Result,
 } from "@earendil-works/pi-durable/env"
+import type { IFileSystem } from "just-bash"
 import { Semaphore } from "../semaphore.js"
 import {
+  type CanvasMount,
   createFilesystem,
   createPrivateFile,
   fileStat,
@@ -27,7 +29,9 @@ import {
   maxFileBytes,
   openForRead,
   virtualPath,
+  withCanvasMount,
   workspace,
+  writableMount,
 } from "./restricted-filesystem.js"
 
 function fileError(error: unknown): FileError {
@@ -128,9 +132,11 @@ function reader(path: string, handle: FileHandle): BinaryReader {
 // Durable owns one process per chat. Workers have separate JS heaps, so take the
 // lease here, around the whole tool (including edit's read/modify/write).
 const leases = new Map<string, { lock: Semaphore; users: number }>()
-const fileTool = createContextKey<string>("native.fileTool")
 
 export class RestrictedFiles implements FileSystem {
+  readonly #fileTool = createContextKey<{ name: string; spec: MountSpec; fs: IFileSystem }>(
+    "native.fileTool",
+  )
   readonly id: string
   readonly cwd = workspace
   readonly shutdown = new AbortController()
@@ -139,6 +145,7 @@ export class RestrictedFiles implements FileSystem {
   constructor(
     readonly spec: MountSpec,
     readonly authorize: (name: string) => void,
+    private readonly currentCanvas?: () => CanvasMount | undefined,
   ) {
     this.id = `native:${createHash("sha256").update(spec.workspace.root).digest("hex")}`
     this.#fs = createFilesystem(spec)
@@ -165,19 +172,32 @@ export class RestrictedFiles implements FileSystem {
     }
   }
 
+  protected async currentSpec() {
+    const canvas = this.currentCanvas?.()
+    return canvas ? withCanvasMount(this.spec, canvas) : this.spec
+  }
+
   runFileTool<T>(name: string, context: Context, run: (scoped: Context) => Promise<T>) {
-    return this.runExclusive(name, context.abortSignal, (signal) =>
-      run(withContextValue(fileTool, name, withAbortSignal(signal, context))),
-    )
+    return this.runExclusive(name, context.abortSignal, async (signal) => {
+      const spec = await this.currentSpec()
+      const fs = spec === this.spec ? this.#fs : createFilesystem(spec)
+      return run(
+        withContextValue(this.#fileTool, { name, spec, fs }, withAbortSignal(signal, context)),
+      )
+    })
+  }
+
+  #view(context: Context) {
+    return context.value(this.#fileTool) ?? { name: undefined, spec: this.spec, fs: this.#fs }
   }
 
   absolutePath(path: string, context: Context) {
     return result(context, () => {
-      const file = virtualPath(this.spec, path)
-      const tool = context.value(fileTool)
+      const { name, spec } = this.#view(context)
+      const file = virtualPath(spec, path)
       // Reject a read-only target before edit reads it or tries to match text.
-      if (tool && tool !== "read" && file !== workspace && !file.startsWith(`${workspace}/`))
-        throw new FileError("permission_denied", "Only workspace files can be modified")
+      if (name && name !== "read" && !writableMount(spec, file))
+        throw new FileError("permission_denied", "Cannot modify read-only files")
       return file
     })
   }
@@ -190,21 +210,24 @@ export class RestrictedFiles implements FileSystem {
   }
   fileInfo(path: string, context: Context) {
     return result(context, async () => {
-      const file = virtualPath(this.spec, path)
-      const entry = await fileStat(this.spec, file)
+      const { spec } = this.#view(context)
+      const file = virtualPath(spec, path)
+      const entry = await fileStat(spec, file)
       if (!entry) throw new FileError("not_found", `File not found: ${file}`, file)
       return metadata(file, entry)
     })
   }
   exists(path: string, context: Context) {
-    return result(context, async () =>
-      Boolean(await fileStat(this.spec, virtualPath(this.spec, path))),
-    )
+    return result(context, async () => {
+      const { spec } = this.#view(context)
+      return Boolean(await fileStat(spec, virtualPath(spec, path)))
+    })
   }
   openBinaryReader(path: string, _options: { noFollow?: boolean } | undefined, context: Context) {
     return result(context, async () => {
-      const file = virtualPath(this.spec, path)
-      const handle = await openForRead(this.spec, file)
+      const { spec } = this.#view(context)
+      const file = virtualPath(spec, path)
+      const handle = await openForRead(spec, file)
       if (context.abortSignal?.aborted) {
         await handle.close()
         context.abortSignal.throwIfAborted()
@@ -213,27 +236,34 @@ export class RestrictedFiles implements FileSystem {
     })
   }
   readTextFile(path: string, context: Context) {
-    return result(context, () => this.#fs.readFile(virtualPath(this.spec, path)))
+    return result(context, () => {
+      const { spec, fs } = this.#view(context)
+      return fs.readFile(virtualPath(spec, path))
+    })
   }
   createDir(path: string, options: { recursive?: boolean } | undefined, context: Context) {
-    return result(context, () => this.#fs.mkdir(virtualPath(this.spec, path), options))
+    return result(context, () => {
+      const { spec, fs } = this.#view(context)
+      return fs.mkdir(virtualPath(spec, path), options)
+    })
   }
   writeFile(path: string, content: string | Uint8Array, context: Context) {
     return result(context, async () => {
-      const file = virtualPath(this.spec, path)
-      const existing = await fileStat(this.spec, file)
+      const { name, spec, fs } = this.#view(context)
+      const file = virtualPath(spec, path)
+      const existing = await fileStat(spec, file)
       if (existing?.isDirectory()) throw new FileError("is_directory", "Expected a file", file)
       const parent = posix.dirname(file)
-      await this.#fs.mkdir(parent, { recursive: true })
+      await fs.mkdir(parent, { recursive: true })
       const temporary = posix.join(parent, `.write-${randomUUID()}`)
-      await createPrivateFile(this.spec, temporary, content, context.abortSignal)
+      await createPrivateFile(spec, temporary, content, context.abortSignal)
       try {
-        if (existing) await this.#fs.chmod(temporary, existing.mode & 0o777)
+        if (existing) await fs.chmod(temporary, existing.mode & 0o777)
         context.abortSignal?.throwIfAborted()
-        this.authorize(context.value(fileTool) ?? "write")
-        await this.#fs.mv(temporary, file)
+        this.authorize(name ?? "write")
+        await fs.mv(temporary, file)
       } finally {
-        await this.#fs.rm(temporary, { force: true })
+        await fs.rm(temporary, { force: true })
       }
     })
   }

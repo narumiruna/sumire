@@ -371,7 +371,7 @@
   "permissions.shared": "共通の権限",
   "permissions.sharedHelp": "保存すると、すべての有効なチャットに変更が適用されます。",
   "permissions.credentialAccess": "コーディングツールのアクセス範囲",
-  "permissions.hostWarning": "ネイティブモードのコーディングツールがアクセスできるホスト上のファイルは、現在のチャットの /workspace と /skills 内の有効なスキルに限られます。スキルは読み取り専用で、ツール権限は付与しません。ファイルツールを許可しなくても、native_bash は作業ディレクトリを読み書きできます。以前のホストの絶対パスは使えません。QEMU とは異なり、仮想マシンによる隔離はありません。MCP やその他のホストツールの権限は別途確認してください。Telegram で /bash を使うには、native_bash を許可し、「スラッシュコマンド」で /bash を有効にして一時停止を解除してください。/bash を無効にしても Pi の native_bash 権限は取り消されません。",
+  "permissions.hostWarning": "ネイティブモードのコーディングツールがアクセスできるのは、現在のチャットの /workspace、/skills 内の有効なスキル、/threejs 内で今回のリクエストに対して許可されたライブキャンバスのみです。スキルは読み取り専用で、ツール権限は付与しません。ファイルツールを許可しなくても、Pi は native_bash で両方の作業ディレクトリを読み書きできます。Telegram の /bash ではキャンバスはマウントされません。以前のホストの絶対パスは使えません。QEMU とは異なり、仮想マシンによる隔離はありません。MCP やその他のホストツールの権限は別途確認してください。Telegram で /bash を使うには、native_bash を許可し、「スラッシュコマンド」で /bash を有効にして一時停止を解除してください。/bash を無効にしても Pi の native_bash 権限は取り消されません。",
   "permissions.search": "ツールとサーバーを検索",
   "permissions.toolStatus": "ツールの状態",
   "permissions.all": "すべて",

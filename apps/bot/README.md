@@ -109,7 +109,7 @@ With `BOT_VM_BACKEND=native`, `/bash <command>` requires both `native_bash` in *
 
 Send the script as a text message. In a group, you can use `/bash@YourBot ls`. A bare `/bash` shows usage; it never runs the message you replied to. Forwarded commands are ignored.
 
-Each command uses a fresh [offline just-bash worker](../../docs/gondolin-sandbox.md#vm-backend) with a 30-second limit, including queue time. The command shares Pi's persistent `/workspace` for this chat but does not mount Pi skills. The shell has no network, host programs or host credentials. If enabled, use `/cancel` or `/reset` to stop running commands in this chat. Neither undoes file changes.
+Each command uses a fresh [offline just-bash worker](../../docs/gondolin-sandbox.md#vm-backend) with a 30-second limit, including queue time. The command shares Pi's persistent `/workspace` for this chat but mounts neither Pi skills nor live canvases. The shell has no network, host programs or host credentials. If enabled, use `/cancel` or `/reset` to stop running commands in this chat. Neither undoes file changes.
 
 Telegram receives stdout followed by stderr as literal text. The reply includes the exit code on failure or empty output. If the reply exceeds 1,000 characters, the bot marks the omission and returns the end of the output. Redirect large results to a workspace file to keep them. The bot never publishes shell output to Morsel.
 
@@ -245,7 +245,7 @@ After input preparation, the bot sends a `處理中…` reply before submitting 
 
 Input validation, downloads, and transcription happen before the model pending reply. Article-source loading has its own early status.
 
-With `BOT_VM_BACKEND=native`, direct and CodeMode calls to `read`, `write`, `edit`, and `bash` use the same virtual paths. Only the current chat’s `/workspace` persists across calls and restarts. Enabled skills are read-only under `/skills/<name>`. Existing projects and attachments stay in `.telegramagent/sessions/<chat-id>/native-workspace`. Open them with relative paths or `/workspace/...`, not the old absolute host paths in conversation history.
+With `BOT_VM_BACKEND=native`, direct and CodeMode calls to `read`, `write`, `edit`, and `bash` use the same virtual paths. The chat’s `/workspace` persists across calls and restarts. Authorized live requests also mount the [selected canvas](#threejs-project-files). Enabled skills are read-only under `/skills/<name>`. Chat files and attachments stay in `.telegramagent/sessions/<chat-id>/native-workspace`. Open them with relative paths or `/workspace/...`, not the old absolute host paths in conversation history.
 
 Grant `native_read`, `native_write`, `native_edit`, and `native_bash` separately. All four start off. Disabling `native_write` does not make the workspace read-only: `native_edit` reads and modifies files, and `native_bash` can read and write them without any file tool permissions. Use native only for trusted chats. [QEMU provides VM isolation](../../docs/gondolin-sandbox.md#vm-backend); neither backend restricts MCP or other host tools.
 
@@ -355,13 +355,13 @@ The reusable Pi login client and `/provider-login` extension remain in `packages
 
 Complete [project setup](../../docs/webui.md#enable-project-publishing). In **Tool permissions → Three.js scenes**, allow `threejs_open_canvas`, `threejs_build_project` and `threejs_unpublish_scene` only if every authorized user may publish immediately.
 
-Optionally enable `threejs_read_project` for edits. This lets the creator inspect the current live revision and saves [private code snapshots](../../docs/webui.md#enable-project-publishing) for new live builds. It is not required for publication. To inspect the HTML, reply to the original canvas or a linked answer and ask for the source or the published HTML.
+Optionally enable `threejs_read_project` to inspect the current live revision and save [private code snapshots](../../docs/webui.md#enable-project-publishing) for new builds. This also shares previously creator-only snapshots of the current live revision with eligible group members. Editing and publishing do not require this tool. Coding tools control access to working files separately. To inspect the HTML, reply to the original canvas or a linked answer and ask for the source or the published HTML.
 
 **Live Canvas is public by default, even in private chats.** Sumire does not ask separately before publishing a requested 3D work. Anyone with the link can download the bundled files, including photo textures. If you do not want publication, say so in your request. Private previews and code samples do not use Live Canvas.
 
 1. Ask Sumire for a new 3D work, for example: “Draw a 3D house with a red roof.” You can also ask by replying to a bot message that is not linked to a project or canvas. Sumire sends one **public Live Canvas** at `https://sumire.example.com/three/<id>`. Anyone with the link can watch without signing in. The link arrives before the work is ready. The canvas initially shows **正在創作中…** and automatically displays the first verified checkpoint or final. You do not need to reply again or confirm publication.
-2. Reply to the canvas message or a linked answer to request edits. Only the creator in the original chat and topic can edit. Reply to a failed first build to retry. If link delivery is uncertain, Sumire cannot publish or send a replacement link.
-3. Select **撤下畫布** or ask Sumire to unpublish the canvas in the original chat and topic. After a reset, include the exact link for withdrawal. A pasted link does not authorize edits. The administrator can restore public access at the same URL in [3D scenes](../../docs/webui.md#3d-scenes).
+2. Reply to the original public canvas message or a bot reply that Sumire has linked to it. **Any member who sends as themselves in the original approved group and topic can edit and publish**, including on existing canvases. In private chats only the creator can edit. A link or file path does not grant edit access. To retry a failed build or resume after `/reset`, reply to the original canvas message. If link delivery is uncertain, Sumire cannot publish or send a replacement link.
+3. Only the creator can withdraw the canvas in Telegram. Select **撤下畫布** or ask Sumire to unpublish it in the original chat and topic. After a reset, include the exact link for withdrawal. The administrator can restore public access at the same URL in [3D scenes](../../docs/webui.md#3d-scenes).
 
 Links have no automatic expiry. A failed build, restart, `/cancel` or `/reset` leaves the canvas public, even if it is blank or shows an unfinished version. Existing JSON drawings remain viewable and can be withdrawn or restored. Sumire no longer creates, reads back or edits them through Pi tools. A new project on an existing live canvas does not modify the stored drawing.
 
@@ -375,9 +375,9 @@ Simple works can go straight to the final version. For more complex work, Sumire
 
 While visible, the canvas checks for updates about every two seconds and can skip versions. Checkpoints trigger no extra Telegram notifications.
 
-To roll back, reply to the canvas and ask to restore the preceding **final** version, even if a checkpoint is currently public. If the project has only checkpoints, there is nothing to restore.
+To roll back, reply to the canvas and ask to restore the preceding **final** version, even if a checkpoint is currently public. This changes the public release, not the working files. If the project has only checkpoints, there is nothing to restore.
 
-Standalone projects do not support checkpoints. The creator must confirm publication after reviewing the preview. Withdrawing a canvas does not recall downloaded copies or withdraw a separate standalone publication.
+Standalone projects do not support checkpoints. Only the creator can update a project and confirm publication after reviewing the preview. Withdrawing a canvas does not recall downloaded copies or withdraw a separate standalone publication.
 
 ## Telegram message length and Morsel
 
@@ -815,6 +815,8 @@ query-time footer. Other sources retain their existing detail-table format.
 
 ## Three.js project files
 
-Use one clean directory per project with `index.html`, `src/` and optional `public/` assets. Put textures, GLB/glTF models and buffers in `public/` and load them with relative URLs. The same project can use simple meshes, custom GLSL, animation clips and interactive render loops. Edit the source files and rebuild to change the result. There is no JSON drawing fallback if a build fails.
+Each live canvas has private working files shared by its editors. Sumire handles edits to the same canvas one at a time. Unpublished changes survive a restart or `/reset`. For an older project with an empty canvas directory, the creator must [confirm the originals before copying them once](../../docs/webui.md#canvas-working-files).
+
+For live builds, Pi should always use the exact `/threejs/<canvasId>` root from the prompt or the `workspacePath` returned after delivery. For standalone previews, use a directory relative to `/workspace`. Put `index.html`, `src/` and optional `public/` assets directly in the project root. Load textures, GLB/glTF models and buffers from `public/` with relative URLs. The same project can use simple meshes, custom GLSL, animation clips and interactive render loops. Edit the source files and rebuild to change the result. There is no JSON drawing fallback if a build fails.
 
 See [project capacity](../../packages/three-projects/README.md#project-budget) for the separate source and output limits (`THREE_PROJECT_MAX_MIB`, default 128 MiB each).

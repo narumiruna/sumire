@@ -10,9 +10,15 @@ import {
 
 const api = { callId: "fixture" } as ToolExecutionApi
 const limits = { sourceBytes: 128 * 1024 * 1024, files: 384 }
+const workspacePath = "/threejs/scene"
 
 it("registers the three model-driven, non-replayable mutations", async () => {
-  const canvas = { canvasId: "scene", url: "https://example.org/three/scene", canvasRevision: 1 }
+  const canvas = {
+    canvasId: "scene",
+    url: "https://example.org/three/scene",
+    canvasRevision: 1,
+    workspacePath,
+  }
   const open = vi.fn(async () => canvas)
   const build = vi.fn(async () => ({ revision: 1 }))
   const unpublish = vi.fn(async () => ({ id: "scene", url: "https://example.org/three/scene" }))
@@ -42,7 +48,7 @@ it("registers the three model-driven, non-replayable mutations", async () => {
     text: expect.stringContaining(JSON.stringify(opened.details)),
   })
   expect(open).toHaveBeenCalledExactlyOnceWith(api, context)
-  const result = await tools[1].execute({ path: "scene" }, api, context)
+  const result = await tools[1].execute({ path: workspacePath }, api, context)
   expect(JSON.stringify(result.output)).toContain("published on the original public canvas")
   expect(result.details).toEqual({
     stage: "final",
@@ -50,7 +56,11 @@ it("registers the three model-driven, non-replayable mutations", async () => {
     published: true,
     nextAction: "complete",
   })
-  expect(build).toHaveBeenCalledExactlyOnceWith({ path: "scene", stage: "final" }, api, context)
+  expect(build).toHaveBeenCalledExactlyOnceWith(
+    { path: workspacePath, stage: "final" },
+    api,
+    context,
+  )
   const withdrawal = await tools[2].execute({}, api, context)
   expect(JSON.stringify(withdrawal.output)).toContain("unpublished")
   expect(unpublish).toHaveBeenCalledExactlyOnceWith(undefined, api, context)
@@ -95,15 +105,24 @@ it("distinguishes live delivery from a local build or standalone preview", () =>
   const open = openCanvasTool(vi.fn())
   expect(open.description).toContain("including face textures from photos")
   expect(open.description).toContain("private previews or code samples")
+  expect(open.description).toContain("workspacePath")
+  const read = readProjectTool(vi.fn())
+  expect(read.description).toContain("current public live revision, not the working files")
   const live = buildProjectTool(true, limits, vi.fn())
   const standalone = buildProjectTool(false, limits, vi.fn())
   expect(live.description).toContain("public live delivery by default")
   expect(live.description).toContain("if the user asks not to publish")
   expect(live.description).toContain("wait for link delivery")
+  expect(live.description).toContain("original approved group and topic can edit and publish")
+  expect(live.description).toContain("confirmed linked reply")
+  expect(live.description).toContain("URLs and paths do not grant access")
+  expect(live.description).toContain("exact /threejs/<canvasId> root")
+  expect(live.description).toContain("explicit creator confirmation")
   expect(live.description).toContain("Local HTML and browser tests are not delivery")
   expect(live.description).toContain("stage: final and published: true")
   expect(standalone.description).not.toContain("public live delivery by default")
   expect(standalone.description).not.toContain("threejs_open_canvas")
+  expect(standalone.description).toContain("directory relative to /workspace")
   expect(standalone.description).toContain("Publication requires creator confirmation")
 })
 
@@ -120,9 +139,9 @@ it("does not report a preview or failure as published", async () => {
 })
 
 it.each([
-  { input: { path: "shrine" }, expectedStage: "final" },
-  { input: { path: "shrine", stage: "checkpoint" }, expectedStage: "checkpoint" },
-  { input: { path: "shrine", stage: "final" }, expectedStage: "final" },
+  { input: { path: workspacePath }, expectedStage: "final" },
+  { input: { path: workspacePath, stage: "checkpoint" }, expectedStage: "checkpoint" },
+  { input: { path: workspacePath, stage: "final" }, expectedStage: "final" },
 ])("reports the live build stage and next action for $input", async ({ input, expectedStage }) => {
   const tool = buildProjectTool(true, limits, async ({ stage }) =>
     stage === "checkpoint" ? { revision: 1, remainingCheckpoints: 1 } : { revision: 2 },

@@ -6,10 +6,11 @@ import type { Settings } from "../config/settings.js"
 import type { SaveChatAttachment } from "./durable/chat-attachments.js"
 import { adaptTool, nativeCodingTools } from "./durable/tools.js"
 import { RestrictedExecutionEnv } from "./just-bash.js"
-import { createMountSpec } from "./restricted-filesystem.js"
+import { type CanvasMount, createMountSpec } from "./restricted-filesystem.js"
 
 export type CodingExecutionFactory = (options: {
   chatId: number
+  currentCanvas?: () => CanvasMount | undefined
   skills: { name: string; filePath: string }[]
   authorize(name: string): void
   shellEnvironment(signal?: AbortSignal): Promise<NodeJS.ProcessEnv>
@@ -32,19 +33,20 @@ export async function createNativeShell(
   chatId: number,
   authorize: (name: string) => void,
   skills: { name: string; filePath: string }[] = [],
+  currentCanvas?: () => CanvasMount | undefined,
 ) {
   if (settings.vmBackend !== "native") throw new Error("Native shell is unavailable")
   // Telegram /bash shares the workspace but has no Pi session to select skills.
   const spec = await createMountSpec(codingWorkspace(settings, chatId), skills)
-  return new RestrictedExecutionEnv(spec, authorize)
+  return new RestrictedExecutionEnv(spec, authorize, currentCanvas)
 }
 
 export async function createCodingExecutionFactory(
   settings: Settings,
 ): Promise<CodingExecutionFactory> {
   if (settings.vmBackend === "native") {
-    return async ({ chatId, authorize, skills }) => {
-      const env = await createNativeShell(settings, chatId, authorize, skills)
+    return async ({ chatId, authorize, skills, currentCanvas }) => {
+      const env = await createNativeShell(settings, chatId, authorize, skills, currentCanvas)
       return {
         cwd: env.cwd,
         tools: await nativeCodingTools(),
