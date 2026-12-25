@@ -45,8 +45,23 @@ type Props = {
   setMcpDirty(value: boolean): void
   markPending(key: PendingEditor, value: boolean): void
   onTools(): void
+  onDiscoveryLost(name: string): void
   run(action: () => Promise<void>): Promise<void>
   load(): Promise<void>
+}
+
+/** Forget a lost discovery in both the per-server list and the combined inventory. */
+export function withoutMcpDiscovery(inventory: Inventory, name: string): Inventory {
+  const lost = new Set(inventory.mcp.find((server) => server.name === name)?.tools)
+  const mcp = inventory.mcp.map((server) =>
+    server.name === name ? { ...server, observation: undefined, tools: [] } : server,
+  )
+  const retained = new Set([
+    ...(inventory.builtInTools ?? []),
+    ...mcp.flatMap((server) => server.tools),
+  ])
+  const tools = inventory.tools.filter((tool) => !lost.has(tool) || retained.has(tool))
+  return { ...inventory, mcp, tools }
 }
 
 export function mcpObservationView(server: Inventory["mcp"][number], revision: number) {
@@ -87,13 +102,13 @@ export function McpConnections({
   setMcpDirty,
   markPending,
   onTools,
+  onDiscoveryLost,
   run,
   load,
 }: Props) {
   const active = useContext(SectionActive)
   const [deleting, setDeleting] = useState<string>()
   const [checking, setChecking] = useState<{ name: string; startedAt: number }>()
-  const [unknown, setUnknown] = useState<Map<string, Inventory>>(() => new Map())
   useEffect(() => {
     if (!active) setDeleting(undefined)
   }, [active])
@@ -199,9 +214,7 @@ export function McpConnections({
                           startedAt: checking.startedAt,
                         },
                       }
-                    : unknown.get(m.name) === inventory
-                      ? { ...m, observation: undefined }
-                      : m,
+                    : m,
                   snapshot.revision,
                 )
                 return (
@@ -248,7 +261,7 @@ export function McpConnections({
                                 await request(`mcp/${encodeURIComponent(m.name)}/discover`, csrf)
                                 await load()
                               } catch (error) {
-                                setUnknown((previous) => new Map(previous).set(m.name, inventory))
+                                onDiscoveryLost(m.name)
                                 throw error
                               } finally {
                                 setChecking(undefined)

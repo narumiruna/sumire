@@ -30,6 +30,23 @@ See [interface language selection](../webui.md#interface-language).
 - Legacy Defaults links lead to Providers & models. Old chat settings links
   lead to the access table, not a second editor.
 
+## Tool permissions
+
+Use the pale mint garden header and the same navigation and changes bar as
+the other editors. The source directory uses pressed buttons, check marks and
+tool counts. Its icon-only toggle reports the selection when the directory
+is hidden. On narrow screens, open the directory above the results. Restore
+the scroll position if the source set did not change.
+
+Keep the shared scope, search and status controls visible while scrolling.
+Use one checkbox styled as a switch per permission. Show the exact inventory
+name, permission status and any pending edit. Source selection and group
+expansion must not change the policy. In the shared review, list the effects
+of each changed MCP gate separately from the edits that will be saved.
+Only use successful discovery results from the current applied revision.
+Distinguish unavailable inventory from a known empty result. Do not run a
+connection test during review or recovery.
+
 ## Coverage
 
 | Destination | Presentation |
@@ -49,13 +66,15 @@ and policy review dialog in visual checks.
 
 ## Local screenshot acceptance
 
+The directory tests in `apps/web/tests/tool-permissions.spec.ts` use 40 tool
+names and 12 sources. They cover desktop, 820, 390 and 320 px layouts.
 `apps/web/tests/admin-design-fixture.ts` intercepts every API request using
 synthetic policy, inventory, chat, audit, and runtime metadata. Conversation reads
 fall back to the existing intercepted Durable fixture. The tests use no production
 API and verify that browsing and filtering do not change data.
 
 ```sh
-npm run test:browser --workspace @narumitw/sumire-admin -- tests/admin-design.spec.ts --workers=3
+npm run test:browser --workspace @narumitw/sumire-admin -- tests/admin-design.spec.ts tests/tool-permissions.spec.ts --workers=3
 ```
 
 Inspect mobile and desktop captures, including expanded editors, the access table,
