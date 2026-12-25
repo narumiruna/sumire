@@ -60,7 +60,7 @@
   "model.thinking.max": "max",
   "model.thinkingTitle": "Model and thinking",
   "selection.allowedModels": "Allowed models",
-  "skill.intro": "Skills add model instructions, not tool permissions or file restrictions. Enabled skills apply to all active chats.",
+  "skill.intro": "Enabled skills add instructions for all active chats. Authorized coding tools can read their files under /skills but cannot change them. Enabling a skill does not grant tool access.",
   "skill.installation": "Installation instructions",
   "skill.installationDescription": "Skill files require trusted host maintenance. This page manages policy selections only.",
   "skill.installationHelp": "Install, update, or remove skill files on the host, then restart the bot to refresh this inventory. The bot enables skills when it first registers them. Skills you disable stay disabled after a restart.",

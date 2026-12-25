@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { chmod, mkdir, readdir, readFile } from "node:fs/promises"
+import { chmod, mkdir, readdir, readFile, realpath } from "node:fs/promises"
 import path from "node:path"
 
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context"
@@ -7,6 +7,7 @@ import {
   DefaultResourceLoader,
   formatSkillsForPrompt,
   type ModelRuntime,
+  type Skill,
 } from "@earendil-works/pi-coding-agent"
 import { createRegistry, defineExtension, Harness, section } from "@earendil-works/pi-durable"
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node"
@@ -72,10 +73,29 @@ import { createMcpTransport, McpCapability } from "./mcp-capability.js"
 import { createBotModelRuntime } from "./model-runtime.js"
 import { buildPiSystemPrompt } from "./pi-system-prompt.js"
 import { createReadImageExtension } from "./read-image.js"
+import { isSkillName } from "./restricted-filesystem.js"
 import { createVariableTool } from "./variables.js"
 
 const selectableUrlLoaders = ["built-in", "httpx", "curl-cffi", "playwright", "firecrawl"]
 const soulSectionPlaceholder = "{{SOUL_SECTION}}"
+const bundledSkillFiles = [
+  path.join(threejsSkillsPath, "create-threejs-project", "SKILL.md"),
+  path.join(urlReaderSkillsPath, "load-public-url", "SKILL.md"),
+]
+
+async function isNativeSkill(root: string, { name, filePath }: Skill) {
+  if (!isSkillName(name) || path.basename(filePath) !== "SKILL.md") return false
+  if (bundledSkillFiles.includes(filePath)) return true
+  // Mounting a loose file or the catalog root would expose neighboring skills as references.
+  const relative = path.relative(root, path.dirname(filePath))
+  if (!relative || path.isAbsolute(relative) || relative.split(path.sep)[0] === "..") return false
+  // Pi follows symlinks during discovery. Exclude redirected entries from the catalog, too.
+  try {
+    return (await realpath(filePath)) === path.join(await realpath(root), relative, "SKILL.md")
+  } catch {
+    return false
+  }
+}
 
 export interface PiSessionFactory {
   modelRuntime?: ModelRuntime
@@ -105,16 +125,15 @@ export async function createPiSessionFactory(
 ): Promise<PiSessionFactory> {
   if (!control) throw new Error("Database authorization is required")
   const agentDir = path.join(settings.botSessionLogDir, ".pi-agent")
+  const native = settings.vmBackend === "native"
 
   const { modelRuntime } = await createBotModelRuntime(agentDir, modelRuntimeOverride)
   const loader = new DefaultResourceLoader({
     cwd: settings.botWorkdir,
     agentDir,
-    additionalSkillPaths: [
-      settings.botSkillsDir,
-      path.join(threejsSkillsPath, "create-threejs-project", "SKILL.md"),
-      path.join(urlReaderSkillsPath, "load-public-url", "SKILL.md"),
-    ],
+    // In Native sessions only load explicit paths, never ambient Pi or .agents skills.
+    noSkills: native,
+    additionalSkillPaths: [settings.botSkillsDir, ...bundledSkillFiles],
     noExtensions: true,
     noPromptTemplates: true,
     noThemes: true,
@@ -130,11 +149,15 @@ export async function createPiSessionFactory(
   await loader.reload()
   for (const _diagnostic of loader.getSkills().diagnostics)
     logger.warn("Pi skill diagnostic", { "event.name": "pi.skill.diagnostic" })
-  const loadedSkills = loader.getSkills().skills.filter((skill) => {
-    if (policySchema.shape.skills.safeParse([skill.name]).success) return true
-    logger.warn("Pi skill skipped", { "event.name": "pi.skill.skipped" })
-    return false
-  })
+  const loadedSkills: Skill[] = []
+  for (const skill of loader.getSkills().skills) {
+    if (
+      policySchema.shape.skills.safeParse([skill.name]).success &&
+      (!native || (await isNativeSkill(settings.botSkillsDir, skill)))
+    )
+      loadedSkills.push(skill)
+    else logger.warn("Pi skill skipped", { "event.name": "pi.skill.skipped" })
+  }
   const skills = loadedSkills.map(({ name, description }) => ({ name, description }))
   control.store.registerSkills(skills.map(({ name }) => name))
   const appendSystemPrompt = await loadAppendSystemPrompt(settings)
@@ -148,7 +171,6 @@ export async function createPiSessionFactory(
     return adminShellEnvironment(process.env, control.runtime)
   }
   const coding = await nativeCodingTools()
-  const native = settings.vmBackend === "native"
   const guest = !native && !executionFactory
   const createExecution = executionFactory ?? (await createCodingExecutionFactory(settings))
   // Policy names describe the privilege. Pi and CodeMode retain the standard tool names.
@@ -220,19 +242,26 @@ export async function createPiSessionFactory(
               reason: `Uploads selected Telegram images to ChatGPT. ${imagegen.reason}`,
             }
           : { available: false, reason: "Telegram image input is disabled." },
-        ...(native &&
-          Object.fromEntries(
-            [...codingNames].map((name) => [
-              permission(name),
-              {
-                available: true,
-                reason:
-                  name === "bash"
-                    ? "Runs just-bash without VM isolation. Can read and write this chat's workspace. No network or host programs."
-                    : `Runs ${name} as the bot user without VM isolation. May expose credentials and other chats.`,
-              },
-            ]),
-          )),
+        ...(native && {
+          native_read: {
+            available: true,
+            reason:
+              "Reads files in this chat's /workspace and approved read-only skills under /skills without VM isolation.",
+          },
+          native_write: {
+            available: true,
+            reason: "Creates or overwrites files in this chat's /workspace without VM isolation.",
+          },
+          native_edit: {
+            available: true,
+            reason: "Reads and edits files in this chat's /workspace without VM isolation.",
+          },
+          native_bash: {
+            available: true,
+            reason:
+              "Runs just-bash without VM isolation. Can read and write this chat's /workspace even when file tools are disabled. Approved skills under /skills are read-only. No network or host programs.",
+          },
+        }),
         [threeProjectToolName]: {
           available: Boolean(projects),
           reason: projects
@@ -375,6 +404,13 @@ export async function createPiSessionFactory(
         authorizeShell,
       })
       const promptTools = execution.tools.filter((tool) => allowsTool(tool.name))
+      const promptSkills =
+        native || guest
+          ? selectedSkills.map((skill) => ({
+              ...skill,
+              filePath: `/skills/${skill.name}/SKILL.md`,
+            }))
+          : selectedSkills
       const systemPrompt = [
         buildPiSystemPrompt({
           cwd: execution.cwd,
@@ -383,22 +419,19 @@ export async function createPiSessionFactory(
             promptTools.map((tool) => [tool.name, tool.description]),
           ),
           appendSystemPrompt,
+          // Pi chooses an available reader (read, then bash) or omits the skill list.
+          skills: native ? promptSkills : undefined,
+          // The default docs section points to the Pi installation on the host.
+          sections: native
+            ? { docs: "Pi's host documentation is not available through the coding tools." }
+            : undefined,
         }),
-        formatSkillsForPrompt(
-          selectedSkills.map((skill) =>
-            !guest
-              ? skill
-              : {
-                  ...skill,
-                  filePath: `/skills/${skill.name}/SKILL.md`,
-                },
-          ),
-        ),
         native
-          ? "Coding tools run without VM isolation. Use this chat's working directory for project files. Do not access other chats, credentials or bot state. Ignore old guest paths such as /workspace."
-          : guest
-            ? "Coding tools run in disposable Gondolin Linux VMs, not on the bot host. Only this chat's /workspace persists between calls. Skills are read-only under /skills. Host paths from earlier history are not available; no shared host workdir is mounted. Network destinations are allowlisted. MCP and other named capabilities remain separate trusted host services; they are not sandboxed by this VM."
-            : "",
+          ? "Native coding tools run without VM isolation. Use relative paths or /workspace/... for this chat's persistent files. Approved skills are read-only under /skills. Host paths from earlier history are not available. MCP and other host services are separate from these coding tools."
+          : formatSkillsForPrompt(promptSkills),
+        guest
+          ? "Coding tools run in disposable Gondolin Linux VMs, not on the bot host. Only this chat's /workspace persists between calls. Skills are read-only under /skills. Host paths from earlier history are not available; no shared host workdir is mounted. Network destinations are allowlisted. MCP and other named capabilities remain separate trusted host services; they are not sandboxed by this VM."
+          : "",
       ]
         .filter(Boolean)
         .join("\n\n")
@@ -454,19 +487,20 @@ export async function createPiSessionFactory(
       const generations = () => ({ ...currentGenerations })
       const guardedTool = (tool: import("@earendil-works/pi-durable").ToolRegistration) =>
         guardDurableTool(tool, currentGenerations[tool.name] as string, generations, authorize)
+      // Invalidate old Native path semantics without discarding unrelated work or replies.
+      const toolGeneration = (name: string, version: string) => [
+        name,
+        native && (codingNames.has(name) || name === "read_chat_attachment")
+          ? `native-fs-v1:${permission(name)}`
+          : `${version}:${name}`,
+      ]
       const updateNativeTools = () => {
         nativeTools.splice(0, nativeTools.length, ...chatBaseTools, ...mcpTools)
         currentGenerations = Object.fromEntries([
-          ...chatCoding.map((tool) => [
-            tool.name,
-            native && tool.name === "bash"
-              ? "just-bash-v1:native_bash"
-              : `coding-v2:${permission(tool.name)}`,
-          ]),
-          ...[...chatBaseTools, ...sceneTools, ...projectTools, ...attachmentTools].map((tool) => [
-            tool.name,
-            `capability-v1:${tool.name}`,
-          ]),
+          ...chatCoding.map(({ name }) => toolGeneration(name, "coding-v2")),
+          ...[...chatBaseTools, ...sceneTools, ...projectTools, ...attachmentTools].map(
+            ({ name }) => toolGeneration(name, "capability-v1"),
+          ),
           ...mcpTools.map((tool) => [tool.name, randomUUID()]),
         ])
       }

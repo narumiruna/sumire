@@ -7,6 +7,8 @@ import {
   createChatAttachmentTools,
   type SaveChatAttachment,
 } from "../src/agent/durable/chat-attachments.js"
+import { RestrictedExecutionEnv } from "../src/agent/just-bash.js"
+import { createMountSpec } from "../src/agent/restricted-filesystem.js"
 import type { Settings } from "../src/config/settings.js"
 import type { Logger } from "../src/logging.js"
 import { attachmentMetadata, ChatAttachmentIndex } from "../src/telegram/chat-attachments.js"
@@ -199,15 +201,23 @@ describe("chat attachment tools", () => {
     expect(await call("read_chat_attachment", { message_id: 10 })).toHaveProperty("isError", true)
     expect(mocks.download).not.toHaveBeenCalled()
   })
-  it("saves non-image documents without emitting model image content", async () => {
-    const { call, index, save } = await setup()
+  it("returns only a Native workspace path for documents without emitting model image content", async () => {
+    const { call, index, save, root, authorize } = await setup()
+    const env = new RestrictedExecutionEnv(
+      await createMountSpec(path.join(root, "native-workspace"), []),
+      authorize,
+    )
+    save.mockImplementation((name, bytes, signal) => env.saveAttachment(name, bytes, signal))
     index.recordMessage({
       ...message(11),
       document: { file_id: "doc", file_name: "report.pdf", mime_type: "application/pdf" },
     })
     mocks.download.mockResolvedValue(new Uint8Array([1]))
     const result = await call("read_chat_attachment", { message_id: 11 })
-    expect(JSON.stringify(result)).toContain("/workspace/telegram-attachments/saved.png")
+    expect(JSON.stringify(result)).toMatch(
+      /\/workspace\/telegram-attachments\/telegram-11-[a-f0-9-]+\.pdf/,
+    )
+    expect(JSON.stringify(result)).not.toContain(root)
     expect(result.output?.some((item) => item.type === "image")).toBe(false)
     expect(save).toHaveBeenCalledOnce()
     expect(mocks.download.mock.calls[0]?.[3]).toBe(2048)

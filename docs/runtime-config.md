@@ -206,7 +206,9 @@ Production verification remains with these roles:
 
 ## Trust boundary
 
-Encryption and runtime configuration are not an OS sandbox. By default, coding tools run in [Gondolin micro-VMs](gondolin-sandbox.md) with per-chat mounts and credential placeholders. With `BOT_VM_BACKEND=native`, only `just-bash` restricts filesystem access to the chat workspace. Native `read`, `write`, and `edit` retain bot-user access to other chats and stored credentials. Administrator-supplied stdio MCP code and other host tools still run with bot-user permissions and can access same-user state. Do not grant those capabilities to untrusted chats or assume the whole bot is isolated by the coding sandbox.
+Encryption does not isolate host processes. [QEMU](gondolin-sandbox.md#network-and-credentials) runs coding tools in disposable VMs and gives the shell scoped credential placeholders. [Native coding tools](gondolin-sandbox.md#native-files-and-permissions) enforce file access in the application, without VM isolation. Direct and CodeMode calls can access host files only in the current chat’s `/workspace` and the read-only directories of enabled skills under `/skills`. Old absolute host paths no longer work.
+
+Keep secrets out of workspaces and skill files. Even without file tool permissions, `native_bash` can read and write workspace files. The offline shell receives no managed credentials. Administrator-supplied stdio MCP servers and other host tools are outside both boundaries and can still access files readable by the bot user. Review their access separately.
 
 ## GitHub mention replies
 

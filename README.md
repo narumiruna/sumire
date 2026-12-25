@@ -50,7 +50,9 @@ The bot keeps Logfire logs and traces when `LOGFIRE_TOKEN` is configured. Set `S
 
 ### Coding sandbox
 
-Local runs and Compose default to `qemu` for `read`, `write`, `edit`, and `bash`, including calls through CodeMode. GitHub Actions deployment defaults to `native` for **trusted chats only**, without QEMU or guest images. Set the repository variable `BOT_VM_BACKEND=qemu` to keep VM isolation. Native `bash` uses offline `just-bash` with only the chat workspace mounted. Native file tools still run as the bot user and can access credentials and other chats' data. [Review the risks, rebuild, and grant native permissions separately](docs/gondolin-sandbox.md#vm-backend).
+Local runs and Compose default to `qemu` for `read`, `write`, `edit`, and `bash`, including calls through CodeMode. GitHub Actions deployment defaults to `native` for **trusted chats only**, without QEMU or guest images. Set the repository variable `BOT_VM_BACKEND=qemu` to keep VM isolation. Native uses application-level file restrictions, not a VM.
+
+Native coding tools use the current chat’s persistent `/workspace`. Enabled skills are read-only under `/skills/<name>`. Old absolute host paths no longer work. Use relative paths or `/workspace/...` for existing files. The `native_bash` permission alone allows offline `just-bash` to read and write workspace files. These restrictions do not cover MCP or other host tools. [Review permissions and upgrade or roll back safely](docs/gondolin-sandbox.md#vm-backend).
 
 ### WebUI
 

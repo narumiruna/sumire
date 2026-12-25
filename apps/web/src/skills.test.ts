@@ -44,6 +44,7 @@ describe("skills workspace", () => {
         skills: [{ name: "技能名稱", description: "外部說明。Do not translate this description." }],
       })
       expect(html).toContain(search)
+      expect(html).toContain("/skills")
       expect(html).toContain(missing)
       expect(html).toContain(`aria-label="${enable}"`)
       expect(html).toContain(`>${enabled}<`)
@@ -96,7 +97,8 @@ describe("skills workspace", () => {
     expect(html).not.toContain("Show skill setup instructions")
     expect(html).toContain(">Read a document.<")
     expect(html).toContain(">Read a document. Check its sources.<")
-    expect(html).toContain("not tool permissions or file restrictions")
+    expect(html).toContain("read their files under /skills but cannot change them")
+    expect(html).toContain("Enabling a skill does not grant tool access")
     expect(html).toContain("all active chats")
   })
 

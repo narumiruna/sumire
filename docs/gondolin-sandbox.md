@@ -7,15 +7,37 @@ Both backends expose `read`, `write`, `edit`, and `bash` to Pi. Direct and CodeM
 | `BOT_VM_BACKEND` | Execution | WebUI permissions |
 | --- | --- | --- |
 | `qemu` (local default) | Disposable Gondolin VMs | `read`, `write`, `edit`, `bash` |
-| `native` (GitHub Actions deployment default) | Offline `just-bash` and host file tools | `native_read`, `native_write`, `native_edit`, `native_bash` (off by default) |
+| `native` (GitHub Actions deployment default) | Restricted file tools and offline `just-bash` | `native_read`, `native_write`, `native_edit`, `native_bash` (off by default) |
 
-**Native is for trusted users only.** In Docker, native tools run in the bot container. Outside Docker, they run directly on the machine. Anyone who can address the bot in any active chat can use the granted tools. An instruction in an untrusted message, page or file could cause the model to misuse them. Do not enable them if any participant cannot be trusted with bot state, credentials, other chats' files and the bot's network access.
+### Native files and permissions
 
-- Each native chat starts in `.telegramagent/sessions/<chat-id>/native-workspace`. This directory persists across restarts and is separate from the QEMU workspace. The native `read`, `write`, and `edit` tools are **not** restricted to this directory. CodeMode's QuickJS sandbox does not restrict host tools.
-- `native_bash` runs [just-bash](https://github.com/vercel-labs/just-bash/tree/main/packages/just-bash) in a fresh Node.js worker, not a VM. It can read and write files in the chat workspace even without separate file tool grants. The workspace is mounted at the same absolute path, so relative paths and saved attachment paths work. The mount blocks symlinks. Other paths, including `/tmp`, are virtual and do not persist between calls.
+**Use native only for trusted chats.** The bot enforces file access in the application, not in a VM. Anyone who can address the bot in an active chat can use the shared permissions. Untrusted messages, pages or files can prompt the model to misuse them. Neither this restriction nor CodeMode’s QuickJS sandbox covers MCP servers or other host tools.
+
+Native `read`, `write`, `edit`, and `bash` use the same virtual paths, directly and through CodeMode. A failed operation never falls back to unrestricted host files or the system shell.
+
+| Path seen by Pi | Access and lifetime |
+| --- | --- |
+| `/workspace` | The current chat’s working directory and shell `$HOME`. All users and topics in the chat share its files across calls and restarts. No other chat’s workspace is mounted. |
+| `/workspace/telegram-attachments/` | Files saved by `read_chat_attachment`. Its `path` result uses the virtual path. |
+| `/skills/<name>` | Only enabled skills from the bot’s configured skill directories and bundled packages. Native ignores the host user’s Pi skills. Each skill’s `SKILL.md` and reference files are read-only. Selecting a skill does not grant tool permissions. |
+| `/tmp` and shell system directories | Temporary virtual storage for one shell call. The host’s `/tmp` is not mounted. |
+
+Grant `native_read`, `native_write`, `native_edit`, and `native_bash` separately. **Disabling `native_write` does not make the workspace read-only.** An edit reads and changes its target. The shell can read and write the workspace without any file tool permissions. Both `native_read` and `native_bash` allow reading enabled skills.
+
+On these mounts, use regular files and directories. Native tools reject symbolic links, files with multiple hard links and special files. Pi’s `read` scans files in bounded chunks. Native `read`, `edit` and shell file reads reject files over 20,000,000 bytes. This is not a disk quota.
+
+- `native_bash` runs [just-bash](https://github.com/vercel-labs/just-bash/tree/main/packages/just-bash) in a fresh Node.js worker for each call.
 - The shell has no network, host environment, GitHub or Otter tokens, or host program fallback. Use built-in commands such as `rg`, `sed` and `jq`. To run `git`, `gh`, `otter`, `ffmpeg`, Node.js or Python, switch to QEMU and review the separate `bash` permission.
-- The bot runs up to four shell workers at once. Each call has a 30-second limit including queue time. A shorter `timeout` takes precedence. The worker uses the hardened execution limits and returns stdout followed by stderr when the command finishes. If the result exceeds 2,000 lines or 50 KiB, the tool returns the tail and saves the full result as `.bash-output-<id>.txt` in the workspace. Remove these files when no longer needed.
+- The bot runs up to four shell workers at once. Each call has a 30-second limit including queue time. A shorter `timeout` takes precedence. The worker uses the hardened execution limits and returns stdout followed by stderr when the command finishes. If the result exceeds 2,000 lines or 50 KiB, the tool returns the tail and saves the full result at `/workspace/.bash-output-<id>.txt`. Use `fullOutputPath` to read it in a later call. Remove these files when no longer needed.
 - The native runtime image omits the Gondolin SDK, QEMU and all guest images. The shared build still compiles the TypeScript packages. [Native Three.js builds and previews](webui.md#enable-project-publishing) run in a separate offline container, not in the bot's shell. The WebUI, webhook and viewing existing JSON scenes do not need that worker.
+
+### Native upgrades and rollback
+
+1. Before upgrading, [drain work and pending replies, stop the bot and back up its state and workspaces together](webui.md#backup-and-recovery). Keep the previous image. Review existing workspaces for sensitive files and links before reopening access.
+2. Rebuild and recreate the bot as described [below](#switch-or-roll-back). No files move. Projects, attachments and saved output stay in `.telegramagent/sessions/<chat-id>/native-workspace`. The upgrade does not rewrite history or change saved permissions. **Old absolute host paths no longer work.** Open an existing file as `project/index.html` or `/workspace/project/index.html`. QEMU uses a different directory on disk even though it also shows `/workspace`.
+3. In trusted test chats, verify existing files, read-only skills, separate workspaces, session history and pending replies. Stop rollout if one chat can access another’s files, a skill can be changed, or data or replies are missing.
+
+**Before restoring an older image**, disable all four native coding permissions in **Tool permissions** and confirm the change was applied. Older `native_read`, `native_write` and `native_edit` can access host files as the bot user. Do not reopen access with the previous grants. Check workspace contents, history and pending deliveries after rollback. For this filesystem change, restore a consistent backup only if data was damaged; do not overwrite newer files. Switching to QEMU does not restore native data.
 
 ### Switch or roll back
 

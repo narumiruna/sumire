@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, stat, truncate, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -28,7 +28,8 @@ import {
   type NativeTool,
   nativeCodingTools,
 } from "../src/agent/durable/tools.js"
-import { JustBashExecutionEnv } from "../src/agent/just-bash.js"
+import { RestrictedExecutionEnv } from "../src/agent/just-bash.js"
+import { createMountSpec } from "../src/agent/restricted-filesystem.js"
 
 const usage = {
   input: 1,
@@ -48,7 +49,7 @@ afterEach(async () => {
 async function setup(tools: ToolRegistration[] = []) {
   const cwd = await mkdtemp(path.join(tmpdir(), "sumire-native-tools-"))
   cleanups.push(() => rm(cwd, { recursive: true, force: true }))
-  const env = new JustBashExecutionEnv(cwd, () => {})
+  const env = new RestrictedExecutionEnv(await createMountSpec(cwd, []), () => {})
   cleanups.push(() => env.cleanup(context))
   const registry = createRegistry()
   registry.install(defineExtension({ name: "fixture", tools }))
@@ -426,7 +427,7 @@ describe("native coding tools", () => {
     expect(shell).toMatchObject({
       isError: false,
       structuredOutput: {
-        output: `${fixture.cwd}||`,
+        output: "/workspace||",
         truncated: false,
         exitCode: 0,
       },
@@ -455,8 +456,13 @@ describe("native coding tools", () => {
     expect(value.output).not.toContain("line-0\n")
     expect(value.output.split("\n").length).toBeLessThanOrEqual(2001)
     expect(Buffer.byteLength(value.output)).toBeLessThanOrEqual(50 * 1024)
-    expect(path.dirname(value.fullOutputPath)).toBe(fixture.cwd)
-    expect(await readFile(value.fullOutputPath, "utf8")).toContain("line-0\n")
+    expect(value.fullOutputPath).toMatch(/^\/workspace\/\.bash-output-[a-f0-9-]+\.txt$/)
+    const disk = path.join(fixture.cwd, path.basename(value.fullOutputPath))
+    expect(await readFile(disk, "utf8")).toContain("line-0\n")
+    expect((await stat(disk)).mode & 0o777).toBe(0o600)
+    expect(
+      (await fixture.nested("read", { path: value.fullOutputPath, limit: 1 })).structuredOutput,
+    ).toBe("line-0")
     const first = await fixture.nested("bash", { command: `head -1 '${value.fullOutputPath}'` })
     expect(first.structuredOutput).toMatchObject({ output: "line-0\n", exitCode: 0 })
     expect(value).not.toHaveProperty("exit_code")
@@ -477,6 +483,75 @@ describe("native coding tools", () => {
     expect(Buffer.byteLength(result.structuredOutput as string)).toBe(50 * 1024)
     expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: "truncated" }))
     expect((await fixture.nested("read", { path: "missing.txt" })).isError).toBe(true)
+  })
+
+  it("paginates UTF-8 across chunk boundaries and enforces the document ceiling", async () => {
+    const fixture = await setup(await nativeCodingTools())
+    const path = "large.txt"
+    const disk = `${fixture.cwd}/${path}`
+    await writeFile(disk, `\uFEFF${"x".repeat(65531)}界\n台灣\nlast`)
+    for (const size of [8_000_000, 10_485_761, 20_000_000]) {
+      await truncate(disk, size)
+      expect((await fixture.nested("read", { path, offset: 2, limit: 1 })).structuredOutput).toBe(
+        "台灣",
+      )
+    }
+    const first = await fixture.nested("read", { path, limit: 1 })
+    expect(first.structuredOutput).toBe("x".repeat(50 * 1024))
+    await truncate(disk, 20_000_001)
+    expect((await fixture.nested("read", { path, limit: 1 })).isError).toBe(true)
+    expect((await fixture.nested("bash", { command: "cat large.txt" })).isError).toBe(true)
+  })
+
+  it("creates parents and leaves the original intact on non-unique and overlapping edits", async () => {
+    const fixture = await setup(await nativeCodingTools())
+    const path = "one/two/海 星.txt"
+    const content = "abc abcdef"
+    expect((await fixture.nested("write", { path, content })).isError).toBe(false)
+    for (const edits of [
+      [{ oldText: "abc", newText: "bad" }],
+      [
+        { oldText: "abcd", newText: "bad" },
+        { oldText: "def", newText: "bad" },
+      ],
+    ]) {
+      expect((await fixture.nested("edit", { path, edits })).isError).toBe(true)
+      expect((await fixture.nested("read", { path })).structuredOutput).toBe(content)
+    }
+  })
+
+  it("holds the workspace lease from edit's read through commit, including against a second environment", async () => {
+    const fixture = await setup(await nativeCodingTools())
+    const sibling = new RestrictedExecutionEnv(fixture.env.spec, () => {})
+    cleanups.push(() => sibling.cleanup(context))
+    await writeFile(path.join(fixture.cwd, "original"), "before")
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const read = fixture.env.readTextFile.bind(fixture.env)
+    let paused = false
+    vi.spyOn(fixture.env, "readTextFile").mockImplementationOnce(async (...args) => {
+      const value = await read(...args)
+      paused = true
+      await gate
+      return value
+    })
+    const edit = fixture.run("edit", {
+      path: "original",
+      edits: [{ oldText: "before", newText: "after" }],
+    })
+    try {
+      await vi.waitFor(() => expect(paused).toBe(true))
+      expect(await sibling.exec("echo lost >> original", { timeout: 0.05 }, context)).toMatchObject(
+        { ok: false, error: { code: "timeout" } },
+      )
+    } finally {
+      release()
+    }
+    expect((await edit).message.isError).toBe(false)
+    expect((await sibling.exec("printf shell >> original", undefined, context)).ok).toBe(true)
+    expect(await readFile(path.join(fixture.cwd, "original"), "utf8")).toBe("aftershell")
   })
 
   it("honors short shell timeouts and accepts the next command", async () => {
