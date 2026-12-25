@@ -1,5 +1,5 @@
 import { type CommandId, commandIds } from "@narumitw/sumire-policy"
-import type { Policy, ProviderSettings } from "./api.js"
+import type { Inventory, Policy, ProviderSettings } from "./api.js"
 import { t } from "./i18n.js"
 import type { EditorTarget } from "./navigation.js"
 
@@ -27,6 +27,40 @@ function listDelta(before: readonly string[], after: readonly string[]) {
   const added = after.filter((value) => !saved.has(value)).length
   const removed = before.filter((value) => !draft.has(value)).length
   return { added, removed }
+}
+
+export type McpGateImpact = {
+  server: string
+  allowed: boolean
+  /** Undefined means the server is missing from inventory, not that no tools changed. */
+  tools: string[] | undefined
+}
+
+/** A changed gate can only grant tools when opened, or revoke them when closed. */
+export function mcpGateImpacts(
+  saved: Policy,
+  draft: Policy,
+  mcp: Inventory["mcp"],
+): McpGateImpact[] {
+  const savedServers = new Set(saved.servers)
+  const draftServers = new Set(draft.servers)
+  const savedTools = new Set(saved.tools)
+  const draftTools = new Set(draft.tools)
+  const inventory = new Map(mcp.map(({ name, tools }) => [name, tools]))
+  const impacts: McpGateImpact[] = []
+  for (const server of new Set([...savedServers, ...draftServers])) {
+    const wasAllowed = savedServers.has(server)
+    const allowed = draftServers.has(server)
+    if (wasAllowed === allowed) continue
+    const known = inventory.get(server)
+    const tools =
+      known &&
+      [...new Set(known)].filter(
+        (name) => (wasAllowed && savedTools.has(name)) !== (allowed && draftTools.has(name)),
+      )
+    impacts.push({ server, allowed, tools })
+  }
+  return impacts
 }
 
 const sharedFields = [

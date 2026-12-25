@@ -334,28 +334,20 @@
   border-top-color: var(--surface-line);
   box-shadow: 0 -4px 20px #173c2b0a;
 }
-.admin-shell .permission-scope {
-  padding: 12px;
-  border-radius: 12px;
-  background: var(--surface-main);
+.admin-shell > main:has(.admin-page--permissions:not([hidden])) > .workspace-header {
+  background: #e8f7ed;
+  margin-bottom: 4px;
 }
-.admin-shell .tool-permissions .permission-group {
-  padding: 0 14px 8px;
-  border: 1px solid var(--surface-line);
-  border-radius: 12px;
-  background: #fff;
+.admin-shell > main:has(.admin-page--permissions:not([hidden])) > .workspace-header::after {
+  background: url("./assets/garden-branch.svg") 65% center / cover no-repeat;
+  opacity: 0.78;
+  mask-image: linear-gradient(to right, transparent, black 32%);
 }
-.admin-shell .permission-group-heading {
-  padding-block: 8px;
-  border-radius: 12px 12px 0 0;
-  background: #fff;
+.admin-shell > main:has(.admin-page--permissions:not([hidden])) .page-header__actions {
+  z-index: 1;
 }
-.admin-shell .permission-group-toggle {
-  font-size: 20px;
-  color: var(--ink);
-}
-.admin-shell .permission-name .rt-Code {
-  font-size: 16px;
+.admin-shell > main:has(.admin-page--permissions:not([hidden])) #current-section-heading {
+  color: var(--garden-deep);
 }
 .admin-shell .skill-row + .skill-row,
 .admin-shell .runtime-values-row + .runtime-values-row {
@@ -497,20 +489,8 @@
   .admin-shell .runtime-values-row {
     padding: 14px;
   }
-  .admin-shell .permission-scope {
-    padding: 8px;
-  }
-  .admin-shell .tool-permissions {
-    gap: 4px;
-  }
   .admin-shell #model-availability {
     padding-block: 0;
-  }
-  .admin-shell .permission-scope .rt-Heading {
-    font-size: 16px;
-  }
-  .admin-shell .permission-group-toggle {
-    font-size: 18px;
   }
 }
 
@@ -537,10 +517,6 @@
   width: 21px;
   height: 21px;
 }
-.admin-shell .permission-group-toggle > .rt-Text {
-  font: inherit;
-}
-.admin-shell .permission-section.panel,
 .admin-shell .mcp-chooser.panel {
   padding: 0;
   border: 0;
