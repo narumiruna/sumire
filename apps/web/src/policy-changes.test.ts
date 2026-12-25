@@ -165,8 +165,10 @@ describe("typed policy review destinations", () => {
 })
 
 describe("mcpGateImpacts", () => {
+  const current = { revision: 1, applied: 1, status: "applied" }
   const drive = {
     name: "drive",
+    observation: { state: "succeeded", revision: 1, completedAt: 1000 } as const,
     tools: ["mcp__Drive__List", "read", "write", "read"],
     enabled: false,
     connection: "not tested",
@@ -179,8 +181,12 @@ describe("mcpGateImpacts", () => {
     const saved = { ...initialPolicy(), tools: ["read", "mcp__Drive__List", "mcp__drive__other"] }
     const draft = { ...saved, servers: ["drive"] }
     const tools = ["mcp__Drive__List", "read"]
-    expect(mcpGateImpacts(saved, draft, mcp)).toEqual([{ server: "drive", allowed: true, tools }])
-    expect(mcpGateImpacts(draft, saved, mcp)).toEqual([{ server: "drive", allowed: false, tools }])
+    expect(mcpGateImpacts(saved, draft, mcp, current)).toEqual([
+      { server: "drive", allowed: true, tools },
+    ])
+    expect(mcpGateImpacts(draft, saved, mcp, current)).toEqual([
+      { server: "drive", allowed: false, tools },
+    ])
     expect(policyChangeCount(saved, draft)).toBe(1)
     expect(policyChanges(saved, draft)).toEqual([
       `Authorized MCP servers: 1 added, 0 removed — ${impact}`,
@@ -190,34 +196,58 @@ describe("mcpGateImpacts", () => {
   it("compares both permissions when the gate and tool grants change together", () => {
     const saved = { ...initialPolicy(), tools: ["read"] }
     const draft = { ...saved, servers: ["drive"], tools: ["write"] }
-    expect(mcpGateImpacts(saved, draft, mcp)).toEqual([
+    expect(mcpGateImpacts(saved, draft, mcp, current)).toEqual([
       { server: "drive", allowed: true, tools: ["write"] },
     ])
-    expect(mcpGateImpacts(draft, saved, mcp)).toEqual([
+    expect(mcpGateImpacts(draft, saved, mcp, current)).toEqual([
       { server: "drive", allowed: false, tools: ["write"] },
     ])
     expect(policyChangeCount(saved, draft)).toBe(3)
-    expect(mcpGateImpacts(draft, { ...draft, tools: ["read"] }, mcp)).toEqual([])
+    expect(mcpGateImpacts(draft, { ...draft, tools: ["read"] }, mcp, current)).toEqual([])
   })
 
   it("distinguishes no effect on known tools from missing inventory without guessing by prefix", () => {
     const saved = { ...initialPolicy(), servers: ["missing"], tools: ["mcp__missing__read"] }
     const draft = { ...saved, servers: ["drive", "empty"] }
-    expect(mcpGateImpacts(saved, draft, [...mcp, { ...drive, name: "empty", tools: [] }])).toEqual([
+    expect(
+      mcpGateImpacts(saved, draft, [...mcp, { ...drive, name: "empty", tools: [] }], current),
+    ).toEqual([
       { server: "missing", allowed: false, tools: undefined },
       { server: "drive", allowed: true, tools: [] },
       { server: "empty", allowed: true, tools: [] },
     ])
   })
 
+  it("does not infer membership from missing, incomplete or outdated discovery", () => {
+    const saved = { ...initialPolicy(), tools: ["read"] }
+    const draft = { ...saved, servers: ["drive"] }
+    const unknown = [{ server: "drive", allowed: true, tools: undefined }]
+    for (const observation of [
+      undefined,
+      { state: "untested" },
+      { state: "checking", revision: 1, startedAt: 1000 },
+      { state: "failed", revision: 1, completedAt: 1000, reason: "listing" },
+      { ...drive.observation, revision: 2 },
+    ] as const) {
+      expect(mcpGateImpacts(saved, draft, [{ ...drive, observation }], current)).toEqual(unknown)
+    }
+    for (const snapshot of [
+      { ...current, status: "failed" },
+      { ...current, applied: 0 },
+      { ...current, revision: 2, applied: 2 },
+    ]) {
+      expect(mcpGateImpacts(saved, draft, mcp, snapshot)).toEqual(unknown)
+    }
+  })
+
   it("counts a shared name once per changed server, even in opposite directions", () => {
     const saved = { ...initialPolicy(), servers: ["docs"], tools: ["read"] }
     const draft = { ...saved, servers: ["drive"] }
-    expect(mcpGateImpacts(saved, draft, mcp)).toEqual([
+    expect(mcpGateImpacts(saved, draft, mcp, current)).toEqual([
       { server: "docs", allowed: false, tools: ["read"] },
       { server: "drive", allowed: true, tools: ["read"] },
     ])
-    expect(mcpGateImpacts(saved, saved, mcp)).toEqual([])
+    expect(mcpGateImpacts(saved, saved, mcp, current)).toEqual([])
   })
 })
 

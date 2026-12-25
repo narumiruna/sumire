@@ -1,5 +1,5 @@
 import { type CommandId, commandIds } from "@narumitw/sumire-policy"
-import type { Inventory, Policy, ProviderSettings } from "./api.js"
+import type { Inventory, Policy, ProviderSettings, Snapshot } from "./api.js"
 import { t } from "./i18n.js"
 import type { EditorTarget } from "./navigation.js"
 
@@ -32,7 +32,7 @@ function listDelta(before: readonly string[], after: readonly string[]) {
 export type McpGateImpact = {
   server: string
   allowed: boolean
-  /** Undefined means the server is missing from inventory, not that no tools changed. */
+  /** Undefined means discovery is unavailable, not that no tools changed. */
   tools: string[] | undefined
 }
 
@@ -41,12 +41,19 @@ export function mcpGateImpacts(
   saved: Policy,
   draft: Policy,
   mcp: Inventory["mcp"],
+  snapshot: Pick<Snapshot, "revision" | "applied" | "status">,
 ): McpGateImpact[] {
   const savedServers = new Set(saved.servers)
   const draftServers = new Set(draft.servers)
   const savedTools = new Set(saved.tools)
   const draftTools = new Set(draft.tools)
-  const inventory = new Map(mcp.map(({ name, tools }) => [name, tools]))
+  const inventory = new Map<string, string[]>()
+  if (snapshot.status === "applied" && snapshot.applied === snapshot.revision) {
+    for (const { name, tools, observation } of mcp) {
+      if (observation?.state === "succeeded" && observation.revision === snapshot.revision)
+        inventory.set(name, tools)
+    }
+  }
   const impacts: McpGateImpact[] = []
   for (const server of new Set([...savedServers, ...draftServers])) {
     const wasAllowed = savedServers.has(server)

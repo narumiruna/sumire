@@ -38,6 +38,8 @@ async function setup(
       },
     ],
   }
+  const drive = inventory.mcp.find((server) => server.name === "drive")
+  const published = drive?.tools
   const writes: string[] = []
   await page.route("**/api/**", async (route) => {
     const request = route.request()
@@ -55,6 +57,11 @@ async function setup(
         }
         saved = next
         revision++
+        for (const server of inventory.mcp) {
+          if (!server.observation) continue
+          server.observation = { state: "untested" }
+          server.tools = []
+        }
       }
       return route.fulfill({
         json: { policy: saved, revision, applied: revision, status: "applied" },
@@ -68,6 +75,11 @@ async function setup(
           { id: 43, name: "Paused chat", type: "private" },
         ],
       })
+    if (path === "/api/mcp/drive/discover" && drive && published) {
+      drive.observation = { state: "succeeded", revision, completedAt: 2000 }
+      drive.tools = published
+      return route.fulfill({ json: {} })
+    }
     if (path === "/api/mcp/fixture/discover") {
       inventory.mcp[0]?.tools.push("mcp__fixture__new")
       return route.fulfill({ json: {} })
@@ -82,6 +94,8 @@ async function setup(
   await expect(page.getByRole("heading", { name: "Chats", exact: true })).toBeVisible()
   return { initial, writes, saved: () => saved }
 }
+
+const discovered = { state: "succeeded", revision: 1, completedAt: 1000 } as const
 
 async function setupDirectory(page: Page) {
   const builtInTools = [
@@ -110,7 +124,8 @@ async function setupDirectory(page: Page) {
     "mail",
   ].map((name) => ({
     name,
-    connection: "not tested",
+    connection: "connected",
+    observation: discovered,
     tools: ["search", "list_files", "read"].map((action) => `mcp__${name}__${action}`),
     env: {},
     headers: {},
@@ -404,7 +419,16 @@ test("long exact names wrap in the picker, tool list and gate review", async ({ 
     inventory: {
       tools: [],
       providers: [],
-      mcp: [{ name, tools: [tool], connection: "not tested", env: {}, headers: {} }],
+      mcp: [
+        {
+          name,
+          tools: [tool],
+          observation: discovered,
+          connection: "connected",
+          env: {},
+          headers: {},
+        },
+      ],
     },
     grants: { tools: [tool], servers: [] },
   })
@@ -496,6 +520,18 @@ test("MCP gate review includes hidden tools across pages, save and discard", asy
   await drive.click()
   await gate.uncheck()
   await review.click()
+  await expect(impact).toContainText("Tool inventory unavailable.")
+  await expect(impact.locator("code")).toHaveCount(0)
+  await button(page, "Cancel").click()
+  await gate.check()
+  await expect(page.locator(".changes-bar")).toBeHidden()
+  expect(state.writes).toEqual(["/api/settings"])
+
+  await navigate(page, "MCP connections")
+  await button(page, "Test and discover drive").click()
+  await navigate(page, "Tool permissions")
+  await gate.uncheck()
+  await review.click()
   await expect(impact).toContainText("2 tools no longer permitted")
   await expect(impact.locator("code")).toHaveText(names)
   await button(page, "Cancel").click()
@@ -503,7 +539,7 @@ test("MCP gate review includes hidden tools across pages, save and discard", asy
   await button(page, "Discard settings changes").click()
   await expect(gate).toBeChecked()
   await expect(page.locator(".changes-bar")).toBeHidden()
-  expect(state.writes).toEqual(["/api/settings"])
+  expect(state.writes).toEqual(["/api/settings", "/api/mcp/drive/discover"])
 })
 
 test("localized source controls retain literal IDs, selection and MCP review", async ({ page }) => {

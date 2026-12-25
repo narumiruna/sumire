@@ -43,6 +43,9 @@ Use one checkbox styled as a switch per permission. Show the exact inventory
 name, permission status and any pending edit. Source selection and group
 expansion must not change the policy. In the shared review, list the effects
 of each changed MCP gate separately from the edits that will be saved.
+Only use successful discovery results from the current applied revision.
+Distinguish unavailable inventory from a known empty result. Do not run a
+connection test during review or recovery.
 
 ## Coverage
 

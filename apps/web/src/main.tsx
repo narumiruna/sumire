@@ -116,6 +116,15 @@ function App() {
   }>()
   const [refreshError, setRefreshError] = useState<Error | string>("")
   const [inventory, setInventory] = useState<Inventory>(emptyInventory)
+  function forgetDiscovery(name: string) {
+    setInventory((current) => {
+      if (current !== inventory) return current
+      const mcp = current.mcp.map((server) =>
+        server.name === name ? { ...server, observation: undefined, tools: [] } : server,
+      )
+      return { ...current, mcp }
+    })
+  }
   const runtimeGuard = useRef<(() => boolean) | undefined>(undefined)
   const [runtimePending, setRuntimePending] = useState(false)
   const [connectionRequest, setConnectionRequest] = useState(0)
@@ -493,7 +502,7 @@ function App() {
             changeCount={policyChangeCount(savedPolicy ?? policy, policy)}
             mcpImpacts={
               policyReviewOpen && savedPolicy
-                ? mcpGateImpacts(savedPolicy, policy, inventory.mcp)
+                ? mcpGateImpacts(savedPolicy, policy, inventory.mcp, snapshot)
                 : undefined
             }
             removalReview={<ModelRemovalImpact before={savedPolicy ?? policy} after={policy} />}
@@ -784,6 +793,7 @@ function App() {
               setMcpDirty={setMcpDirty}
               markPending={markPending}
               onTools={() => setPage("Tool permissions")}
+              onDiscoveryLost={forgetDiscovery}
               run={run}
               load={load}
             />

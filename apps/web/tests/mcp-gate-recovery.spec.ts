@@ -2,19 +2,24 @@ import { expect, test } from "@playwright/test"
 import { inventory } from "./admin-fixture.js"
 import { policyRecoveryFixture } from "./policy-recovery-fixture.js"
 
-test("recalculates gate impact against the latest tool grants after a server conflict", async ({
+test("reviews the latest server changes without reusing names from a previous revision", async ({
   page,
 }) => {
   const fixture = await policyRecoveryFixture(page)
   const tools = ["shared_search", "drive_list"]
-  const mcp = [
-    { ...inventory.mcp[0], name: "drive", tools },
-    { ...inventory.mcp[0], name: "docs", tools: ["shared_search"] },
-  ]
-  await page.route("**/api/inventory", (route) => route.fulfill({ json: { ...inventory, mcp } }))
   fixture.advance((policy) => {
     policy.tools = tools
   })
+  const observation = {
+    state: "succeeded",
+    revision: fixture.snapshot().revision,
+    completedAt: 1000,
+  }
+  const mcp = [
+    { ...inventory.mcp[0], observation, name: "drive", tools },
+    { ...inventory.mcp[0], observation, name: "docs", tools: ["shared_search"] },
+  ]
+  await page.route("**/api/inventory", (route) => route.fulfill({ json: { ...inventory, mcp } }))
   await page.goto("/?section=Tool+permissions")
   const button = (name: string) => page.getByRole("button", { name, exact: true })
   await button("Expand all").click()
@@ -38,10 +43,12 @@ test("recalculates gate impact against the latest tool grants after a server con
   await button("Use recovered draft").click()
 
   const docs = review.getByRole("group", { name: "docs", exact: true })
-  await expect(drive).toContainText("1 newly permitted tool")
-  await expect(docs).toContainText("1 tool no longer permitted")
-  for (const server of [drive, docs])
-    await expect(server.locator("code")).toHaveText(["shared_search"])
+  await expect(drive).toContainText("Allow server: drive")
+  await expect(docs).toContainText("Revoke server permission: docs")
+  for (const server of [drive, docs]) {
+    await expect(server).toContainText("Tool inventory unavailable.")
+    await expect(server.locator("code")).toHaveCount(0)
+  }
   await expect(review.getByRole("listitem")).toHaveText([
     /Authorized MCP servers: 1 added, 1 removed/,
   ])

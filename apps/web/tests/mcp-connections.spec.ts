@@ -132,6 +132,18 @@ test("MCP rows distinguish unknown, untested, checking, successful zero, publish
   await expect(
     page.getByRole("region", { name: "published connection", exact: true }),
   ).toContainText("1 published tool name")
+  await page.getByRole("button", { name: "Manage tool and MCP server permissions" }).click()
+  await page.getByRole("button", { name: "Expand all", exact: true }).click()
+  for (const name of ["zero", "legacy-empty"])
+    await page.getByRole("checkbox", { name: `Allow server ${name}`, exact: true }).check()
+  await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
+  const impact = page.getByRole("region", { name: "MCP permission impact" })
+  await expect(impact.getByRole("group", { name: "zero" })).toContainText(
+    "No change to permissions for known tools.",
+  )
+  await expect(impact.getByRole("group", { name: "legacy-empty" })).toContainText(
+    "Tool inventory unavailable.",
+  )
   expect(state.writes).toEqual([])
 })
 
@@ -164,6 +176,15 @@ for (const outcome of ["success", "failure", "lost"] as const) {
       await row.locator("summary", { hasText: "Published tool names" }).click()
       await expect(row.getByText("mcp__fixture__new", { exact: true })).toBeVisible()
     }
+    await page.getByRole("button", { name: "Manage tool and MCP server permissions" }).click()
+    await page.getByRole("button", { name: "Expand all", exact: true }).click()
+    await page.getByRole("checkbox", { name: "Allow server fixture", exact: true }).check()
+    await page.getByRole("button", { name: "Review and save changes", exact: true }).click()
+    await expect(page.getByRole("region", { name: "MCP permission impact" })).toContainText(
+      outcome === "success"
+        ? "No change to permissions for known tools."
+        : "Tool inventory unavailable.",
+    )
     expect(state.writes.map(({ path }) => path)).toEqual(["/api/mcp/fixture/discover"])
     expect(state.saved).toEqual(before)
     expect(state.saved.servers).toEqual([])

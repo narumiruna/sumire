@@ -35,6 +35,7 @@ function markup(connection = server, draft = policy) {
         setMcpDirty: () => {},
         markPending: () => {},
         onTools: () => {},
+        onDiscoveryLost: () => {},
         run: async () => {},
         load: async () => {},
       }),
