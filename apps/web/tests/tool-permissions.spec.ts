@@ -295,6 +295,27 @@ test("the changes bar does not cover the permission that opened it", async ({ pa
   expect(state.writes).toEqual([])
 })
 
+test("closing the source picker keeps explicit group expansion changes", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const state = await setupDirectory(page)
+  const toggle = page.locator(".source-toggle")
+  const show = button(page, "Show results")
+  const heading = button(page, "MCP: drive · 3 tools")
+  await toggle.click()
+  await button(page, "MCP: drive").click()
+  await show.click()
+  await expect(heading).toHaveAttribute("aria-expanded", "true")
+  await toggle.click()
+  await button(page, "Collapse all").click()
+  await show.click()
+  await expect(heading).toHaveAttribute("aria-expanded", "false")
+  await toggle.click()
+  await button(page, "Expand all").click()
+  await toggle.click()
+  await expect(heading).toHaveAttribute("aria-expanded", "true")
+  expect(state.writes).toEqual([])
+})
+
 test("reverting a source selection restores collapsed groups above the scroll position", async ({
   page,
 }) => {
@@ -507,6 +528,11 @@ test("localized source controls retain literal IDs, selection and MCP review", a
     ],
   ] as const) {
     await page.locator(".language-selector select").selectOption(locale)
+    const summary = page.locator(".permission-trust summary")
+    await expect(summary).toBeVisible()
+    await expect(summary).toContainText("Telegram")
+    await expect(summary).toContainText("/bash")
+    await expect(summary).toContainText("Pi")
     await expect(button(page, collapse)).toHaveAttribute("title", collapse)
     await expect(button(page, "MCP: drive")).toHaveAttribute("aria-pressed", "true")
     await expect(page.getByRole("checkbox", { name: allow, exact: true })).toBeChecked()
@@ -685,18 +711,22 @@ test("explains native shell access without granting file tools", async ({ page }
   await navigate(page, "Tool permissions")
   const warning = page.getByLabel("Coding tool access", { exact: true })
   await expect(warning).toBeVisible()
-  await expect(warning.locator("summary")).toContainText("bash can access host files")
-  await expect(warning.locator("summary")).toContainText("offline just_bash")
+  const summary = warning.locator("summary")
+  await expect(summary).toBeVisible()
+  await expect(summary).toContainText("bash can access host files")
+  await expect(summary).toContainText("Telegram’s /bash enabled and unpaused")
+  await expect(summary).toContainText("anyone in an active chat can run host commands directly")
+  await expect(summary).toContainText("Disabling /bash does not revoke Pi’s bash access")
+  await expect(summary).toContainText("offline just_bash")
   await expect(page.locator('.permission-row[data-permission-name="just_bash"]')).toContainText(
     "Run offline commands",
   )
-  await warning.locator("summary").click()
+  await summary.click()
   await expect(warning.getByText(/Even without file tool permissions/)).toBeVisible()
   await expect(warning).toContainText(
     "Even without file tool permissions, just_bash can read and write the workspace",
   )
   await expect(warning).toContainText("Unlike QEMU, native has no VM isolation")
-  await expect(warning).toContainText("anyone in an active chat can run host commands directly")
   const allow = (name: string) =>
     page.getByRole("checkbox", { name: `Allow tool ${name}`, exact: true })
   await allow("read").uncheck()

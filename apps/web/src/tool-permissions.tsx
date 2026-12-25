@@ -496,11 +496,7 @@ export function ToolPermissions({
   const results = useRef<HTMLDivElement>(null)
   const [compact, setCompact] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
-  const [picker, setPicker] = useState<{
-    y: number
-    sources: Set<string>
-    collapsed: string[]
-  }>()
+  const [picker, setPicker] = useState<{ y: number; sources: Set<string> }>()
   const [selection, setSelection] = useState(new Set<string>())
   const [expansion, setExpansion] = useState(() => readExpansion(actor))
   const [scopedCollapsed, setScopedCollapsed] = useState<string[]>([])
@@ -567,18 +563,18 @@ export function ToolPermissions({
     if (!compact) {
       setCollapsed(!collapsed)
     } else if (!picker) {
-      setPicker({ y: window.scrollY, sources, collapsed: scopedCollapsed })
+      setPicker({ y: window.scrollY, sources })
       requestAnimationFrame(() =>
         directory.current?.scrollIntoView({ block: "nearest", behavior: "instant" }),
       )
     } else {
       setPicker(undefined)
+      setScopedCollapsed(scopedCollapsed.filter((id) => sources.has(id)))
       trigger.current?.focus({ preventScroll: true })
       if (
         picker.sources.size === sources.size &&
         [...sources].every((id) => picker.sources.has(id))
       ) {
-        setScopedCollapsed(picker.collapsed)
         requestAnimationFrame(() => window.scrollTo({ top: picker.y, behavior: "instant" }))
       } else {
         revealResults()
@@ -588,7 +584,9 @@ export function ToolPermissions({
 
   function changeExpansion(next: string[]) {
     if (sources.size) {
-      setScopedCollapsed([...sources].filter((id) => !next.includes(id)))
+      // Keep collapsed groups temporarily deselected in the open picker.
+      const hidden = scopedCollapsed.filter((id) => !sources.has(id))
+      setScopedCollapsed([...hidden, ...[...sources].filter((id) => !next.includes(id))])
       return
     }
     setExpansion(next)
@@ -766,8 +764,10 @@ export function ToolPermissions({
             sources={sources}
             onSelect={(next) => {
               setSelection(next)
-              setScopedCollapsed(scopedCollapsed.filter((id) => next.has(id)))
-              if (!compact) revealResults()
+              if (!compact) {
+                setScopedCollapsed(scopedCollapsed.filter((id) => sources.has(id) && next.has(id)))
+                revealResults()
+              }
             }}
             onClose={compact ? toggleDirectory : undefined}
           />
