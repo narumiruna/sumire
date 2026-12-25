@@ -2,6 +2,33 @@ import { z } from "zod"
 
 export const POLICY_MAX_NAMES = 512
 
+export const commandIds = [
+  "start",
+  "help",
+  "f",
+  "t",
+  "bash",
+  "reset",
+  "cancel",
+  "id",
+  "allow",
+  "admin",
+] as const
+export type CommandId = (typeof commandIds)[number]
+
+function initialSlashCommands() {
+  return { paused: false, enabled: [...commandIds] }
+}
+
+const slashCommandsSchema = z.strictObject({
+  paused: z.boolean(),
+  enabled: z
+    .array(z.enum(commandIds))
+    .max(commandIds.length)
+    .refine((ids) => new Set(ids).size === ids.length)
+    .transform((ids) => commandIds.filter((id) => ids.includes(id))),
+})
+
 export const githubUsernameSchema = z
   .string()
   .min(1)
@@ -52,6 +79,7 @@ export const providerSchema = z
   )
 export const policySchema = z
   .object({
+    slashCommands: slashCommandsSchema.default(initialSlashCommands),
     tools: names,
     skills: names.default([]),
     servers: names,
@@ -89,6 +117,7 @@ export type ProviderSettings = z.infer<typeof providerSchema>
 
 export function initialPolicy(): Policy {
   return {
+    slashCommands: initialSlashCommands(),
     tools: [],
     skills: [],
     servers: [],

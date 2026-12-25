@@ -70,6 +70,7 @@
   "nav.secrets": "Secrets & variables",
   "nav.github": "GitHub mentions",
   "nav.telegram": "Telegram",
+  "nav.slashCommands": "Slash commands",
   "nav.audit": "Audit log",
   "nav.pendingAccess": "Chat access — Telegram ID to approve",
   "nav.pendingGithub": "GitHub mentions — GitHub username to add",

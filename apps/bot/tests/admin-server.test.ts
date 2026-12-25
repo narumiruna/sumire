@@ -763,6 +763,55 @@ describe("admin HTTP security", () => {
     expect((await call("/api/settings", "PUT", { revision: 1, policy }, auth())).status).toBe(409)
     expect(apply).toHaveBeenCalledTimes(1)
   })
+  it("preserves command restrictions across legacy settings PUTs, conflicts and rejected writes", async () => {
+    const url = "/api/settings"
+    const { slashCommands, ...legacy } = store.snapshot().policy
+    const update = {
+      revision: 1,
+      policy: { ...legacy, slashCommands: { paused: true, enabled: ["admin", "f"] } },
+    }
+    expect((await call(url, "PUT", update)).status).toBe(401)
+    expect((await call(url, "PUT", update, { ...auth(), "x-csrf-token": "invalid" })).status).toBe(
+      403,
+    )
+    expect(store.snapshot()).toMatchObject({ revision: 1, policy: { slashCommands } })
+    expect((await call(url, "PUT", update, auth())).status).toBe(200)
+    const expected = { paused: true, enabled: ["f", "admin"] }
+    expect(
+      JSON.parse((await call(url, "GET", undefined, auth())).body).policy.slashCommands,
+    ).toEqual(expected)
+    for (const invalid of [
+      null,
+      { paused: false },
+      { enabled: [] },
+      { paused: true, enabled: ["t", "t"] },
+    ]) {
+      expect(
+        (
+          await call(
+            url,
+            "PUT",
+            { revision: 2, policy: { ...legacy, slashCommands: invalid } },
+            auth(),
+          )
+        ).status,
+      ).toBe(400)
+    }
+    expect(
+      (await call(url, "PUT", { revision: 2, policy: { ...legacy, thinking: "high" } }, auth()))
+        .status,
+    ).toBe(200)
+    expect(
+      (await call(url, "PUT", { revision: 2, policy: { ...legacy, slashCommands } }, auth()))
+        .status,
+    ).toBe(409)
+    expect(store.snapshot()).toMatchObject({
+      revision: 3,
+      applied: 3,
+      policy: { thinking: "high", slashCommands: expected },
+    })
+    expect(apply).toHaveBeenCalledTimes(2)
+  })
   it("rejects oversized and malformed bodies without leaking input", async () => {
     expect((await call("/api/settings", "PUT", "x".repeat(262145), auth())).status).toBe(413)
     const malformed = await call("/api/settings", "PUT", '{"credential":"fixture-value"', auth())

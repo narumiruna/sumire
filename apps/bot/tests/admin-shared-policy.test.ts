@@ -114,6 +114,30 @@ it("pauses approved chats gaining capabilities or changing model, including off-
   expect(reopened.allows(-10)).toBe(false)
 })
 
+it("defaults missing command settings on read and keeps an empty selection across restarts", () => {
+  const store = fixture()
+  const { slashCommands, ...legacy } = initialPolicy()
+  store.db.exec("PRAGMA user_version=6")
+  store.db.prepare("UPDATE settings SET policy=? WHERE id=1").run(JSON.stringify(legacy))
+  close(store)
+  const upgraded = open(store.file)
+  expect(upgraded.snapshot()).toMatchObject({ revision: 1, policy: { slashCommands } })
+  const selected = { paused: true, enabled: [] }
+  upgraded.save({ ...legacy, slashCommands: selected }, 1, "7")
+  upgraded.save({ ...legacy, tools: ["native_bash"] }, 2, "7")
+  close(upgraded)
+  const reopened = open(store.file)
+  expect(reopened.snapshot()).toMatchObject({
+    revision: 3,
+    policy: { slashCommands: selected, tools: ["native_bash"] },
+  })
+  expect(reopened.listAudit(0)[0]).toMatchObject({
+    revision: 3,
+    operation: "settings.update",
+    outcome: "saved",
+  })
+})
+
 it("does not promote a chat-only model when there is no shared selection", () => {
   const store = fixture()
   const old = legacyPolicy()
@@ -146,7 +170,9 @@ it("upgrades policies predating skills without losing session, audit or tool his
   old.tools = ["read"]
   old.defaults.tools = ["read", "unavailable"]
   old.chats["42"] = { ...inherited, enabled: true, tools: [] }
-  const raw = JSON.stringify(old, (key, value) => (key === "skills" ? undefined : value))
+  const raw = JSON.stringify(old, (key, value) =>
+    key === "skills" || key === "slashCommands" ? undefined : value,
+  )
   store.db.prepare("UPDATE settings SET policy=? WHERE id=1").run(raw)
   store.db.exec("DROP TABLE known_skills")
   close(store)

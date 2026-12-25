@@ -1,4 +1,5 @@
 import type { PublicUrlLoader } from "@narumitw/sumire-pi-url-reader"
+import type { CommandId, Policy } from "@narumitw/sumire-policy"
 import type { RuntimeConfigReader } from "@narumitw/sumire-runtime-config"
 import { AudioTranscriptionError } from "@narumitw/sumire-url-reader/audio"
 import { Bot, type Context, GrammyError, HttpError } from "grammy"
@@ -53,6 +54,7 @@ import { type AudioTranscriber, promptWithAudioContext, TelegramAudioTranscriber
 import { replyBash } from "./bash.js"
 import { ChannelImageIndex } from "./channel-images.js"
 import { ChatAttachmentIndex } from "./chat-attachments.js"
+import { commandAvailable, commandEnabled, commandForGuard, createCommandMenu } from "./commands.js"
 import { createTelegramDelivery, type DeliveryMode, morselPublicationFailure } from "./delivery.js"
 import {
   downloadTelegramFile,
@@ -96,6 +98,7 @@ import { TelegramTransport } from "./transport.js"
 export interface TelegramAgentBot {
   bot: Bot
   transport: TelegramTransport
+  syncCommands(policy: Policy): void
   start(): Promise<void>
   stop(): Promise<void>
 }
@@ -227,6 +230,8 @@ export function createTelegramAgentBot(
     settings.admin.origin,
     settings.botChannelImageInputEnabled && settings.botImageInputEnabled,
   )
+  const menu = createCommandMenu(bot.api, settings, logger)
+  let menuReady = false
   let started = false
   let stopping = false
   let stopPromise: Promise<void> | undefined
@@ -307,7 +312,14 @@ export function createTelegramAgentBot(
     await next()
   })
 
+  const enabled = (id: CommandId) => commandEnabled(dependencies.control.snapshot().policy, id)
+  const privateAdmin = (context: Context) =>
+    context.chat?.type === "private" &&
+    context.chat.id === context.from?.id &&
+    isAdminSender(context, settings.botAdminId)
+
   bot.command("allow", async (context) => {
+    if (!enabled("allow")) return
     const chat = context.chat
     if (!["private", "group", "supergroup"].includes(chat.type)) return
     if (chat.type === "private" && context.from?.id !== chat.id) return
@@ -355,10 +367,14 @@ export function createTelegramAgentBot(
 
   // Bootstrap access to administration must not depend on chat policy or model credentials.
   bot.command("admin", async (context) => {
+    if (!privateAdmin(context)) return
     if (
-      context.chat.type !== "private" ||
-      context.chat.id !== context.from?.id ||
-      !isAdminSender(context, settings.botAdminId)
+      !enabled("admin") &&
+      (dependencies.control.hasAdminPasskey() ||
+        context.match.trim() ||
+        context.message?.forward_origin ||
+        context.message?.via_bot ||
+        context.from?.is_bot)
     )
       return
     const setup = createPasskeySetup(dependencies.control, settings.admin.origin)
@@ -398,6 +414,7 @@ export function createTelegramAgentBot(
 
   const createAbortButton = registerAbortButtons(bot, {
     allows: (chatId) => dependencies.control.allows(chatId),
+    canSuggestCancel: (chatId) => dependencies.control.allows(chatId) && enabled("cancel"),
     adminId: settings.botAdminId,
     cancel: cancelChat,
     logger,
@@ -413,6 +430,15 @@ export function createTelegramAgentBot(
       (!settings.botChannelImageInputEnabled || !settings.botImageInputEnabled)
     )
       return
+    await next()
+  })
+
+  registerOAuthCallbackGuard(bot, (context) => privateAdmin(context) && enabled("admin"))
+
+  // Drop known commands before attachment indexing, reply routing and passive context.
+  bot.on("message", async (context, next) => {
+    const id = commandForGuard(context)
+    if (id && !enabled(id)) return
     await next()
   })
 
@@ -463,8 +489,6 @@ export function createTelegramAgentBot(
     await next()
   })
 
-  registerOAuthCallbackGuard(bot)
-
   bot.on("channel_post", async (context) => {
     const message = context.channelPost
     const image = selectImageReference(message)
@@ -485,10 +509,12 @@ export function createTelegramAgentBot(
   bot.command("start", async (context) => {
     await delivery.reply(
       context,
-      "你好！我是由 Pi agent 驅動的 Telegram AI 助理。使用 /help 查看可用指令。",
+      `你好！我是由 Pi agent 驅動的 Telegram AI 助理。${enabled("help") ? "使用 /help 查看可用指令。" : ""}`,
     )
   })
   bot.command("help", async (context) => {
+    const { policy } = dependencies.control.snapshot()
+    const show = (id: CommandId) => commandAvailable(policy, id, settings, privateAdmin(context))
     await delivery.reply(
       context,
       [
@@ -502,21 +528,18 @@ export function createTelegramAgentBot(
         "",
         "## 常用指令",
         "",
-        "- /f 內容 — 將內容或回覆的訊息整理成繁體中文文章",
-        "- /t 代碼 — 查詢股票、虛擬貨幣或匯率",
-        ...(settings.vmBackend === "native"
+        ...(show("f") ? ["- /f 內容 — 將內容或回覆的訊息整理成繁體中文文章"] : []),
+        ...(show("t") ? ["- /t 代碼 — 查詢股票、虛擬貨幣或匯率"] : []),
+        ...(show("bash")
           ? ["- /bash 指令 — 直接用離線 just-bash 執行，例如 `/bash ls`（需 native_bash 權限）"]
           : []),
-        "- /reset — 清除目前對話狀態",
-        "- /cancel — 取消目前任務與所有待處理輸入",
-        "- 執行中可按 Abort streaming：限發起者或 bot 管理員，取消範圍同 /cancel。",
-        "- /id — 顯示對話與使用者 ID",
-        "- /allow — 向管理員申請此對話的使用權限",
-        ...(context.chat.type === "private" && isAdminSender(context, settings.botAdminId)
-          ? ["- /admin — 開啟管理介面"]
-          : []),
-        "",
-        "例如：`/t AAPL`、`/t 2330`、`/t BTCUSDT`、`/t TWDJPY`。",
+        ...(show("reset") ? ["- /reset — 清除目前對話狀態"] : []),
+        ...(show("cancel") ? ["- /cancel — 取消目前任務與所有待處理輸入"] : []),
+        "- 執行中可按 Abort streaming 停止此對話的任務：限發起者或 bot 管理員。",
+        ...(show("id") ? ["- /id — 顯示對話與使用者 ID"] : []),
+        ...(show("allow") ? ["- /allow — 向管理員申請此對話的使用權限"] : []),
+        ...(show("admin") ? ["- /admin — 開啟管理介面"] : []),
+        ...(show("t") ? ["", "例如：`/t AAPL`、`/t 2330`、`/t BTCUSDT`、`/t TWDJPY`。"] : []),
         "",
         "## 還可以做什麼",
         "",
@@ -1955,31 +1978,13 @@ export function createTelegramAgentBot(
   return {
     bot,
     transport,
+    syncCommands(policy) {
+      if (menuReady && !stopping) void menu.sync(policy)
+    },
     async start() {
       await bot.init()
-      try {
-        const commands = [
-          { command: "start", description: "開始使用助理" },
-          { command: "help", description: "查看可用指令" },
-          { command: "f", description: "將內容整理成文章" },
-          { command: "t", description: "查詢股票、虛擬貨幣或匯率" },
-          ...(settings.vmBackend === "native"
-            ? [{ command: "bash", description: "直接執行離線 just-bash 指令" }]
-            : []),
-          { command: "reset", description: "清除這個 chat 的對話狀態" },
-          { command: "cancel", description: "取消目前任務" },
-          { command: "id", description: "顯示 chat ID 與 user ID" },
-          { command: "allow", description: "Request chat access approval" },
-        ]
-        await bot.api.setMyCommands(commands)
-        if (settings.botAdminId !== undefined)
-          await bot.api.setMyCommands(
-            [...commands, { command: "admin", description: "Open the administration WebUI" }],
-            { scope: { type: "chat", chat_id: settings.botAdminId } },
-          )
-      } catch (error) {
-        logger.warn("Could not register Telegram command menu", error)
-      }
+      menuReady = true
+      await menu.sync(dependencies.control.snapshot().policy)
       logger.info("Telegram bot started", { "event.name": "telegram.bot.started" })
       if (dependencies.recoverChats)
         await recoverTelegramResponses(
@@ -2014,6 +2019,7 @@ export function createTelegramAgentBot(
       // Stop accepting updates before notification I/O; drain both before disposal.
       stopPromise = Promise.all([
         transport.stop(),
+        menu.idle(),
         started ? notifyAdmin("Sumire bot 即將關閉。") : undefined,
       ]).then(() => {})
       return stopPromise

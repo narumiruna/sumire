@@ -254,6 +254,18 @@ export class AdminStore {
       policy: policySchema.parse(JSON.parse(row.policy)),
     }
   }
+  hasAdminPasskey() {
+    return Boolean(
+      this.db.prepare("SELECT 1 FROM passkeys WHERE actor=?").get(String(this.adminId)),
+    )
+  }
+  parsePolicyUpdate(input: unknown) {
+    const policy = policySchema.parse(input)
+    // Unlike a legacy database row, an older client's update has a current selection to keep.
+    if (input && typeof input === "object" && !Object.hasOwn(input, "slashCommands"))
+      policy.slashCommands = this.snapshot().policy.slashCommands
+    return policy
+  }
   /** persist must be synchronous; it shares this revision's transaction and rollback. */
   save(
     input: unknown,
@@ -263,7 +275,7 @@ export class AdminStore {
     target = "settings",
     persist?: () => void,
   ) {
-    const policy = policySchema.parse(input)
+    const policy = this.parsePolicyUpdate(input)
     try {
       validateReferences(policy)
     } catch (error) {

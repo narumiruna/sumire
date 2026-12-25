@@ -23,6 +23,7 @@ const legacyPolicy = z.strictObject({
   models: fields.models,
   defaults: selection,
   githubNotifications: fields.githubNotifications,
+  slashCommands: fields.slashCommands,
   privateUsers: fields.privateUsers,
   groups: fields.groups,
   providers: fields.providers,

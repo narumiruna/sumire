@@ -1,8 +1,11 @@
-import type { Bot } from "grammy"
+import type { Bot, Context } from "grammy"
 import { captionCommandArguments } from "./messages.js"
 
 /** Keep retired login commands and authorization URLs out of model input. */
-export function registerOAuthCallbackGuard(bot: Bot): void {
+export function registerOAuthCallbackGuard(
+  bot: Bot,
+  canSuggestAdmin: (context: Context) => boolean,
+): void {
   bot.use(async (context, next) => {
     const message = context.message
     if (!message) return next()
@@ -23,7 +26,7 @@ export function registerOAuthCallbackGuard(bot: Bot): void {
     }
     try {
       await context.reply(
-        "Telegram login is no longer available. Use /admin to open the Web UI. Do not send credentials or authorization URLs to Telegram.",
+        `Telegram login is no longer available. ${canSuggestAdmin(context) ? "Use /admin to open the Web UI." : "Use the Web UI for sign-in."} Do not send credentials or authorization URLs to Telegram.`,
         {},
         telegramSignal(),
       )

@@ -27,6 +27,7 @@ const taskLabels = {
   "Secrets & variables": "Secrets &amp; variables",
   "GitHub mentions": "GitHub mentions",
   Telegram: "Telegram",
+  "Slash commands": "Slash commands",
   Schedule: "Schedule",
   Issues: "Issues",
   "3D scenes": "3D scenes",
@@ -69,19 +70,24 @@ describe("admin navigation", () => {
   })
 
   it.each([
-    ["en", "Chats", "Providers & models"],
-    ["zh-TW", "聊天管理", "模型供應商"],
-    ["ja", "チャット", "プロバイダーとモデル"],
-  ] as const)("translates labels without changing routes in %s", (locale, chats, providers) => {
-    setLocale(locale)
-    const html = renderNavigation()
-    expect(pageTitle("Chats")).toBe(chats)
-    expect(pageTitle("Model Providers")).toBe(providers)
-    expect(html).toContain(`<span>${chats}</span>`)
-    expect(html).not.toContain("section=Defaults")
-    expect(html).toContain("section=Model+Providers")
-    expect(html).toContain("section=Durable")
-  })
+    ["en", "Chats", "Providers & models", "Slash commands"],
+    ["zh-TW", "聊天管理", "模型供應商", "斜線指令"],
+    ["ja", "チャット", "プロバイダーとモデル", "スラッシュコマンド"],
+  ] as const)(
+    "translates labels without changing routes in %s",
+    (locale, chats, providers, commands) => {
+      setLocale(locale)
+      const html = renderNavigation()
+      expect(pageTitle("Chats")).toBe(chats)
+      expect(pageTitle("Slash commands")).toBe(commands)
+      expect(html).toContain("section=Slash+commands")
+      expect(pageTitle("Model Providers")).toBe(providers)
+      expect(html).toContain(`<span>${chats}</span>`)
+      expect(html).not.toContain("section=Defaults")
+      expect(html).toContain("section=Model+Providers")
+      expect(html).toContain("section=Durable")
+    },
+  )
 
   it("lists every destination once without redundant groups", () => {
     const html = renderNavigation()
@@ -97,6 +103,7 @@ describe("admin navigation", () => {
       "Secrets & variables",
       "GitHub mentions",
       "Telegram",
+      "Slash commands",
       "Schedule",
       "Issues",
       "3D scenes",

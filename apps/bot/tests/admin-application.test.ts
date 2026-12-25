@@ -25,6 +25,7 @@ async function setup() {
   })
   const sessions = { invalidatePolicies: vi.fn(async () => {}) }
   const providers = { validate: vi.fn(async () => {}), install: vi.fn() }
+  const syncCommands = vi.fn()
   const save = () => {
     const state = store.snapshot()
     store.save(state.policy, state.revision, "42")
@@ -34,7 +35,8 @@ async function setup() {
     sessions,
     providers,
     save,
-    apply: createPolicyApplier(store, sessions, providers),
+    syncCommands,
+    apply: createPolicyApplier(store, sessions, providers, syncCommands),
   }
 }
 
@@ -179,7 +181,7 @@ it("preserves observed metadata across repeated actual administration startup", 
 })
 
 it("coalesces concurrent applications and applies the latest saved revision", async () => {
-  const { store, sessions, providers, save, apply } = await setup()
+  const { store, sessions, providers, save, apply, syncCommands } = await setup()
   let release!: () => void
   sessions.invalidatePolicies.mockImplementationOnce(
     () =>
@@ -199,6 +201,7 @@ it("coalesces concurrent applications and applies the latest saved revision", as
   expect(sessions.invalidatePolicies).toHaveBeenCalledTimes(2)
   expect(providers.install).toHaveBeenCalledTimes(1)
   expect(store.snapshot()).toMatchObject({ revision: 3, status: "applied", applied: 3 })
+  expect(syncCommands).toHaveBeenCalledExactlyOnceWith(store.snapshot().policy)
   expect(store.listAudit(0).filter((row) => row.operation === "settings.apply")).toHaveLength(1)
 })
 
@@ -223,11 +226,13 @@ it("retries a newer revision when superseded validation fails", async () => {
 })
 
 it("marks a current failure and allows an explicit retry", async () => {
-  const { store, providers, apply } = await setup()
+  const { store, providers, apply, syncCommands } = await setup()
   providers.validate.mockRejectedValueOnce(new Error("private diagnostic"))
   await expect(apply()).rejects.toThrow("Settings could not be applied")
   expect(store.snapshot()).toMatchObject({ status: "failed", applied: 0 })
   expect(providers.install).not.toHaveBeenCalled()
+  expect(syncCommands).not.toHaveBeenCalled()
   await apply()
+  expect(syncCommands).toHaveBeenCalledExactlyOnceWith(store.snapshot().policy)
   expect(store.snapshot()).toMatchObject({ status: "applied", applied: 1 })
 })

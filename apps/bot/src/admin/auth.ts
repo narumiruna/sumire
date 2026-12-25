@@ -37,7 +37,7 @@ const denied = () => new AdminError(403, "Passkey verification failed or expired
 export function createPasskeySetup(store: AdminStore, origin: string) {
   if (!store.adminId) throw denied()
   const actor = String(store.adminId)
-  if (store.db.prepare("SELECT id FROM passkeys WHERE actor=?").get(actor)) return undefined
+  if (store.hasAdminPasskey()) return undefined
   store.prune()
   const value = token()
   store.db

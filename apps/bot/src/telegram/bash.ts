@@ -4,6 +4,7 @@ import type { AdminStore } from "../admin/store.js"
 import { createNativeShell } from "../agent/coding-execution.js"
 import { maxSeconds } from "../agent/just-bash.js"
 import type { Settings } from "../config/settings.js"
+import { commandAvailable, commandEnabled } from "./commands.js"
 import { maxTelegramMessageChars } from "./delivery.js"
 import { sanitizeTelegramText } from "./rendering.js"
 
@@ -58,15 +59,20 @@ export async function replyBash(
 ): Promise<void> {
   const chatId = context.chat.id
   const options = { reply_parameters: { message_id: context.msg.message_id } }
+  const { policy } = control.snapshot()
+  if (signal.aborted || !commandEnabled(policy, "bash") || !control.allows(chatId)) return
+  if (!commandAvailable(policy, "bash", settings, false)) {
+    await context.reply("使用 /bash 需要 native 模式和 native_bash 權限。", options)
+    return
+  }
   if (!context.match) {
     await context.reply("請使用 /bash <指令>，例如 /bash echo hello。", options)
     return
   }
-  if (settings.vmBackend !== "native" || !control.allowsTool(chatId, "native_bash")) {
-    await context.reply("使用 /bash 需要 native 模式和 native_bash 權限。", options)
-    return
-  }
-  const allowed = () => !signal.aborted && control.allowsTool(chatId, "native_bash")
+  const allowed = () =>
+    !signal.aborted &&
+    control.allowsTool(chatId, "native_bash") &&
+    commandEnabled(control.snapshot().policy, "bash")
   const text = await execute(settings, chatId, context.match, signal, () => {
     if (!allowed()) throw new Error("Native shell access revoked")
   }).catch(() => "無法執行 just-bash 指令。")

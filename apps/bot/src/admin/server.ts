@@ -20,7 +20,6 @@ import {
 } from "@narumitw/sumire-issues"
 import { AnalysisStore } from "@narumitw/sumire-issues/analysis-store"
 import { IssueError, IssueStore } from "@narumitw/sumire-issues/store"
-import { policySchema } from "@narumitw/sumire-policy"
 import { createCanvasDisplay } from "@narumitw/sumire-three-projects/display"
 import { z } from "zod"
 import type { IssueAnalysisRuntime } from "../issues/runtime.js"
@@ -874,7 +873,7 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
         .object({ revision: z.number().int().positive(), policy: z.unknown() })
         .strict()
         .parse(await body(req))
-      const policy = policySchema.parse(input.policy)
+      const policy = store.parsePolicyUpdate(input.policy)
       const previous = store.snapshot().policy
       if (
         [...providers.logins.values()].some((state) => state.status === "pending") &&

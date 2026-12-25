@@ -1,3 +1,4 @@
+import { type CommandId, commandIds } from "@narumitw/sumire-policy"
 import type { Policy, ProviderSettings } from "./api.js"
 import { t } from "./i18n.js"
 import type { EditorTarget } from "./navigation.js"
@@ -63,6 +64,32 @@ function accessChanges(saved: Policy, draft: Policy) {
     }
     for (const id of before)
       if (!after.has(id)) changes.push({ id, scope, action: "policy.access.revoke" } as const)
+  }
+  return changes
+}
+
+function commandChanges(saved: Policy["slashCommands"], draft: Policy["slashCommands"]) {
+  const changes: PolicyChange[] = []
+  const impact = (id: CommandId) =>
+    id === "allow" || id === "admin" || id === "cancel" ? t(`commands.impact.${id}`) : ""
+  if (saved.paused !== draft.paused) {
+    const warnings = draft.paused ? draft.enabled.map(impact).filter(Boolean) : []
+    changes.push({
+      label: [t(draft.paused ? "commands.pause" : "commands.resume"), warnings.join(" ")]
+        .filter(Boolean)
+        .join(" — "),
+      targets: [{ page: "Slash commands", selector: "#command-pause" }],
+    })
+  }
+  for (const id of commandIds) {
+    const selected = draft.enabled.includes(id)
+    if (selected === saved.enabled.includes(id)) continue
+    changes.push({
+      label: selected
+        ? t("commands.enable", { id })
+        : [t("commands.disable", { id }), impact(id)].filter(Boolean).join(" — "),
+      targets: [{ page: "Slash commands", selector: `#command-${id}` }],
+    })
   }
   return changes
 }
@@ -136,6 +163,7 @@ export function policyChangeEntries(saved: Policy, draft: Policy): PolicyChange[
     label: t(action, { scope: t(scope), id }),
     targets: [{ page: "Chats", selector: "#chat-access-management" }],
   }))
+  changes.push(...commandChanges(saved.slashCommands, draft.slashCommands))
   for (const [before, after, action] of [
     [saved.githubNotifications.allowedUsernames, draft.githubNotifications.allowedUsernames, "add"],
     [
@@ -177,6 +205,8 @@ export function policyChangeCount(saved: Policy, draft: Policy): number {
     return added + removed
   }
   let count = accessChanges(saved, draft).length
+  count += Number(saved.slashCommands.paused !== draft.slashCommands.paused)
+  count += listCount(saved.slashCommands.enabled, draft.slashCommands.enabled)
   count += listCount(
     saved.githubNotifications.allowedUsernames,
     draft.githubNotifications.allowedUsernames,

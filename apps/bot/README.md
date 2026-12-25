@@ -26,7 +26,7 @@ Available now:
 - private chat and group mention/reply routing
 - default, on-demand reading of newly indexed images from allowlisted Telegram channels via Pi's `read_image` tool
 - allowlist and bot-loop limits
-- `/start`, `/help`, `/id`, `/f`, `/cancel`, and `/reset`
+- `/start`, `/help`, `/id`, `/allow`, `/cancel`, and `/reset`
 - admin-only private `/admin` to open the WebUI, without requiring chat approval or model credentials
 - `/f` article rewriting and Morsel publication in Taiwan Traditional Chinese
 - `/t` market-data queries for Yahoo Finance stocks/crypto, TWSE stocks, MAX crypto pairs, Frankfurter reference rates, and Bank of Taiwan TWD quotes
@@ -84,17 +84,23 @@ To use the `otter-manage-expenses` skill, select `BOT_VM_BACKEND=qemu` and set `
 The upstream skill runs the bundled `otter` CLI through Pi's shell tool, so enable `bash` only if you trust every active chat to use the configured account.
 Do not commit the token.
 
+## Telegram slash commands
+
+Use [**Slash commands** in the WebUI](../../docs/webui.md#slash-commands) to select commands for all chats or pause them without losing the selection. All ten start selected. Saving applies the policy without a restart and can cancel active work. A disabled command, including an addressed group command or `/f` caption, does not run or reach Pi. The bot refreshes the default and administrator menus at startup and after successful policy application. Menu errors do not change authorization.
+
+`/allow` and the designated administrator's private `/admin` use the saved command settings before chat admission. They do not grant chat access. Until the first passkey is registered, the administrator can still type `/admin` in that private chat to get a setup link. Direct WebUI sign-in remains available afterward even if commands are paused.
+
 ## Cancelling running tasks
 
 Live pending/progress replies include an **⏹ Abort streaming** inline button, including the early `/f` source-loading status. Only the initiating Telegram user or the configured bot administrator may use it, and the chat must still be allowed by the applied policy. Bot-originated and anonymous sender-chat requests do not receive a button.
 
-The button uses the same chat-wide cancellation path as `/cancel`: it withdraws pending inputs and deliveries, aborts main/reply/article work, and stops active source/audio loads in that chat. It is **not** a per-branch abort and does not affect another chat. Already completed tool side effects are not rolled back, and existing attachment transports may drain rather than stop immediately.
+The button works even when `/cancel` is off. It uses the same chat-wide cancellation path: it withdraws pending inputs and deliveries, aborts main/reply/article work, and stops active source/audio loads in that chat. It is **not** a per-branch abort and does not affect another chat. Already completed tool side effects are not rolled back, and existing attachment transports may drain rather than stop immediately.
 
-Each control is bound to a live request, chat, and status-message ID. Completion, failure, `/cancel`, and `/reset` make old controls unusable; an old or double-clicked button cannot cancel a later request. Controls are process-local, so buttons from before a restart report expiration rather than targeting recovered work; use `/cancel` for that work. Keyboard removal is best effort with a five-second request timeout; cleanup failure does not withhold the final answer. Both Telegram modes explicitly subscribe to `callback_query` updates.
+Each control is bound to a live request, chat, and status-message ID. Completion, failure, `/cancel`, and `/reset` make old controls unusable; an old or double-clicked button cannot cancel a later request. Controls are process-local, so buttons from before a restart report expiration rather than targeting recovered work; use `/cancel` for that work if enabled. Keyboard removal is best effort with a five-second request timeout; cleanup failure does not withhold the final answer. Both Telegram modes explicitly subscribe to `callback_query` updates.
 
 ## Direct shell command
 
-With `BOT_VM_BACKEND=native`, grant `native_bash` in **Tool permissions** to enable `/bash <command>`. This grant lets users in **every active chat** read and write that chat's workspace directly, without Pi or model credentials. Group members share the same files. The QEMU `bash` permission does not enable this command.
+With `BOT_VM_BACKEND=native`, `/bash <command>` requires both `native_bash` in **Tool permissions** and an enabled, unpaused `/bash` under **Slash commands**. Disabling `/bash` does not revoke Pi's shell permission. With both enabled, users in **every active chat** can read and write that chat's workspace directly, without Pi or model credentials. Group members share the same files. The QEMU `bash` permission does not enable this command.
 
 ```text
 /bash printf 'hello' > greeting.txt
@@ -103,7 +109,7 @@ With `BOT_VM_BACKEND=native`, grant `native_bash` in **Tool permissions** to ena
 
 Send the script as a text message. In a group, you can use `/bash@YourBot ls`. A bare `/bash` shows usage; it never runs the message you replied to. Forwarded commands are ignored.
 
-Each command uses a fresh [offline just-bash worker](../../docs/gondolin-sandbox.md#vm-backend) with a 30-second limit, including queue time. The command shares Pi's persistent `/workspace` for this chat but does not mount Pi skills. The shell has no network, host programs or host credentials. Use `/cancel` or `/reset` to stop running commands in this chat. Neither undoes file changes.
+Each command uses a fresh [offline just-bash worker](../../docs/gondolin-sandbox.md#vm-backend) with a 30-second limit, including queue time. The command shares Pi's persistent `/workspace` for this chat but does not mount Pi skills. The shell has no network, host programs or host credentials. If enabled, use `/cancel` or `/reset` to stop running commands in this chat. Neither undoes file changes.
 
 Telegram receives stdout followed by stderr as literal text. The reply includes the exit code on failure or empty output. If the reply exceeds 1,000 characters, the bot marks the omission and returns the end of the output. Redirect large results to a workspace file to keep them. The bot never publishes shell output to Morsel.
 
@@ -253,7 +259,7 @@ New, restored, forked, and scheduled Telegram work uses the applied bot model an
 
 Telegram does not provide `/model`, `/provider`, `/login`, or `/thinking` commands. Old model and thinking picker buttons cannot change settings.
 
-The bot updates its Telegram command menu at startup. Menu-registration failures are logged without stopping polling. `/reset` removes conversation state but preserves the shared policy and chat access.
+`/reset` removes conversation state but preserves the shared policy and chat access.
 
 ## Polymarket
 
@@ -339,7 +345,7 @@ To disable MCP connections and subprocesses after import, disable or remove all 
 
 ## Provider login
 
-Use the WebUI to configure provider credentials and OAuth login. Do not send API keys, tokens, or authorization callback URLs to Telegram. Retired `/login` commands and known callback URLs are blocked before model input and deleted when Telegram permits. The bot discards command arguments and directs the user to `/admin`; it does not start login.
+Use the WebUI to configure provider credentials and OAuth login. Do not send API keys, tokens, or authorization callback URLs to Telegram. Retired `/login` commands and known callback URLs are blocked before model input and deleted when Telegram permits. The bot discards command arguments and points to the WebUI. It suggests `/admin` only to the administrator in private when enabled. It does not start login.
 
 Keep credential storage private, writable, and out of Git. Host tools outside the coding sandbox can access files with the bot process's permissions. Do not enable them unless every allowed chat is trusted.
 

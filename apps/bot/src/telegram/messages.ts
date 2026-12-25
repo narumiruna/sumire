@@ -57,6 +57,13 @@ export function stripBotMention(text: string, botUsername?: string): string {
   return text.replace(new RegExp(`@${escapeRegExp(botUsername)}\\b`, "giu"), "").trim()
 }
 
+export function addressedCommandName(token: string, botUsername?: string) {
+  const separator = token.indexOf("@")
+  if (separator === -1) return token
+  if (botUsername && token.slice(separator + 1).toLowerCase() === botUsername.toLowerCase())
+    return token.slice(0, separator)
+}
+
 export function captionCommandArguments(
   message: TelegramMessageLike,
   command: string,
@@ -68,16 +75,8 @@ export function captionCommandArguments(
   )
   if (!caption || !entity) return undefined
 
-  const commandText = caption.slice(1, entity.length)
-  const separator = commandText.indexOf("@")
-  const name = separator === -1 ? commandText : commandText.slice(0, separator)
-  const target = separator === -1 ? undefined : commandText.slice(separator + 1)
-  if (
-    name !== command ||
-    (target !== undefined && (!botUsername || target.toLowerCase() !== botUsername.toLowerCase()))
-  ) {
+  if (addressedCommandName(caption.slice(1, entity.length), botUsername) !== command)
     return undefined
-  }
   return caption.slice(entity.length).trim()
 }
 

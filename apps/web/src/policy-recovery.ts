@@ -34,7 +34,7 @@ const fields = {
   providers: "policy.recovery.providers",
   githubNotifications: "policy.recovery.github",
 } as const satisfies Record<
-  Exclude<keyof Policy, "privateUsers" | "groups" | "pausedChatIds">,
+  Exclude<keyof Policy, "privateUsers" | "groups" | "pausedChatIds" | "slashCommands">,
   MessageKey
 >
 
@@ -71,6 +71,18 @@ export function recoverPolicy(
     policy[key] = choose(key, t(fields[key]), base[key], draft[key], latest[key], submitted[key])
   }
   for (const key of Object.keys(fields) as (keyof typeof fields)[]) recoverField(key)
+  const recoverCommands = <K extends keyof Policy["slashCommands"]>(key: K) => {
+    policy.slashCommands[key] = choose(
+      `slashCommands.${key}`,
+      t(key === "paused" ? "commands.pause" : "nav.slashCommands"),
+      base.slashCommands[key],
+      draft.slashCommands[key],
+      latest.slashCommands[key],
+      submitted.slashCommands[key],
+    )
+  }
+  recoverCommands("paused")
+  recoverCommands("enabled")
   policy.pausedChatIds = []
   for (const key of ["privateUsers", "groups"] as const) {
     const { approved, paused } = choose(

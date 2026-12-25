@@ -15,6 +15,7 @@ export function registerAbortButtons(
   bot: Bot,
   options: {
     allows: (chatId: number) => boolean
+    canSuggestCancel: (chatId: number) => boolean
     adminId?: number
     cancel: (chatId: number) => Promise<boolean>
     logger: Logger
@@ -67,7 +68,12 @@ export function registerAbortButtons(
     } catch (error) {
       options.logger.warn("Could not acknowledge Telegram abort button", error)
     }
-    if (!(await cancellation)) await context.reply("停止任務時發生錯誤，請稍後使用 /cancel 重試。")
+    if (!(await cancellation))
+      await context.reply(
+        options.canSuggestCancel(chat.id)
+          ? "停止任務時發生錯誤，請稍後使用 /cancel 重試。"
+          : "停止任務時發生錯誤。",
+      )
   })
 
   return (context, isCurrent) => {
