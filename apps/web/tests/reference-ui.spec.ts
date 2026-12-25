@@ -108,12 +108,13 @@ for (const width of [1448, 768, 390, 320]) {
       "Secrets & variables",
       "GitHub mentions",
       "Telegram",
+      "Slash commands",
       "Schedule",
       "Issues",
       "3D scenes",
       "Audit log",
     ])
-    await expect(navigation.locator("a > svg")).toHaveCount(13)
+    await expect(navigation.locator("a > svg")).toHaveCount(14)
     for (const icon of await navigation.locator("a > svg").all()) await expect(icon).toBeVisible()
     expect(state.methods.every((method) => method === "GET")).toBe(true)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)

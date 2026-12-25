@@ -72,7 +72,7 @@ describe("shared tool permissions", () => {
 
   it.each(locales)("keeps native paths and permission names in the %s guidance", (locale) => {
     const warning = translate(locale, "permissions.hostWarning")
-    for (const name of ["/workspace", "/skills", "native_bash", "QEMU", "MCP"]) {
+    for (const name of ["/workspace", "/skills", "native_bash", "/bash", "QEMU", "MCP"]) {
       expect(warning).toContain(name)
     }
   })

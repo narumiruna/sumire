@@ -90,8 +90,8 @@
     white-space: nowrap;
   }
   .reading-first .sidebar[data-collapsed="true"] nav {
-    gap: 4px;
-    margin: 14px 0;
+    gap: 2px;
+    margin: 8px 0;
     align-items: center;
   }
   .reading-first .sidebar[data-collapsed="true"] nav a {

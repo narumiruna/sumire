@@ -72,6 +72,24 @@ const provider: ProviderSettings = {
 }
 
 describe("typed policy review destinations", () => {
+  it("reviews pausing and individual command edits separately with their consequences", () => {
+    const saved = initialPolicy()
+    const draft = structuredClone(saved)
+    draft.slashCommands.paused = true
+    draft.slashCommands.enabled = draft.slashCommands.enabled.filter((id) => id !== "cancel")
+    const entries = policyChangeEntries(saved, draft)
+    expect(policyChangeCount(saved, draft)).toBe(2)
+    expect(entries.map(({ targets }) => targets)).toEqual([
+      [{ page: "Slash commands", selector: "#command-pause" }],
+      [{ page: "Slash commands", selector: "#command-cancel" }],
+    ])
+    expect(entries[0]?.label).toContain("Pause all commands")
+    expect(entries[0]?.label).toContain("Browser sign-in")
+    expect(entries[0]?.label).toContain("cannot request access with /allow")
+    expect(entries[1]?.label).toContain("Abort streaming")
+    expect(policyChanges(draft, saved)).toEqual(["Resume selected commands", "Enable /cancel"])
+  })
+
   it("reviews username additions and removals without changing other access", () => {
     const saved = initialPolicy()
     saved.githubNotifications.allowedUsernames = ["octocat"]

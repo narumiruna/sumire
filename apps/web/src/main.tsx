@@ -65,6 +65,7 @@ import { SectionErrorBoundary } from "./section-error-boundary.js"
 import { EditorSection } from "./sections.js"
 import { PasskeyScreen, SessionScreen } from "./session-screen.js"
 import { Skills } from "./skills.js"
+import { SlashCommands } from "./slash-commands.js"
 import { PageHeader, Panel, Prose, SettingsSection } from "./surfaces.js"
 import { TelegramTransport } from "./telegram-transport.js"
 import { ThreeScenes } from "./three-scenes.js"
@@ -920,6 +921,15 @@ function App() {
                 key={session.csrf}
                 csrf={session.csrf}
                 onExpired={expireInspectorSession}
+              />
+            </EditorSection>
+          )}
+          {page === "Slash commands" && (
+            <EditorSection active aria-label={t("nav.slashCommands")}>
+              <SlashCommands
+                policy={policy}
+                inventory={inventory}
+                onChange={(slashCommands) => update({ ...policy, slashCommands })}
               />
             </EditorSection>
           )}

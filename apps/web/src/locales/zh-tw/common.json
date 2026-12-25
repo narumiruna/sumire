@@ -70,6 +70,7 @@
   "nav.secrets": "密鑰與變數",
   "nav.github": "GitHub 提及",
   "nav.telegram": "Telegram",
+  "nav.slashCommands": "斜線指令",
   "nav.audit": "稽核紀錄",
   "nav.pendingAccess": "聊天存取權限 — 待核准的 Telegram ID",
   "nav.pendingGithub": "GitHub 提及 — 要新增的 GitHub 使用者名稱",

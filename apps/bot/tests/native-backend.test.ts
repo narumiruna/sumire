@@ -85,6 +85,20 @@ it("requires explicit native grants even for existing QEMU and CodeMode users", 
   expect(peer.systemPrompt).not.toContain("- bash:")
 })
 
+it("keeps Pi's offline Bash grant when the Telegram command is disabled", async () => {
+  const { store, enable, open } = await setup()
+  enable(["native_bash"])
+  const { policy, revision } = store.snapshot()
+  policy.slashCommands.enabled = policy.slashCommands.enabled.filter((id) => id !== "bash")
+  store.save(policy, revision, "7")
+  store.applied(revision + 1, true)
+  const session = await open()
+  expect(session.getActiveToolNames()).toContain("bash")
+  const result = await callDurableTool(session, "bash", { command: "pwd" })
+  expect(result.isError).toBeFalsy()
+  expect(JSON.stringify(result.content)).toContain("/workspace")
+})
+
 it("uses the chat's separate native cwd for direct and nested calls and rechecks policy", async () => {
   const { fixture, settings, enable, open } = await setup()
   vi.stubEnv("BOT_TOKEN", "must-not-be-inherited")

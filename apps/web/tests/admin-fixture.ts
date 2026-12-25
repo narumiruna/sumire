@@ -1,18 +1,13 @@
-import type { Policy } from "@narumitw/sumire-policy"
+import { initialPolicy, type Policy } from "@narumitw/sumire-policy"
 import { expect, type Page } from "@playwright/test"
 
 export const basePolicy: Policy = {
-  githubNotifications: { allowedUsernames: [] },
+  ...initialPolicy(),
   tools: ["read_url_content"],
-  servers: [],
   models: ["fixture/test"],
-  providers: [],
-  skills: [],
   model: "fixture/test",
-  thinking: "off",
   privateUsers: [42],
   groups: [-100, -101],
-  pausedChatIds: [],
 }
 export const inventory = {
   tools: ["read_url_content", "bash"],
@@ -84,6 +79,7 @@ export const sections = [
   "Model providers",
   "Secrets & variables",
   "GitHub mentions",
+  "Slash commands",
   "Audit",
 ]
 export function sectionLabel(name: string): string {

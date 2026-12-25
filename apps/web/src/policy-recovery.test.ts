@@ -87,6 +87,32 @@ describe("localized policy recovery", () => {
 })
 
 describe("policy recovery", () => {
+  it("recovers pause separately but never merges two command selections", () => {
+    const { base, draft, latest } = policies()
+    draft.slashCommands.enabled = []
+    latest.slashCommands.paused = true
+    const reapplied = recoverPolicy(base, draft, latest)
+    expect(reapplied.unresolved).toBe(0)
+    expect(reapplied.policy.slashCommands).toEqual({ paused: true, enabled: [] })
+
+    latest.slashCommands.enabled = ["start"]
+    const conflict = recoverPolicy(base, draft, latest)
+    expect(conflict.unresolved).toBe(1)
+    expect(conflict.changes[0]).toMatchObject({
+      id: "slashCommands.enabled",
+      label: "Slash commands",
+      state: "conflict",
+    })
+    for (const choice of ["draft", "saved"] as const) {
+      const result = recoverPolicy(base, draft, latest, { "slashCommands.enabled": choice })
+      expect(result.unresolved).toBe(0)
+      expect(result.policy.slashCommands).toEqual({
+        paused: true,
+        enabled: choice === "draft" ? [] : ["start"],
+      })
+    }
+  })
+
   it("recovers mention author edits without unioning concurrent grants or revocations", () => {
     const { base, draft, latest } = policies()
     base.githubNotifications.allowedUsernames = ["octocat"]

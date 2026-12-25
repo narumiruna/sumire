@@ -92,12 +92,12 @@ See [External acceptance handoff](#external-acceptance-handoff) for live provide
    - Telegram Web Login, BotFather domain registration, and `TELEGRAM_LOGIN_CLIENT_ID` / `TELEGRAM_LOGIN_CLIENT_SECRET` are not required. Remove unused login credentials from the deployment.
 2. For remote HTTPS access only, route the configured origin to the private backend. Retain the original Host header. Do not publish the application port on a public interface. Local access needs no reverse proxy.
 3. Rebuild and restart with `docker compose up -d --build sumire`.
-4. Send `/admin` in a private chat with Sumire. Only `BOT_ADMIN_ID` receives the setup link. This command works before chat approval and while policies are pending or failed. It does not start a model turn or grant bot access.
+4. Send `/admin` in a private chat with Sumire. Only `BOT_ADMIN_ID` receives the setup link. For first registration, type the command yourself. This works even if commands are paused or `/admin` is off, before chat approval and while policies are pending or failed. It does not start a model turn or grant bot access.
 5. For local access, copy the private setup URL into a browser on the computer that runs Sumire. For HTTPS access, open **Register passkey** in your system browser. Complete the device fingerprint, face, or PIN check.
    - The setup link expires after five minutes. Only the newest link works. Do not forward it or share it. Telegram bot chats are not end-to-end encrypted.
    - The token is in the URL fragment, not an HTTP query. The page removes the fragment before registration requests. The server stores only its hash.
    - Registration requires the private setup token and a one-use browser-bound challenge. Public visitors cannot claim an unconfigured account.
-6. Later visits use **Sign in with passkey**. Open `http://localhost:17465`, the configured `SUMIRE_ORIGIN`, or use `/admin` again. Once a passkey exists, `/admin` sends only the ordinary WebUI link. It cannot add or replace a credential.
+6. Later visits use **Sign in with passkey**. Open `http://localhost:17465`, the configured `SUMIRE_ORIGIN`, or use `/admin` again if [enabled](#slash-commands). Once a passkey exists, `/admin` follows the saved command settings and sends only the ordinary WebUI link. It cannot add or replace a credential.
 
 The server uses SimpleWebAuthn to check the challenge, exact origin, RP ID, user verification, signature, credential owner, and authenticator counter. Synced passkeys with zero counters are supported. Session cookies remain Secure and HttpOnly. Mutation requests require Origin and CSRF checks.
 
@@ -144,9 +144,31 @@ Cookies are host-only, Secure, HttpOnly, and SameSite=Strict. Administrator sess
 1. For **Webhook**, configure [HTTPS ingress](#https-deployment) with a publicly reachable `SUMIRE_ORIGIN` on port 443, 80, 88 or 8443. All four ports require HTTPS. Changing the origin requires recreating the service. Check passkey access for the new hostname before switching.
 2. Forward `POST /telegram/webhook` to the same private backend. Preserve the original `Host`, JSON body (up to 1 MiB), and `X-Telegram-Bot-Api-Secret-Token` header. Do not log the header or request body. Allow Telegram through any proxy login challenge **only on this route**. Sumire generates a new secret on each registration. Never put a bot token in the URL.
 3. Open **Telegram**, select **Webhook** or **Polling**, then choose **Apply mode**. This changes the receiver immediately and saves the mode for this bot in `.telegramagent/admin.sqlite`. It does not save policy drafts or restart the bot. Only one receiver may use a bot token. Starting Polling removes the token's webhook; neither mode drops pending Telegram updates.
-4. Check **Active** and send `/id` in an allowed chat. Registration success does not prove that Telegram can reach the proxy. On failure, choose **Reload status**. Sumire tries to restore the last saved mode after a failed switch. If **Active** says **Not running**, fix the configuration and apply the mode again, or select **Polling**. Switch back to Polling before removing HTTPS or rolling back to a polling-only release.
+4. Check **Active** and send `/id` (if enabled) or a normal message in an allowed chat. Registration success does not prove that Telegram can reach the proxy. On failure, choose **Reload status**. Sumire tries to restore the last saved mode after a failed switch. If **Active** says **Not running**, fix the configuration and apply the mode again, or select **Polling**. Switch back to Polling before removing HTTPS or rolling back to a polling-only release.
 
 The administrator API uses `GET /api/telegram/transport` and `PUT /api/telegram/transport`. A write requires the signed-in session, Origin and CSRF checks and a JSON body such as `{"mode":"webhook","expectedMode":"polling"}`. Stale or concurrent writes return 409. The API does not accept a custom webhook URL or return the secret.
+
+## Slash commands
+
+Open **Slash commands** next to **Telegram**. The settings apply to all chats. New installations and policies without command settings start with all ten commands selected and the pause off. Selection does not grant chat access or tool permissions.
+
+1. Use the switches in **Common tasks**, **Basic information**, **Conversation management**, and **Access and administration**. Counts show selections, not how many commands a particular user can run. You can clear every selection.
+2. To stop commands temporarily, turn on **Pause all commands**. This locks the individual switches without changing them. Turn the pause off to restore the previous selection, subject to current permissions.
+3. Select **Review and save changes**. Check the effects of disabling commands and any drafts on other pages. Confirm **Save changes**. Applying the policy cancels active work. Wait for **Settings saved and applied**. To abandon an unsaved draft, use **Discard settings changes**.
+
+| Command | Additional rules |
+| --- | --- |
+| `/bash` | Requires the native backend and `native_bash` in **Tool permissions**. Turning off the command leaves Pi's tool grant intact. |
+| `/f`, `/t` | Article source and publication restrictions and market-data delivery rules still apply. The `/f` switch also covers media captions. |
+| `/start`, `/help`, `/id` | Welcome and help messages omit disabled commands and their examples. |
+| `/cancel`, `/reset` | Disabling text commands does not remove **Abort streaming**. Only the initiator or administrator can use it in an allowed chat. |
+| `/allow`, `/admin` | Use the saved switches even before chat approval or while application is pending or failed. Disabling them stops new access requests and Telegram sign-in links, not existing links or browser sign-in. Only [first passkey setup](#enable-passkey-login) bypasses the switches. |
+
+Other commands require an approved, unpaused chat and the current applied policy. The bot ignores a disabled command even if typed manually or selected from a cached menu. It does not send the command to Pi. Pausing commands does not disable ordinary conversation, schedules or callback buttons.
+
+The bot refreshes the default and administrator-private menus at startup and after successful application. Telegram can cache old menus. A failure in one menu does not undo the policy or stop the other update. Verify enforcement first. Retry a failed application with **Retry application**. For a menu-only failure, the next successful application or restart retries both menus.
+
+**Rollback:** Before upgrading, [back up the stopped service](#backup-and-recovery) and record its version. Older versions can reject the new policy field and cannot enforce these restrictions. Do not open an updated database with an older image. Test a matching version and backup in isolation and reconcile later grants, passkeys and `native_bash` changes. If restrictions cannot be preserved, keep Telegram intake stopped and fix the newer version.
 
 ## First-start import
 
@@ -162,7 +184,7 @@ The database is `.telegramagent/admin.sqlite`, separate from Pi's session databa
 
 ## Request chat access with /allow
 
-1. Send `/allow` without arguments in the private chat, group, or supergroup to approve. `/allow@your_bot` also works. Ordinary denied messages remain silent. Channel posts do not support this command; manage channel IDs in the WebUI.
+1. If [enabled](#slash-commands), send `/allow` without arguments in the private chat, group, or supergroup to approve. `/allow@your_bot` also works. Ordinary denied messages remain silent. Channel posts do not support this command; manage channel IDs in the WebUI.
 2. Give the returned link to the administrator. With HTTPS, use **Review chat access**. With the default localhost origin, copy the URL into a browser on the computer that runs Sumire, not Telegram's embedded browser. A phone's `localhost` is not the Sumire host. Remote access requires an HTTPS `SUMIRE_ORIGIN` and a Passkey registered for that domain.
 3. Sign in with the existing administrator Passkey. The page removes the token fragment before network requests and retains the pending request in browser-tab session storage through sign-in and reload. Storage-disabled browsers cannot retain it through reload. Success, invalidation, expiry, dismissal, or sign-out clears the intent.
 4. Verify the chat type and complete numeric ID before selecting **Approve chat**. A name is an untrusted label. If the chat is paused, the confirmation warns that approving **resumes it with all shared permissions**. Dismiss the request if the chat must stay paused. Opening the URL and signing in do not grant access or enroll a Passkey.
@@ -295,7 +317,7 @@ A draft, unfinished input, active operation, or pending or failed application ke
 
 Each pending scope has a separate notice. Only pending scopes have editor links. For each unfinished input, the bar names the page and field. **Continue editing** opens the page and disclosure, then focuses the input. A clear action removes only that input; endpoint discard restores the initial form.
 
-**Review and save changes** lists staged policy edits across sections, including chat access, the allowed-model list, bot model, thinking level, shared permissions, GitHub mention authors, and provider configuration. The review excludes credentials and endpoint values. Check that every active chat may use the proposed permissions and model. Revocation cannot undo completed external actions.
+**Review and save changes** lists staged policy edits across sections, including chat access, slash commands, the allowed-model list, bot model, thinking level, shared permissions, GitHub mention authors, and provider configuration. The review excludes credentials and endpoint values. Check that every active chat may use the proposed permissions and model. Revocation cannot undo completed external actions.
 
 **Save changes** confirms the transaction. Cancel keeps staged changes. Unfinished input blocks confirmation and offers a link back to the editor.
 
@@ -311,7 +333,7 @@ Disabled controls have nearby reasons where setup or pending edits block the act
 
 1. Select **Load latest and review draft**. This reads saved settings without discarding local edits or waiting for inventory and audit reads. It verifies the policy, revision numbers, and application status before opening the review. It does not write settings. Another policy submission is blocked until the failed attempt has been read and reviewed.
 2. Inspect **Review recovered settings draft**. Unedited fields keep their latest saved values. Non-overlapping local edits are retained; matching values show **Already saved**.
-3. Resolve each overlapping change with **Keep saved value** or **Use draft value**. Expand **Compare values** to inspect saved and draft values. Each permission list and the ordered provider list are compared as whole values. Private approvals and their pauses are recovered together; group/channel approvals and their pauses form a separate unit. Choosing the draft replaces the corresponding unit. Lists are never combined automatically. Check the model and thinking level separately.
+3. Resolve each overlapping change with **Keep saved value** or **Use draft value**. Expand **Compare values** to inspect saved and draft values. Each permission list and the ordered provider list are compared as whole values. The selected slash commands form one list; the pause is a separate choice. Private approvals and their pauses are recovered together; group/channel approvals and their pauses form a separate unit. Choosing the draft replaces the corresponding unit. Lists are never combined automatically. Check the model and thinking level separately.
 4. Select **Use recovered draft**. This adopts the latest revision as the save base and opens the existing settings review if changes remain. Finish any unrelated unfinished inputs before confirmation. Cancellation or a failed settings read retains the original draft and save base.
 5. Review and confirm **Save changes**. Validation checks policy structure and references before submission; backend checks remain authoritative. Another concurrent save can require another recovery review. No automatic retry occurs.
 
@@ -442,6 +464,7 @@ See [Save status and scope](#save-status-and-scope) for separate save actions. *
 
 - Authenticated `GET /api/chats` returns **directory metadata only**: `Chat[]`, each with `id`, `name`, and `type`. Results are in ascending numeric ID order, up to 100 per page and 1,000 stored rows. Optional `q` searches literal name text or an exact complete ID before pagination. Search text is limited to 128 characters; `%`, `_`, and backslash are literal. Blank search is unfiltered. Optional canonical `id` performs an exact lookup and cannot be combined with search or a nonzero offset. Invalid, duplicate, or unsupported parameters are rejected. No directory request queries Telegram or Pi storage.
 - Use `GET /api/settings` for the full saved policy, including approvals and pauses. `PUT /api/settings` takes `{ revision, policy }`. Use the [current policy schema](../packages/policy/src/index.ts), not the legacy `defaults` and `chats` fields. A valid write with a stale revision returns 409. Reload and [review conflicts](#recover-a-failed-policy-save); do not replay an old policy.
+- `policy.slashCommands` contains `paused` (boolean) and `enabled` (unique command IDs without `/`, stored in menu order). An empty array selects nothing. Omitting the entire field on PUT preserves the stored value. Partial objects, extra keys, unknown IDs and duplicate IDs are invalid.
 - The persistent status bar shows saved application state and each browser draft scope. With policy edits, it adds one count, one review action, and a discard action. The review lists changes across sections. **Discard settings changes** restores the last loaded policy only; MCP drafts and unfinished editor input remain unchanged. Applied-revision status does not mean that browser drafts were saved.
 - Search popovers and model, thinking, and advanced-setting dropdowns close when their section becomes inactive, including browser back/forward navigation. Escape returns focus to the trigger; section navigation does not restore focus to a hidden trigger. Provider and Model search keeps focus in the combobox for arrow navigation and Enter selection. Results do not add Tab stops; Tab and Shift+Tab close the picker and continue in the trigger's normal tab order. Provider and model picker buttons include the displayed selection or fallback text in their accessible names. The shared chat selector uses labelled search and ordinary focusable selection buttons, not a custom keyboard overlay. Section editors retain drafts during navigation.
 - Audit activity uses server offset pages of up to 100 records. The server retains at most 10,000 audit records and returns the latest 10 environment access reviews. The filters described above run on the server. There is no exhaustive client-side search.
@@ -516,7 +539,7 @@ In **Tool permissions**, the four native permissions start off. Each one applies
 
 - `native_read` permits reads from the current chat’s `/workspace` and enabled skills under `/skills/<name>`.
 - `native_write` permits writes in the workspace. `native_edit` independently permits reading and modifying existing workspace files.
-- `native_bash` enables offline `just-bash` for Pi and the [direct Telegram `/bash` command](../apps/bot/README.md#direct-shell-command). **Anyone in an active chat can read and write that chat’s workspace without Pi, even if all three file tools are off.** Only the Pi shell mounts enabled skills, and those files are read-only.
+- `native_bash` enables offline `just-bash` for Pi. **If the [direct Telegram `/bash` command](../apps/bot/README.md#direct-shell-command) is also enabled and not paused, anyone in an active chat can read and write that chat’s workspace without Pi, even if all three file tools are off.** Only the Pi shell mounts enabled skills, and those files are read-only.
 
 [Existing native files stay in place](gondolin-sandbox.md#native-upgrades-and-rollback). Use relative paths or `/workspace/...`; old absolute host paths in history no longer work.
 

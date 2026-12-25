@@ -116,7 +116,7 @@ export async function startApplication(): Promise<void> {
       })
       adminServer = await startAdmin(
         settings.admin,
-        { ...control, telegram: telegram.transport },
+        { ...control, telegram: telegram.transport, syncCommands: telegram.syncCommands },
         piFactory,
         registry,
       )

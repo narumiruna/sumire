@@ -41,7 +41,7 @@ function setup(deletionFails = false, replyFails = false) {
   const bot = new Bot("1:test", {
     botInfo: createTelegramBotInfo({ first_name: "Test" }),
   })
-  registerOAuthCallbackGuard(bot)
+  registerOAuthCallbackGuard(bot, () => true)
   const forwarded = vi.fn()
   bot.on("message", forwarded)
   const calls: Array<{ method: string; payload: unknown }> = []
@@ -144,11 +144,37 @@ describe("Retired Telegram OAuth callback protection", () => {
       expect(sessions.appendPassiveContext).not.toHaveBeenCalled()
       expect(publish).not.toHaveBeenCalled()
       expect(JSON.stringify(payloads)).not.toContain("fixture-secret")
-      expect(JSON.stringify(payloads)).toContain("/admin")
+      expect(JSON.stringify(payloads).includes("/admin")).toBe(!group)
       for (const log of Object.values(logger)) expect(log).not.toHaveBeenCalled()
       await app.stop()
     },
   )
+
+  it("protects retired login and callback input without suggesting a paused /admin", async () => {
+    const control = approvedStore([7])
+    const { policy, revision } = control.snapshot()
+    policy.slashCommands.paused = true
+    control.save(policy, revision, "7")
+    control.applied(revision + 1, true)
+    const app = createTelegramAgentBot(
+      loadSettings({ BOT_ADMIN_ID: "7", BOT_TOKEN: "1:test" }),
+      {} as ChatSessionRegistry,
+      { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      { control, botInfo: createTelegramBotInfo() },
+    )
+    const calls: string[] = []
+    const payloads: unknown[] = []
+    app.bot.api.config.use(async (_previous, method, payload) => {
+      calls.push(method)
+      payloads.push(payload)
+      return { ok: true, result: true } as never
+    })
+    await app.bot.handleUpdate(loginCommand("/login fixture-secret"))
+    await app.bot.handleUpdate(loginCommand(`/f ${authorizationUrl}`))
+    expect(calls).toEqual(["deleteMessage", "sendMessage", "deleteMessage", "sendMessage"])
+    expect(JSON.stringify(payloads)).not.toMatch(/fixture-secret|\/admin/)
+    await app.stop()
+  })
 
   it("passes ordinary messages to the remaining handlers", async () => {
     const { bot, forwarded, calls } = setup()

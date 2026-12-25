@@ -342,6 +342,25 @@ describe("Telegram abort streaming button", () => {
     expect(f.sessions.cancel).not.toHaveBeenCalled()
   })
 
+  it("keeps authorized buttons when /cancel is disabled and omits it from error guidance", async () => {
+    const f = fixture()
+    const { policy, revision } = f.control.snapshot()
+    policy.slashCommands.enabled = policy.slashCommands.enabled.filter((id) => id !== "cancel")
+    f.control.save(policy, revision, "7")
+    f.control.applied(revision + 1, true)
+    const running = f.start()
+    await f.ready()
+    const button = f.button()
+    await f.click(button, 9)
+    expect(f.sessions.cancel).not.toHaveBeenCalled()
+    f.sessions.cancel.mockRejectedValueOnce(new Error("Synthetic abort failure"))
+    await f.click(button, 8)
+    expect(f.sessions.cancel).toHaveBeenCalledExactlyOnceWith(-100)
+    expect(f.calls.some((call) => call.payload.text === "停止任務時發生錯誤。")).toBe(true)
+    f.settle(-100)
+    await running
+  })
+
   it("reports a failed abort without treating it as successful", async () => {
     const f = fixture()
     const running = f.start()

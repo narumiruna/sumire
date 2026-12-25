@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import type { Policy } from "@narumitw/sumire-policy"
 import type { PiSessionFactory } from "../agent/pi-session-factory.js"
 import type { ChatSessionRegistry } from "../agent/session-registry.js"
 import { IssueAnalysisRuntime } from "../issues/runtime.js"
@@ -21,6 +22,7 @@ export function createPolicyApplier(
   store: AdminStore,
   sessions: Pick<ChatSessionRegistry, "invalidatePolicies">,
   providers: Pick<ProviderAdmin, "validate" | "install">,
+  syncCommands?: (policy: Policy) => void,
 ) {
   let applying: Promise<void> | undefined
   return () => {
@@ -34,12 +36,13 @@ export function createPolicyApplier(
           if (store.snapshot().revision !== revision) continue
           providers.install(policy.providers)
           store.applied(revision, true)
-          return
         } catch {
           if (store.snapshot().revision !== revision) continue
           store.applied(revision, false)
           throw new Error("Settings could not be applied")
         }
+        syncCommands?.(policy)
+        return
       }
     })()
     applying = work
@@ -58,6 +61,7 @@ interface AdminControl {
   runtime?: RuntimeConfigAdmin
   github?: GitHubAuth
   telegram?: TelegramTransport
+  syncCommands?: (policy: Policy) => void
   logger?: Logger
   scenes?: SceneStore
   projects?: { store: ThreeProjectStore }
@@ -117,7 +121,7 @@ async function startOwnedAdmin(
     )
     await apply()
   })
-  const applyPolicy = createPolicyApplier(store, sessions, providers)
+  const applyPolicy = createPolicyApplier(store, sessions, providers, control.syncCommands)
   const apply = () => {
     mcp.discovered.clear()
     return applyPolicy()

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  commandIds,
   effectivePolicy,
   initialPolicy,
   isChatAllowed,
@@ -33,6 +34,51 @@ describe("shared policy", () => {
       models: [],
       githubNotifications: { allowedUsernames: [] },
     })
+  })
+
+  it("defaults only a missing command policy, with independent selections in menu order", () => {
+    expect(commandIds).toEqual([
+      "start",
+      "help",
+      "f",
+      "t",
+      "bash",
+      "reset",
+      "cancel",
+      "id",
+      "allow",
+      "admin",
+    ])
+    const { slashCommands, ...legacy } = initialPolicy()
+    expect(slashCommands).toEqual({ paused: false, enabled: commandIds })
+    slashCommands.enabled.pop()
+    expect(policySchema.parse(legacy).slashCommands).toEqual({ paused: false, enabled: commandIds })
+    expect(initialPolicy().slashCommands.enabled).toEqual(commandIds)
+    for (const paused of [false, true]) {
+      for (const enabled of [[], ["admin", "bash", "f"]]) {
+        expect(
+          policySchema.parse({ ...legacy, slashCommands: { paused, enabled } }).slashCommands,
+        ).toEqual({ paused, enabled: enabled.length ? ["f", "bash", "admin"] : [] })
+      }
+    }
+  })
+
+  it("rejects partial, malformed and ambiguous command policies", () => {
+    for (const slashCommands of [
+      null,
+      [],
+      {},
+      { paused: true },
+      { enabled: [] },
+      { paused: 0, enabled: [] },
+      { paused: true, enabled: [], extra: false },
+      ...[null, "help", [1], ["help", "help"], ["unknown"], ["/help"], ["HELP"]].map((enabled) => ({
+        paused: false,
+        enabled,
+      })),
+    ]) {
+      expect(policySchema.safeParse({ ...initialPolicy(), slashCommands }).success).toBe(false)
+    }
   })
 
   it("rejects legacy settings and malformed access state", () => {

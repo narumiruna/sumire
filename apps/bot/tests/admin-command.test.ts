@@ -139,6 +139,68 @@ it.each(["other-user", "group", "anonymous-group", "mismatched-private"])(
     expect(sessions.appendPassiveContext).not.toHaveBeenCalled()
   },
 )
+it.each([
+  { paused: true, failed: false },
+  { paused: false, failed: true },
+  { paused: true, failed: true },
+  { paused: false, failed: false },
+])(
+  "allows only manual first setup when restricted (paused=$paused, failed=$failed)",
+  async ({ paused, failed }) => {
+    const { telegram, store, calls, sessions } = await setup()
+    const { policy } = store.snapshot()
+    policy.slashCommands = { paused, enabled: paused ? ["admin", "allow"] : [] }
+    store.save(policy, 1, "42")
+    if (failed) store.applied(2, false)
+    const forwarded = command()
+    if (forwarded.message)
+      forwarded.message.forward_origin = { type: "hidden_user", date: 1, sender_user_name: "Other" }
+    for (const update of [
+      forwarded,
+      command("/admin with arguments"),
+      command("/admin", 43),
+      command("/admin@fixture_bot", 42, true),
+      command("/allow", 43),
+      command("/allow@fixture_bot", 43, true),
+      command("/allow with arguments"),
+    ])
+      await telegram.bot.handleUpdate(update)
+    expect(calls).toEqual([])
+    expect(store.db.prepare("SELECT * FROM passkey_setup").all()).toEqual([])
+    expect(store.db.prepare("SELECT * FROM chat_access_requests").all()).toEqual([])
+
+    await telegram.bot.handleUpdate(command("/admin@fixture_bot"))
+    const origin = "https://admin.example.test"
+    const keyboard = calls[0]?.payload.reply_markup as { inline_keyboard: [[{ url: string }]] }
+    const secret = new URLSearchParams(
+      new URL(keyboard.inline_keyboard[0][0].url).hash.slice(1),
+    ).get("setup")
+    const login = new PasskeyAdminLogin({ origin, host: "127.0.0.1", port: 0, assets: "" }, store)
+    const start = await login.beginRegistration(secret as string)
+    await login.finishRegistration(
+      start.browser,
+      createPasskeyFixture().registration(start.options.challenge),
+    )
+    await telegram.bot.handleUpdate(command())
+    expect(calls).toHaveLength(1)
+    expect(store.db.prepare("SELECT * FROM passkey_setup").all()).toEqual([])
+    expect(store.allows(42)).toBe(false)
+    expect(sessions.submit).not.toHaveBeenCalled()
+    expect(sessions.appendPassiveContext).not.toHaveBeenCalled()
+
+    policy.slashCommands = { paused: false, enabled: ["allow", "admin"] }
+    store.save(policy, 2, "42")
+    if (failed) store.applied(3, false)
+    await telegram.bot.handleUpdate(command("/allow", 43))
+    await telegram.bot.handleUpdate(command())
+    expect(calls[1]?.payload.reply_markup).toMatchObject({
+      inline_keyboard: [[{ text: "Review chat access" }]],
+    })
+    expect(calls[2]?.payload.reply_markup).toMatchObject({ inline_keyboard: [[{ url: origin }]] })
+    expect(store.allows(43)).toBe(false)
+  },
+)
+
 it("returns only the ordinary WebUI link after passkey registration", async () => {
   const { telegram, store, calls } = await setup()
   const origin = "https://admin.example.test"
