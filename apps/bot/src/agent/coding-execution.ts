@@ -27,13 +27,24 @@ export function codingWorkspace(settings: Settings, chatId: number) {
   return path.join(settings.botSessionLogDir, String(chatId), name)
 }
 
+export async function createNativeShell(
+  settings: Settings,
+  chatId: number,
+  authorize: (name: string) => void,
+  skills: { name: string; filePath: string }[] = [],
+) {
+  if (settings.vmBackend !== "native") throw new Error("Native shell is unavailable")
+  // Telegram /bash shares the workspace but has no Pi session to select skills.
+  const spec = await createMountSpec(codingWorkspace(settings, chatId), skills)
+  return new RestrictedExecutionEnv(spec, authorize)
+}
+
 export async function createCodingExecutionFactory(
   settings: Settings,
 ): Promise<CodingExecutionFactory> {
   if (settings.vmBackend === "native") {
     return async ({ chatId, authorize, skills }) => {
-      const spec = await createMountSpec(codingWorkspace(settings, chatId), skills)
-      const env = new RestrictedExecutionEnv(spec, authorize)
+      const env = await createNativeShell(settings, chatId, authorize, skills)
       return {
         cwd: env.cwd,
         tools: await nativeCodingTools(),

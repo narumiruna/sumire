@@ -42,9 +42,18 @@ async function directory(root: string, create: boolean) {
   let current = "/"
   for (const name of root.slice(1).split("/")) {
     current = path.join(current, name)
-    const entry = await lookup(current)
-    if (!entry && create) await mkdir(current, { mode: 0o700 })
-    else if (!entry?.isDirectory()) denied()
+    let entry = await lookup(current)
+    if (!entry && create) {
+      try {
+        await mkdir(current, { mode: 0o700 })
+        continue
+      } catch (error) {
+        // Another command can create the same workspace before either acquires its lease.
+        if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
+        entry = await lstat(current)
+      }
+    }
+    if (!entry?.isDirectory()) denied()
   }
   return realpath(root)
 }

@@ -259,7 +259,7 @@ export async function createPiSessionFactory(
           native_bash: {
             available: true,
             reason:
-              "Runs just-bash without VM isolation. Can read and write this chat's /workspace even when file tools are disabled. Approved skills under /skills are read-only. No network or host programs.",
+              "Enables offline just-bash for Pi and direct Telegram /bash commands in every active chat. Both can read and write the chat's /workspace without VM isolation or separate file permissions. Only Pi can read approved skills under /skills. No network or host programs.",
           },
         }),
         [threeProjectToolName]: {

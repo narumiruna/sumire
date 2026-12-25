@@ -516,7 +516,7 @@ In **Tool permissions**, the four native permissions start off. Each one applies
 
 - `native_read` permits reads from the current chat’s `/workspace` and enabled skills under `/skills/<name>`.
 - `native_write` permits writes in the workspace. `native_edit` independently permits reading and modifying existing workspace files.
-- `native_bash` runs offline `just-bash`. **It can read and write the workspace even if all three file tools are off.** It can also read enabled skills. No coding tool can change the skill files.
+- `native_bash` enables offline `just-bash` for Pi and the [direct Telegram `/bash` command](../apps/bot/README.md#direct-shell-command). **Anyone in an active chat can read and write that chat’s workspace without Pi, even if all three file tools are off.** Only the Pi shell mounts enabled skills, and those files are read-only.
 
 [Existing native files stay in place](gondolin-sandbox.md#native-upgrades-and-rollback). Use relative paths or `/workspace/...`; old absolute host paths in history no longer work.
 

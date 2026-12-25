@@ -16,7 +16,7 @@ import { Semaphore } from "../semaphore.js"
 import { RestrictedFiles } from "./restricted-files.js"
 import { createPrivateFile } from "./restricted-filesystem.js"
 
-const maxSeconds = 30
+export const maxSeconds = 30
 const capacity = new Semaphore(4)
 const workerURL = new URL(
   import.meta.url.endsWith(".ts") ? "./just-bash-worker.ts" : "./just-bash-worker.js",

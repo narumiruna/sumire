@@ -1,4 +1,4 @@
-import { mkdtemp } from "node:fs/promises"
+import { mkdtemp, readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { createPublicUrlLoader, type LoadedUrl } from "@narumitw/sumire-pi-url-reader"
@@ -1756,6 +1756,138 @@ describe("Telegram bot update routing", () => {
     expect(publish).not.toHaveBeenCalled()
     expect(telegramPayloadText(calls[0]?.payload)).toContain("請使用 /f <內容>")
     expect(calls[0]?.payload.reply_parameters).toEqual({ message_id: 22 })
+  })
+
+  describe("/bash", () => {
+    function setup(vmBackend: "native" | "qemu" = "native", grants = ["native_bash"]) {
+      const control = approvedStore([7, 8, -100])
+      control.registerTools(grants)
+      const sessions = createSessions()
+      const publish = vi.fn(async () => "https://example.com/share")
+      const botSessionLogDir = path.join(path.dirname(control.file), "sessions")
+      const telegram = createTelegramAgentBot(
+        {
+          ...loadSettings({ BOT_TOKEN: "test-token", BOT_ADMIN_ID: "7" }),
+          vmBackend,
+          botSessionLogDir,
+        },
+        sessions,
+        logger,
+        { control, botInfo, morselPublisher: { isConfigured: true, publish } },
+      )
+      const calls = installApiMock(telegram.bot)
+      const send = (text: string, userId = 7) =>
+        telegram.bot.handleUpdate(commandMessage(123, text, userId))
+      const workspace = path.join(botSessionLogDir, "7", "native-workspace")
+      return { telegram, calls, sessions, publish, send, control, workspace }
+    }
+
+    it("runs only the supplied script, sharing the native workspace but not Pi or other chats", async () => {
+      const { calls, send, sessions, workspace } = setup()
+      await send(
+        `/bash test "$PWD:$HOME" = /workspace:/workspace && printf '**hi**' > /workspace/note`,
+      )
+      expect(await readFile(path.join(workspace, "note"), "utf8")).toBe("**hi**")
+      expect(calls[0]?.payload.rich_message).toMatchObject({ blocks: [{ text: "exit 0" }] })
+      await send("/bash cat note\nprintf '!' >&2; exit 7")
+      expect(calls[1]).toMatchObject({
+        method: "sendRichMessage",
+        payload: {
+          reply_parameters: { message_id: 123 },
+          rich_message: {
+            blocks: [{ type: "pre", text: "**hi**!\nexit 7" }],
+            skip_entity_detection: true,
+          },
+        },
+      })
+      await send("/bash test ! -e note && printf isolated", 8)
+      expect(calls[2]?.payload.rich_message).toMatchObject({ blocks: [{ text: "isolated" }] })
+      expect(sessions.submit).not.toHaveBeenCalled()
+    })
+
+    it("shares a new workspace across concurrent first commands", async () => {
+      const { send, workspace } = setup()
+      await Promise.all([send("/bash printf a > first"), send("/bash printf b > second")])
+      expect(await readFile(path.join(workspace, "first"), "utf8")).toBe("a")
+      expect(await readFile(path.join(workspace, "second"), "utf8")).toBe("b")
+    })
+
+    it("ignores forwarded scripts and never executes a replied message as a command", async () => {
+      const { calls, sessions, telegram } = setup()
+      const forwarded = commandMessage(1, "/bash echo forwarded")
+      if (forwarded.message) {
+        forwarded.message.forward_origin = { type: "hidden_user", sender_user_name: "Bob", date: 1 }
+      }
+      await telegram.bot.handleUpdate(forwarded)
+      const reply = commandMessage(2, "/bash")
+      if (reply.message && forwarded.message) {
+        reply.message.reply_to_message = { ...forwarded.message, reply_to_message: undefined }
+      }
+      await telegram.bot.handleUpdate(reply)
+      expect(calls).toHaveLength(1)
+      expect(calls[0]?.payload.text).toContain("/bash <指令>")
+      expect(sessions.submit).not.toHaveBeenCalled()
+    })
+
+    it("handles addressed group commands and bounds literal output without publication", async () => {
+      const { calls, telegram, publish, sessions } = setup()
+      const update = commandMessage(12, "/bash@test_bot printf '%2000s' a; printf '尾端🙂'")
+      if (update.message) update.message.chat = { id: -100, type: "supergroup", title: "Group" }
+      await telegram.bot.handleUpdate(update)
+      expect(calls).toHaveLength(1)
+      expect(calls[0]?.payload).toMatchObject({
+        chat_id: -100,
+        rich_message: {
+          blocks: [{ type: "pre", text: expect.stringMatching(/^（已省略.*尾端🙂$/su) }],
+        },
+      })
+      const rich = calls[0]?.payload.rich_message as { blocks: [{ text: string }] }
+      expect(Array.from(rich.blocks[0].text)).toHaveLength(1_000)
+      expect(publish).not.toHaveBeenCalled()
+      expect(sessions.submit).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ["native", ["bash"]],
+      ["qemu", ["native_bash", "bash"]],
+    ] as const)(
+      "rejects missing native access on %s without falling through to Pi",
+      async (backend, grants) => {
+        const { calls, sessions, send, workspace } = setup(backend, [...grants])
+        await send("/bash echo ignored", 9)
+        await send("/bash")
+        await send("/bash echo nope > note")
+        expect(calls).toHaveLength(2)
+        expect(calls[0]?.payload.text).toContain("/bash <指令>")
+        expect(calls[1]?.payload.text).toContain("native_bash")
+        await expect(readFile(path.join(workspace, "note"))).rejects.toMatchObject({
+          code: "ENOENT",
+        })
+        expect(sessions.submit).not.toHaveBeenCalled()
+      },
+    )
+
+    it.each(["cancel", "reset", "stop", "revoke"])(
+      "interrupts the worker on %s",
+      async (action) => {
+        const { calls, send, control, telegram, workspace } = setup()
+        const pending = send("/bash printf ready > marker; sleep 10; printf stale")
+        await vi.waitFor(
+          async () => {
+            expect(await readFile(path.join(workspace, "marker"), "utf8")).toBe("ready")
+          },
+          { timeout: 3000 },
+        )
+        if (action === "stop") await telegram.stop()
+        else if (action === "revoke") {
+          const { policy, revision } = control.snapshot()
+          control.save({ ...policy, tools: [] }, revision, "7")
+        } else await send(`/${action}`)
+        await pending
+        expect(calls).toHaveLength(action === "stop" || action === "revoke" ? 0 : 1)
+        if (action === "cancel") expect(telegramPayloadText(calls[0]?.payload)).toContain("已取消")
+      },
+    )
   })
 
   it("shows /t usage without querying market data", async () => {
