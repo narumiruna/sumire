@@ -17,7 +17,7 @@ import { createBashTool } from "@earendil-works/pi-durable/tools"
 import type { ExecResult } from "just-bash"
 import { Semaphore } from "../semaphore.js"
 
-const maxSeconds = 30
+export const maxSeconds = 30
 const capacity = new Semaphore(4)
 const workerURL = new URL(
   import.meta.url.endsWith(".ts") ? "./just-bash-worker.ts" : "./just-bash-worker.js",

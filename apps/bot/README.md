@@ -30,6 +30,7 @@ Available now:
 - admin-only private `/admin` to open the WebUI, without requiring chat approval or model credentials
 - `/f` article rewriting and Morsel publication in Taiwan Traditional Chinese
 - `/t` market-data queries for Yahoo Finance stocks/crypto, TWSE stocks, MAX crypto pairs, Frankfurter reference rates, and Bank of Taiwan TWD quotes
+- `/bash` for direct offline shell commands on the native backend
 - isolated Pi Durable SQLite storage per Telegram chat, with restart recovery
 - Pi-managed retry, compaction, steering, follow-up, abort, tool loop, and persistence
 - Pi's `read`, `bash`, `edit`, and `write` coding tools in authorized chats
@@ -38,7 +39,7 @@ Available now:
 - bounded Telegram image, document, and locally transcribed voice/audio input
 - stable group main conversations, checkpoint forks for group replies to user or bot messages, and isolated article conversations
 - public HTTP(S)-only URL loading as a Pi tool, with automatic source-aware extraction and bounded output
-- Morsel rich-rendering tool and mandatory routing for general replies over 1000 characters (excluding `/t` market data)
+- Morsel rich-rendering tool and mandatory routing for general replies over 1000 characters (excluding `/t` market data and `/bash` output)
 - Three.js projects with permanent live links, automatic publishing and WebUI visibility controls
 - live multi-step progress as the first Telegram reply
 - Native Telegram Rich Message delivery with a 1000-character general reply limit and a separate bounded `/t` delivery path
@@ -91,6 +92,21 @@ The button uses the same chat-wide cancellation path as `/cancel`: it withdraws 
 
 Each control is bound to a live request, chat, and status-message ID. Completion, failure, `/cancel`, and `/reset` make old controls unusable; an old or double-clicked button cannot cancel a later request. Controls are process-local, so buttons from before a restart report expiration rather than targeting recovered work; use `/cancel` for that work. Keyboard removal is best effort with a five-second request timeout; cleanup failure does not withhold the final answer. Both Telegram modes explicitly subscribe to `callback_query` updates.
 
+## Direct shell command
+
+With `BOT_VM_BACKEND=native`, grant `native_bash` in **Tool permissions** to enable `/bash <command>`. This grant lets users in **every active chat** read and write that chat's workspace directly, without Pi or model credentials. Group members share the same files. The QEMU `bash` permission does not enable this command.
+
+```text
+/bash printf 'hello' > greeting.txt
+/bash cat greeting.txt
+```
+
+Send the script as a text message. In a group, you can use `/bash@YourBot ls`. A bare `/bash` shows usage; it never runs the message you replied to. Forwarded commands are ignored.
+
+Each command uses a fresh [offline just-bash worker](../../docs/gondolin-sandbox.md#vm-backend) with a 30-second limit, including queue time. Only files in the chat's native workspace persist. The shell has no network, host programs or host credentials. Use `/cancel` or `/reset` to stop running commands in this chat. Neither undoes file changes.
+
+Telegram receives stdout followed by stderr as literal text. The reply includes the exit code on failure or empty output. If the reply exceeds 1,000 characters, the bot marks the omission and returns the end of the output. Redirect large results to a workspace file to keep them. The bot never publishes shell output to Morsel.
+
 ## Article command
 
 Use `/f <內容>` to reorganize text into a coherent Markdown article in Taiwan Traditional Chinese. A bare `/f` can reply to a text message, public URL, image, or supported document. Every `/f`, including in private chats, uses a fresh native conversation, not a `newTurn` in a shared conversation. It does not fork main or import group history or passive context. `/f` takes priority over reply routing: the replied message selects article source material only. Reply and media inputs retain bounded context assembly and chat-wide cancellation. Source loading does not hold the main conversation's submission gate. For `/f`, up to four distinct URLs explicitly present in the command or replied message are loaded concurrently with the bounded public URL loader before the article is submitted to Pi; the combined extracted content is capped at 12,000 characters and all sources share a fixed 3,600-second deadline (with no hidden 30-second cap). A `正在載入文章來源…` status appears before URL loading and is reused for Pi progress and final delivery; failure or cancellation replaces that status. If any source URL fails or the configured character budget is too small for the number of URLs, `/f` reports the failure without publishing an incomplete article. Cancellation stops in-flight loads. Pi writes the article from the loaded, untrusted source context without reloading those URLs. Ordinary requests remain agent-driven and use `read_url_content`; Telegram does not prefetch them. Both paths use `createBotUrlLoader` for the same source selection, fallback, limits, and URL safety checks. YouTube links use captions first, then audio transcription. The tool description exposes this capability to Pi; the system instructions require a current tool result before reporting that a URL or its captions cannot be read.
@@ -124,7 +140,7 @@ A reply shows **one query-start timestamp**, formatted as `查詢時間：YYYY-M
 
 Full names, OHLC, volume, optional bid/ask, and provider/fallback notices are collected into **one closed `詳細報價` disclosure per message**, after the query footer, using the [documented Rich Markdown `<details><summary>` syntax](https://core.telegram.org/bots/api#rich-markdown-style) without `open`. Multiple detailed groups repeat source/currency headings inside the disclosure to keep units unambiguous. Missing cells show `—`, zero values and crypto precision are preserved, and names/notices are escaped. Empty disclosures are omitted. Stock prices use at least two decimal places, retaining higher provider precision; MAX prices retain up to eight decimals. Summary values stay bold and numeric columns are right-aligned. Currency quotes retain their field/value tables, source/currency headings, dates, and conversion notes outside the stock disclosure.
 
-`/t` never publishes to Morsel. It uses the separate native Telegram delivery path, with a conservative 16,000-Unicode-code-point source budget **including the footer, shared disclosure, and all hidden details**. Ordinary multi-source results stay together. Larger replies are batched at source-group or complete-instrument boundaries and measured as complete rendered messages, so tables and disclosures are never cut. Each part has at most 50 quote rows and 10 source sections, and each query at most 10 parts, sent sequentially as replies to the original command. Oversized output produces a bounded error rather than truncation/publication. No-match replies retain their fixed bounded notice. General AI replies, progress, `/f`, and other commands retain their existing Morsel policy.
+`/t` never publishes to Morsel. It uses the separate native Telegram delivery path, with a conservative 16,000-Unicode-code-point source budget **including the footer, shared disclosure, and all hidden details**. Ordinary multi-source results stay together. Larger replies are batched at source-group or complete-instrument boundaries and measured as complete rendered messages, so tables and disclosures are never cut. Each part has at most 50 quote rows and 10 source sections, and each query at most 10 parts, sent sequentially as replies to the original command. Oversized output produces a bounded error rather than truncation/publication. No-match replies retain their fixed bounded notice. General AI replies, progress, and `/f` retain their existing Morsel policy.
 
 Yahoo daily candle fields use the latest candle position; missing fields are omitted rather than carried forward from an older session. During an explicit active pre-market or post-market period reported by Yahoo, `/t` additionally requests the free Chart endpoint with `interval=1m&range=1d&includePrePost=true`. It selects only the latest aligned price point from that same period, never an older valid minute or another session. The visible summary carries the session next to the symbol; provider timestamps remain inside the disclosure. The actual provider timestamp is still used to validate the selected point, not replaced by query time in the data model. The latest point may be an in-progress minute rather than a completed candle. Pre/post-market percentage changes use the most recent regular-session closing price, not the previous minute or the five-day chart reference. The percentage is omitted when that baseline cannot be verified. Regular-session OHLC and minute volume are not mixed into extended-hours prices.
 
@@ -367,7 +383,7 @@ After an authorized deployment, use an allowed Telegram test chat with the bot m
 
 Automated tests verify progress payloads and message IDs, not live client layout, timing, or rate limits.
 
-Except for bounded private authentication and lifecycle notices and the native-only `/t` market-data path described above, outgoing text messages and edits use the same delivery policy, including AI answers, other commands, and progress updates. Messages over **1000 characters** must be published to Morsel in full; Telegram receives only a short notice and the share URL. Exactly 1000 characters can be sent directly. Length is counted as Unicode code points after control-character cleanup and newline normalization, before native Markdown rendering; whitespace and Markdown syntax count toward the limit.
+Except for bounded private authentication and lifecycle notices and the Telegram-only `/t` and `/bash` replies described above, outgoing text messages and edits use the same delivery policy, including AI answers, other commands, and progress updates. Messages over **1000 characters** must be published to Morsel in full; Telegram receives only a short notice and the share URL. Exactly 1000 characters can be sent directly. Length is counted as Unicode code points after control-character cleanup and newline normalization, before native Markdown rendering; whitespace and Markdown syntax count toward the limit.
 
 Store `MORSEL_API_KEY` on **Secrets & variables** and apply it to enable publication. If the key is missing, publishing fails, or the returned link cannot fit, Telegram receives only a short failure notice with the sanitized, bounded failure reason. The original long message is never sent inline, split into chunks, or recorded as successfully delivered. The policy applies regardless of the optional rich-tool mode, and legacy thresholds cannot raise the 1000-character cap. Successful Morsel links retain reply-tree checkpoint mapping; `/reset` invalidates pending delivery so stale links do not replace the cancelled status. A full progress snapshot above 1,000 characters is available only through its Morsel link, not inline or in chunks; if publication fails, Telegram shows the failure notice rather than a partial step list.
 

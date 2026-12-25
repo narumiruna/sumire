@@ -32,15 +32,21 @@ async function ensureDirectory(directory: string) {
   if (!(await lstat(directory)).isDirectory()) throw new Error("Expected a workspace directory")
 }
 
+export async function createNativeShell(settings: Settings, chatId: number, authorize: () => void) {
+  if (settings.vmBackend !== "native") throw new Error("Native shell is unavailable")
+  // Never follow a guest's saved paths on the host.
+  const cwd = codingWorkspace(settings, chatId)
+  await ensureDirectory(cwd)
+  return new JustBashExecutionEnv(cwd, authorize)
+}
+
 export async function createCodingExecutionFactory(
   settings: Settings,
 ): Promise<CodingExecutionFactory> {
   if (settings.vmBackend === "native") {
     return async ({ chatId, authorize }) => {
-      // Never follow a guest's saved paths on the host. This cwd is not a security boundary.
-      const cwd = codingWorkspace(settings, chatId)
-      await ensureDirectory(cwd)
-      const env = new JustBashExecutionEnv(cwd, () => authorize("bash"))
+      const env = await createNativeShell(settings, chatId, () => authorize("bash"))
+      const { cwd } = env
       return {
         cwd,
         tools: await nativeCodingTools(),

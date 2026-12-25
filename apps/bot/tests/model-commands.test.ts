@@ -60,12 +60,12 @@ function callback(
   }
 }
 
-function setup() {
+function setup(vmBackend: "native" | "qemu" = "qemu") {
   const sessions = {
     submit: vi.fn(),
   }
   const telegram = createTelegramAgentBot(
-    loadSettings({ BOT_ADMIN_ID: "7", BOT_TOKEN: "test-token" }),
+    loadSettings({ BOT_ADMIN_ID: "7", BOT_TOKEN: "test-token", BOT_VM_BACKEND: vmBackend }),
     sessions as unknown as ChatSessionRegistry,
     logger,
     { control: approvedStore([7, -100]), botInfo },
@@ -118,6 +118,18 @@ describe("Retired Telegram settings controls", () => {
       )
     }
     expect(runTelegramPolling).toHaveBeenCalledOnce()
+    await stop()
+  })
+
+  it.each(["native", "qemu"] as const)("advertises /bash only on native: %s", async (backend) => {
+    const { bot, start, stop, calls } = setup(backend)
+    await bot.handleUpdate(command("/help"))
+    expect(telegramPayloadText(calls[0]?.payload)?.includes("/bash 指令")).toBe(
+      backend === "native",
+    )
+    await start()
+    const commands = calls[1]?.payload.commands as { command: string }[]
+    expect(commands.some(({ command }) => command === "bash")).toBe(backend === "native")
     await stop()
   })
 

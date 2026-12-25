@@ -228,7 +228,7 @@ export async function createPiSessionFactory(
                 available: true,
                 reason:
                   name === "bash"
-                    ? "Runs just-bash without VM isolation. Can read and write this chat's workspace. No network or host programs."
+                    ? "Enables just-bash for Pi and direct /bash commands in every active chat. Can read and write the chat workspace without VM isolation. No network or host programs."
                     : `Runs ${name} as the bot user without VM isolation. May expose credentials and other chats.`,
               },
             ]),
