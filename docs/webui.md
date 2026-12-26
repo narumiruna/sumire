@@ -359,11 +359,13 @@ Click the middle mouse button on the scene to reset the view. Scrolling the mous
 
 Select **Unpublish** to stop public access without deleting the scene. Select **Restore publication** to make the same URL public again. Both actions require confirmation and take effect immediately, without saving policy drafts. A scene edit does not restore its visibility. Old copies that visitors saved are not recalled. Publication changes from this page appear in **Audit log**.
 
-Proxy the whole `/three/` path to Sumire, including `/three/<id>/data`, `/three/<id>/live` and `/three/<id>/project/<revision>/`. Preserve `Host`, `X-Sumire-Live`, `X-Sumire-Revision`, `X-Sumire-Project-Revision`, the Content Security Policy and the project files' CORS headers. Do not cache responses, including errors. Do not record scene bodies or share paths in ingress logs. There is no public directory.
+Proxy the whole `/three/` path to Sumire, including `/three/<id>/data`, `/three/<id>/live`, `/three/<id>/download` and `/three/<id>/project/<revision>/`. Preserve `Host`, `Content-Disposition`, `X-Sumire-Live`, `X-Sumire-Revision`, `X-Sumire-Project-Revision`, the Content Security Policy and the project files' CORS headers. Do not cache responses, including errors. Do not record scene bodies or share paths in ingress logs. There is no public directory.
 
 ## Three.js project publishing
 
 **Every successful live build publishes the program and all bundled assets on the original canvas.** This includes intermediate versions (checkpoints). Live projects need no second URL, wildcard DNS, confirmation button or Telegram screenshots. Checkpoints trigger no additional Telegram notifications.
+
+In Telegram, **開啟** opens the public link. **下載** downloads the current release’s HTML from `/three/<id>/download` (or `/download` on a standalone project host). The HTML loads assets from that public revision, so it needs a network connection and stops loading them after replacement or withdrawal. A blank canvas has no file to download.
 
 The viewer loads the current release in an iframe with scripts enabled but no access to the parent page, cookies or storage. Only that revision supplies code and assets. Do not remove the sandbox, add `allow-same-origin` or set `X-Frame-Options: DENY` on the project entry.
 
@@ -397,7 +399,7 @@ The bot keeps snapshots for the active release and the preceding final. Withdraw
 
 If you used the old JSON tools, the bot removes their create, read and update grants. It grants `threejs_open_canvas` on first discovery only if the previous policy allowed all four scene tools and project builds. Partial grants do not enable live publication. Check the group after upgrading, especially if you used the JSON tools alone. Keep withdrawal enabled for existing links. New works require the worker; existing drawings do not.
 
-Standalone projects reject checkpoints and require creator confirmation after preview. Only the standalone site requires the `three-projects` Compose profile, wildcard DNS and TLS for `*.sumire.example.com` (if `SUMIRE_ORIGIN=https://sumire.example.com`). Route that wildcard to `127.0.0.1:17467`, preserving the original hostname without a port suffix. Keep cookies host-only. Do not give the display service bot credentials. The standalone service does not serve new canvas-only releases.
+Standalone projects reject checkpoints and require creator confirmation after preview. Only the standalone site requires the `three-projects` Compose profile, wildcard DNS and TLS for `*.sumire.example.com` (if `SUMIRE_ORIGIN=https://sumire.example.com`). Route that wildcard to `127.0.0.1:17467`, preserving the original hostname without a port suffix, `Content-Disposition` and the assets’ CORS headers. Keep cookies host-only. Do not give the display service bot credentials. The standalone service does not serve new canvas-only releases.
 
 ### Project capacity
 

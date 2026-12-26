@@ -114,12 +114,20 @@ function topicOptions(owner: ProjectOwner) {
   return owner.topicId === undefined ? {} : { message_thread_id: owner.topicId }
 }
 
+export function projectLinkButtons(url: string) {
+  return [
+    { text: "開啟", url },
+    { text: "下載", url: `${url.replace(/\/$/u, "")}/download` },
+  ]
+}
+
 async function attachButton(
   context: Context,
   chatId: number,
   messageId: number,
   action: Action,
   token: string,
+  url?: string,
 ): Promise<void> {
   const data = `three:${action}:${token}`
   if (Buffer.byteLength(data) > 64 || !callbackPattern.test(data)) {
@@ -129,6 +137,7 @@ async function attachButton(
     await context.api.editMessageReplyMarkup(chatId, messageId, {
       reply_markup: {
         inline_keyboard: [
+          ...(url ? [projectLinkButtons(url)] : []),
           [{ text: action === "confirm" ? "發布此版本" : "撤下作品", callback_data: data }],
         ],
       },
@@ -395,13 +404,16 @@ export function registerThreeProjectCallbacks(
         trace.finish("published", receipt.boundMessageId)
         trace.start("publication_notice")
         check()
+        const url = receipt.canvasId
+          ? origin && threeSceneUrl(origin, receipt.canvasId)
+          : receipt.url
         let publicationId = receipt.boundMessageId
         if (publicationId === undefined) {
           const publication = await context.api.sendMessage(
             owner.chatId,
             receipt.canvasId
-              ? `作品已發布到原畫布。${origin ? `\n${threeSceneUrl(origin, receipt.canvasId)}` : ""}`
-              : `作品已發布：\n${receipt.url}`,
+              ? `作品已發布到原畫布。${url ? `\n${url}` : ""}`
+              : `作品已發布：\n${url}`,
             {
               ...noLinkPreview,
               ...topicOptions(owner),
@@ -422,7 +434,14 @@ export function registerThreeProjectCallbacks(
         } else trace.finish("reused", publicationId)
         trace.start("withdraw_button", publicationId)
         check()
-        await attachButton(context, owner.chatId, publicationId, "withdraw", receipt.withdrawToken)
+        await attachButton(
+          context,
+          owner.chatId,
+          publicationId,
+          "withdraw",
+          receipt.withdrawToken,
+          url,
+        )
         trace.finish("delivered")
         await answer("作品已發布。")
       } else {
