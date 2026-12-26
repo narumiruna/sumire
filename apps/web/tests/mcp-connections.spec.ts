@@ -1,5 +1,5 @@
 import type { Inventory, McpObservation } from "@narumitw/sumire-contracts"
-import { expect, type Page, test } from "@playwright/test"
+import { expect, type Locator, type Page, test } from "@playwright/test"
 import { inventory as baseline, basePolicy, sectionLabel } from "./admin-fixture.js"
 
 function connection(
@@ -84,6 +84,78 @@ async function setup(
   }
 }
 
+function testStatus(row: Locator) {
+  return row.getByText("Connection test", { exact: true }).locator("..").locator("dd .status-label")
+}
+
+test("the permission grid separates saved gates from draft edits at wide and narrow sizes", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const longName = "disabled-server-".repeat(4)
+  const state = await setup(page, [
+    connection("browser", { state: "untested" }),
+    connection("drive", { state: "untested" }),
+    { ...connection(longName), enabled: false },
+  ])
+  state.saved.servers = ["browser"]
+  await page.reload()
+  const row = (name: string) =>
+    page.getByRole("region", { name: `${name} connection`, exact: true })
+  const grid = (name: string) => row(name).locator(".mcp-permission-grid")
+  for (const name of ["browser", "drive"]) {
+    await expect(grid(name).locator("dt")).toHaveText([
+      "MCP server name",
+      "Connection",
+      "Connection test",
+      "Saved permission",
+    ])
+    await expect(grid(name).locator(".status-label")).toHaveText([
+      "Enabled",
+      "Not tested",
+      name === "browser" ? "Server allowed" : "Server not allowed",
+    ])
+    await expect(row(name).locator("details[open]")).toHaveCount(0)
+  }
+  const columns = (name: string) =>
+    grid(name)
+      .locator("dd")
+      .evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().left))
+  const positions = await columns("browser")
+  expect(new Set(positions).size).toBe(4)
+  expect(await columns("drive")).toEqual(positions)
+  await expect(grid(longName).getByText("Disabled", { exact: true })).toBeVisible()
+  await expect(row(longName).getByRole("button", { name: /Test and discover/ })).toBeDisabled()
+
+  await page.getByRole("button", { name: "Manage tool and MCP server permissions" }).click()
+  await page.getByRole("button", { name: "Expand all", exact: true }).click()
+  await page.getByRole("checkbox", { name: "Allow server browser", exact: true }).uncheck()
+  await page.getByRole("checkbox", { name: "Allow server drive", exact: true }).check()
+  await page.getByRole("button", { name: "Manage MCP servers", exact: true }).click()
+  await expect(grid("browser").locator(".status-label")).toHaveText([
+    "Enabled",
+    "Not tested",
+    "Server allowed",
+    "Draft: Revoke permission",
+  ])
+  await expect(grid("drive").locator(".status-label")).toHaveText([
+    "Enabled",
+    "Not tested",
+    "Server not allowed",
+    "Draft: Allow server",
+  ])
+  await expect(grid(longName)).not.toContainText("Draft:")
+  await expect(row("drive").getByRole("button", { name: /Test and discover/ })).toBeDisabled()
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(grid("drive").getByText("Server not allowed", { exact: true })).toBeVisible()
+    await expect(grid("drive").getByText("Draft: Allow server", { exact: true })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  }
+  expect(state.saved.servers).toEqual(["browser"])
+  expect(state.writes).toEqual([])
+})
+
 test("MCP rows distinguish unknown, untested, checking, successful zero, published names, and failure", async ({
   page,
 }) => {
@@ -99,23 +171,18 @@ test("MCP rows distinguish unknown, untested, checking, successful zero, publish
     connection("failed", { state: "failed", revision: 1, completedAt: 2000, reason: "transport" }),
     connection("stale", { state: "succeeded", revision: 0, completedAt: 1000 }),
   ])
-  for (const name of ["legacy-empty", "legacy-names", "failed", "checking", "untested", "stale"]) {
-    await expect(
-      page.getByRole("region", { name: `${name} connection`, exact: true }),
-    ).toContainText("Published tool names: Unknown")
+  for (const [name, result] of [
+    ["legacy-empty", "Unknown"],
+    ["legacy-names", "Unknown"],
+    ["failed", "Failed"],
+    ["checking", "Checking"],
+    ["untested", "Not tested"],
+    ["stale", "Not tested"],
+  ] as const) {
+    const row = page.getByRole("region", { name: `${name} connection`, exact: true })
+    await expect(testStatus(row)).toHaveText(result)
+    await expect(row.getByText("Published tool names: Unknown", { exact: true })).toBeVisible()
   }
-  await expect(
-    page.getByRole("region", { name: "legacy-empty connection", exact: true }),
-  ).toContainText("Connection test: Unknown")
-  await expect(
-    page.getByRole("region", { name: "untested connection", exact: true }),
-  ).toContainText("Connection test: Not tested")
-  await expect(
-    page.getByRole("region", { name: "checking connection", exact: true }),
-  ).toContainText("Connection test: Checking")
-  await expect(page.getByRole("region", { name: "failed connection", exact: true })).toContainText(
-    "Connection test: Failed",
-  )
   const zero = page.getByRole("region", { name: "zero connection", exact: true })
   await expect(zero).toContainText("0 published tool names")
   await expect(
@@ -164,12 +231,14 @@ for (const outcome of ["success", "failure", "lost"] as const) {
     const row = page.getByRole("region", { name: "fixture connection", exact: true })
     const before = structuredClone(state.saved)
     await row.getByRole("button", { name: "Test and discover fixture", exact: true }).click()
-    await expect(row).toContainText("Connection test: Checking")
+    await expect(testStatus(row)).toHaveText("Checking")
     await expect(row).toContainText("Published tool names: Unknown")
+    await expect(row.getByText("Server not allowed", { exact: true })).toBeVisible()
     await state.release()
-    await expect(row).toContainText(
-      `Connection test: ${outcome === "success" ? "Succeeded" : outcome === "failure" ? "Failed" : "Unknown"}`,
+    await expect(testStatus(row)).toHaveText(
+      outcome === "success" ? "Succeeded" : outcome === "failure" ? "Failed" : "Unknown",
     )
+    await expect(row.getByText("Server not allowed", { exact: true })).toBeVisible()
     await row.locator("summary", { hasText: "Connection and permission details" }).click()
     await expect(row.getByText("Server not allowed", { exact: true })).toBeVisible()
     if (outcome !== "success") {
@@ -218,9 +287,9 @@ test("lost discovery cannot move unapproved names into an unrelated group grant"
     page.getByRole("checkbox", { name: `Allow tool ${name}`, exact: true })
   await button("Test and discover fixture").click()
   await state.release()
-  await expect(page.getByRole("region", { name: "fixture connection" })).toContainText(
-    "Connection test: Unknown",
-  )
+  const fixture = page.getByRole("region", { name: "fixture connection" })
+  await expect(testStatus(fixture)).toHaveText("Unknown")
+  await expect(fixture.getByText("Server allowed", { exact: true })).toBeVisible()
   await button("Manage tool and MCP server permissions").click()
   await button("Expand all").click()
   await expect(tool("bash")).toHaveCount(1)
@@ -230,6 +299,10 @@ test("lost discovery cannot move unapproved names into an unrelated group grant"
   await unknown.getByRole("button", { name: "Clear group", exact: true }).click()
   await expect(tool("approved")).not.toBeChecked()
   await unknown.getByRole("button", { name: "Allow group", exact: true }).click()
+  const preview = unknown.getByRole("group", { name: "New permissions: 1", exact: true })
+  await expect(preview.locator("code")).toHaveText(["approved"])
+  await expect(tool("approved")).not.toBeChecked()
+  await preview.getByRole("button", { name: "Add to draft", exact: true }).click()
   await expect(tool("approved")).toBeChecked()
   await expect(tool("old-name")).toHaveCount(0)
   await expect(page.locator(".changes-bar")).toBeHidden()

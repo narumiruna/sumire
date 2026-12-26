@@ -160,6 +160,50 @@ test("provider list shows configured/referenced entries and Add opens supported 
   expect(state.writes).toEqual([])
 })
 
+test("provider search separates catalog matches and opens setup without changing the bot model", async ({
+  page,
+}) => {
+  const state = await fixture(page)
+  const before = structuredClone(state.policy)
+  state.inventory.providers.push({
+    id: "lumen",
+    name: "Fixture Cloud",
+    configured: false,
+    apiKey: true,
+    oauth: false,
+    models: [{ id: "cloud", name: "Cloud", thinking: ["off"], reasoning: false, image: false }],
+  })
+  await page.getByRole("button", { name: "Refresh settings", exact: true }).click()
+  const search = page.getByRole("textbox", { name: "Search providers", exact: true })
+  const catalog = page.getByRole("region", { name: "Available to add", exact: true })
+  const setup = catalog.getByRole("button", { name: "Set up provider lumen", exact: true })
+  const manage = page.getByRole("button", { name: "Manage provider fixture", exact: true })
+  await search.fill("  ")
+  await expect(catalog).toHaveCount(0)
+  await search.fill("Fixture")
+  await expect(page.getByRole("heading", { name: "Managed providers", exact: true })).toBeVisible()
+  await expect(manage).toBeVisible()
+  await expect(setup).toBeVisible()
+  await expect(catalog.getByRole("button")).toHaveCount(1)
+  const filters = page.getByRole("group", { name: "Provider status" })
+  await filters.getByRole("button", { name: "Configured", exact: true }).click()
+  await expect(manage).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Set up provider fixture" })).toHaveCount(0)
+  await filters.getByRole("button", { name: "All", exact: true }).click()
+  await search.fill(" LUMEN ")
+  await expect(manage).toHaveCount(0)
+  await expect(page.getByText(/No providers match/)).toHaveCount(0)
+  await setup.press("Enter")
+  await expect(page.getByRole("heading", { name: "Fixture Cloud", exact: true })).toBeFocused()
+  await expect(page.getByRole("button", { name: "Model: Choose model", exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "Back to providers", exact: true }).click()
+  await expect(search).toHaveValue(" LUMEN ")
+  await expect(page.getByRole("combobox", { name: "Bot model", exact: true })).toHaveText("Test")
+  await expect(page.getByRole("region", { name: "Pending changes", exact: true })).toHaveCount(0)
+  expect(state.policy).toEqual(before)
+  expect(state.writes).toEqual([])
+})
+
 test("endpoint draft survives list/detail navigation and provider switching requires explicit discard", async ({
   page,
 }) => {

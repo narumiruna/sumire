@@ -7,6 +7,7 @@ import {
   modelRemovalImpact,
   providerReferences,
   providerSelection,
+  searchProviders,
   withModelAvailability,
   withProviderModel,
 } from "./provider-policy.js"
@@ -182,6 +183,16 @@ describe("provider list and references", () => {
       allowed: [],
       model: null,
     })
+  })
+
+  it("searches names and IDs while excluding managed providers and repeated catalog IDs", () => {
+    const managed = configuredProviders(initialPolicy(), inventory, policy)
+    const catalog = [...inventory.providers, ...inventory.providers]
+    expect(searchProviders(managed, "  OLD ").map((item) => item.id)).toEqual(["old"])
+    expect(searchProviders(catalog, "O", managed).map((item) => item.id)).toEqual(["catalog"])
+    expect(searchProviders(catalog, " only ", managed)).toEqual([inventory.providers[1]])
+    expect(searchProviders(catalog, "old", managed)).toEqual([])
+    expect(searchProviders(catalog, "")).toEqual(inventory.providers)
   })
 
   it("uses exact provider IDs for the current model and allowed references", () => {

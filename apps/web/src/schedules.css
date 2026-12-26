@@ -68,6 +68,11 @@
   overflow-wrap: anywhere;
 }
 
+.schedule-preview ol {
+  margin: var(--space-2) 0 0;
+  padding-inline-start: 1.5em;
+}
+
 .schedule-filter {
   display: flex;
   align-items: center;

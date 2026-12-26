@@ -61,7 +61,8 @@ for (const [layout, width, height] of [
       const requests = await adminFixture(page)
       const sidebar = page.getByRole("complementary", { name: "Administration navigation" })
       const expanded = layout === "expanded"
-      if (expanded) await sidebar.getByRole("button", { name: "Expand navigation" }).click()
+      if (layout === "compact")
+        await sidebar.getByRole("button", { name: "Collapse navigation" }).click()
       if (fontScale === 200) {
         const client = await page.context().newCDPSession(page)
         await client.send("Page.setFontSizes", { fontSizes: { standard: 32 } })

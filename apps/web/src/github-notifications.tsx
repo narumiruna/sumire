@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react"
 import { ApiError, type Policy, request } from "./api.js"
 import { githubApplicationStatusLabel, parseGitHubConnection } from "./github-state.js"
 import { type MessageKey, t } from "./i18n.js"
-import type { Page } from "./navigation.js"
+import { focusEditor, type Page } from "./navigation.js"
 import { Disclosure, Panel, Prose, SettingsSection } from "./surfaces.js"
 
 function mentionAuthorErrorKey(value: string, usernames: readonly string[]): MessageKey | "" {
@@ -70,7 +70,7 @@ export function GithubNotifications({
   disabled: boolean
   onChange(policy: Policy): void
   onPending(pending: boolean): void
-  onNavigate(page: Page): void
+  onNavigate(page: Page, anchor?: string): void
   onOpenConnection?(): void
   application?: GitHubApplicationState
   onSessionExpired?(): void
@@ -112,6 +112,24 @@ export function GithubNotifications({
     (key) =>
       key !== "github.blockerEmpty" && !(readFailed && key === "github.blockerCredentialUnknown"),
   )
+  const tokenMissing = !loading && blockers.includes("github.blockerToken")
+  const manageToken = (
+    <Button variant="soft" onClick={() => onNavigate("Secrets & variables")}>
+      {t("github.manageToken")}
+    </Button>
+  )
+  const manageConnection = (
+    <Button
+      variant="soft"
+      onClick={() => (onOpenConnection ? onOpenConnection() : onNavigate("Secrets & variables"))}
+    >
+      {t("github.manageConnection")}
+    </Button>
+  )
+  const isConnectionBlocker = (key: MessageKey) =>
+    key === "github.blockerReconnect" ||
+    key === "github.blockerManaged" ||
+    key === "github.blockerStore"
   const usernames = policy.githubNotifications.allowedUsernames
   const savedUsernames = saved.githubNotifications.allowedUsernames
   const removed = savedUsernames.filter((username) => !usernames.includes(username))
@@ -133,6 +151,11 @@ export function GithubNotifications({
                 })
               : t("github.blockerEmpty")}
           </Text>
+          {!savedUsernames.length && (
+            <Button variant="soft" onClick={() => input.current?.focus()}>
+              {t("github.authorAllowlist")}
+            </Button>
+          )}
           <div aria-live="polite">
             {(removed.length > 0 ||
               usernames.some((username) => !savedUsernames.includes(username))) && (
@@ -149,9 +172,28 @@ export function GithubNotifications({
           )}
           {!loading &&
             (blockers.length > 0 ? (
-              <ul aria-label={t("github.knownBlockersLabel")}>
+              <ul className="github-blockers" aria-label={t("github.knownBlockersLabel")}>
                 {blockers.map((key) => (
-                  <li key={key}>{t(key)}</li>
+                  <li key={key}>
+                    <span>{t(key)}</span>
+                    {key === "github.blockerToken" && manageToken}
+                    {isConnectionBlocker(key) && manageConnection}
+                    {key === "github.blockerModel" && (
+                      <Button
+                        variant="soft"
+                        onClick={() => onNavigate("Model Providers", "bot-model-settings")}
+                      >
+                        {t("nav.providers")}
+                      </Button>
+                    )}
+                    {(key === "github.blockerApplicationPending" ||
+                      key === "github.blockerApplicationFailed" ||
+                      key === "github.blockerApplicationUnknown") && (
+                      <Button variant="soft" onClick={() => focusEditor("#application-status")}>
+                        {t("save.configuration")}
+                      </Button>
+                    )}
+                  </li>
                 ))}
               </ul>
             ) : savedUsernames.length > 0 && !readFailed ? (
@@ -199,17 +241,8 @@ export function GithubNotifications({
           </Disclosure>
         </Panel>
         <Flex gap="3" wrap="wrap">
-          <Button
-            variant="soft"
-            onClick={() =>
-              onOpenConnection ? onOpenConnection() : onNavigate("Secrets & variables")
-            }
-          >
-            {t("github.manageConnection")}
-          </Button>
-          <Button variant="soft" onClick={() => onNavigate("Secrets & variables")}>
-            {t("github.manageToken")}
-          </Button>
+          {(loading || !blockers.some(isConnectionBlocker)) && manageConnection}
+          {!tokenMissing && manageToken}
           <Button variant="soft" disabled={loading} onClick={() => setReload((value) => value + 1)}>
             {t("github.reloadMetadata")}
           </Button>

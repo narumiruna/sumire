@@ -113,8 +113,7 @@ h1 {
   margin-block: 1rem 0;
 }
 
-.viewport[inert],
-:where(.viewport[inert]) ~ #scene-info-button {
+.viewport[inert] {
   display: none;
 }
 
@@ -204,11 +203,28 @@ iframe {
   }
 }
 
-.buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
+#toggle-motion {
   margin-block-start: 1rem;
+}
+
+#camera-controls {
+  position: absolute;
+  inset: var(--view-top) calc(var(--view-right) + var(--info-button-size) + 0.5rem) auto
+    var(--view-left);
+  display: flex;
+  gap: 0.375rem;
+  max-inline-size: fit-content;
+}
+
+#camera-controls button {
+  min-inline-size: 44px;
+  padding: 0.25rem clamp(0.25rem, 1.5vw, 0.75rem);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+#camera-controls button:not(:focus-visible) {
+  box-shadow: 0 1px 6px #182a2250;
 }
 
 button {
@@ -222,9 +238,11 @@ button {
   cursor: pointer;
 }
 
-button:hover {
-  color: var(--surface-main);
-  background: var(--forest);
+@media (hover: hover) {
+  button:hover {
+    color: var(--surface-main);
+    background: var(--forest);
+  }
 }
 
 :focus-visible {

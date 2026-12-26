@@ -30,6 +30,7 @@ const status = element("status")
 const viewMessage = element("view-message")
 const blank = element("blank-canvas")
 const metadata = element("scene-metadata")
+const sceneControls = element("scene-controls")
 const info = element("scene-info")
 const infoButton = element<HTMLButtonElement>("scene-info-button")
 const nativePopover = "popover" in HTMLElement.prototype
@@ -75,7 +76,7 @@ function showMessage(message: string) {
   hideInfo()
   canvas.hidden = true
   blank.hidden = true
-  infoButton.hidden = true
+  sceneControls.hidden = true
   viewMessage.prepend(metadata)
   viewMessage.hidden = false
   status.textContent = message
@@ -85,7 +86,7 @@ function showView() {
   info.prepend(metadata)
   viewMessage.hidden = true
   canvas.hidden = false
-  infoButton.hidden = false
+  sceneControls.hidden = false
 }
 
 function getWebGL2Context() {
@@ -218,6 +219,20 @@ function renderScene(data: ThreeSceneSpec, context: WebGL2RenderingContext) {
   element("zoom-in").addEventListener("click", zoomIn, options)
   element("zoom-out").addEventListener("click", zoomOut, options)
   element("reset-view").addEventListener("click", resetView, options)
+  const toolbar = element("camera-controls")
+  const buttons = Array.from(toolbar.querySelectorAll("button"))
+  toolbar.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
+      if (!(event.target instanceof HTMLButtonElement)) return
+      event.preventDefault()
+      const step = event.key === "ArrowLeft" ? -1 : 1
+      buttons.at((buttons.indexOf(event.target) + step) % buttons.length)?.focus()
+    },
+    options,
+  )
   canvas.addEventListener(
     "pointerdown",
     (event) => {

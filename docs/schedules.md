@@ -21,7 +21,8 @@ Creating a task requires:
   open, the selector and preview switch to the first remaining allowed chat. Creating a task
   does not grant chat or tool access.
 - **First execution**: a future date and time in this browser's time zone. The editor previews
-  the actual UTC offset and destination before submission. It rejects invalid dates and
+  the destination and one run for a one-time task or the first three runs for a repeating
+  task. Each run includes its local time and UTC offset. It rejects invalid dates and
   nonexistent spring-forward times. For an ambiguous fall-back hour, JavaScript selects the
   earlier instant; the preview shows its offset.
 - **Repeat**: once, every hour, every 24 hours, or every 7 days. Recurrence uses a fixed

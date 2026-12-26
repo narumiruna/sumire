@@ -187,14 +187,20 @@ export default function IssuesMcpConsent({
             </dl>
             <Callout.Root color="orange">
               <Callout.Text>{t("issuesMcp.unverified")}</Callout.Text>
-              <Callout.Text>
-                {t(
-                  view.consent.scope === "issues:read"
-                    ? "issuesMcp.readHelp"
-                    : "issuesMcp.writeHelp",
-                )}
-              </Callout.Text>
             </Callout.Root>
+            <ul className="consent-permissions" aria-label={t("issuesMcp.scope")}>
+              <li>{t("issuesMcp.readHelp")}</li>
+              {view.consent.scope === "issues:write" && (
+                <>
+                  <li>{t("issuesMcp.editHelp")}</li>
+                  <li>
+                    <Text color="red" weight="medium">
+                      {t("issuesMcp.deleteHelp")}
+                    </Text>
+                  </li>
+                </>
+              )}
+            </ul>
             <form
               action={`/api/${path}`}
               method="post"

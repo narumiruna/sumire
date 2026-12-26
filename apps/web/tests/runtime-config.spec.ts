@@ -135,6 +135,24 @@ async function noLeak(page: Page, sentinel: string) {
   ).not.toContain(sentinel)
 }
 
+test("mobile replacement keeps the draft, warning and actions together without an overlay", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const state = await fixture(page)
+  await page.getByRole("button", { name: "Replace EXISTING" }).click()
+  const actions = page.locator(".runtime-actions")
+  await expect(page.getByLabel("Runtime secret value")).toBeFocused()
+  await expect(actions.getByRole("status")).toHaveText("Unsubmitted editor draft")
+  const save = actions.getByRole("button", { name: "Save secret" })
+  await expect(save).toHaveAccessibleDescription(/Application can cancel active work/)
+  await expect(actions).toBeInViewport({ ratio: 1 })
+  await expect(page.locator(".changes-bar")).toHaveCount(0)
+  await actions.getByRole("button", { name: "Keep unchanged" }).click()
+  await expect(actions).toHaveCount(0)
+  expect(state.mutations).toEqual([])
+})
+
 test("secret CRUD is write-only, replacements are empty, search and confirmed deletion", async ({
   page,
 }) => {

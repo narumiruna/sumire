@@ -16,10 +16,11 @@ export function skillNames(policy: Policy, saved: Policy, inventory: Inventory):
   ].sort((a, b) => a.localeCompare(b))
 }
 
-export function skillPurpose(description: string): string {
+export function skillPurpose(description: string) {
   const text = description.replace(/\s+/g, " ").trim()
   const sentence = text.match(/^.*?[.!?](?:\s|$)/)?.[0].trim() ?? text
-  return sentence.length > 140 ? `${sentence.slice(0, 139).trimEnd()}…` : sentence
+  const summary = sentence.length > 140 ? `${sentence.slice(0, 139).trimEnd()}…` : sentence
+  return { summary, shortened: summary !== text }
 }
 
 export function Skills({
@@ -90,6 +91,7 @@ export function Skills({
       )}
       {visible.map((name) => {
         const skill = metadata.get(name)
+        const { summary, shortened } = skillPurpose(skill?.description ?? "")
         const enabled = policy.skills.includes(name)
         const pending = enabled !== saved.skills.includes(name)
         return (
@@ -98,18 +100,22 @@ export function Skills({
               <Heading as="h3" size="3">
                 <Code variant="ghost">{name}</Code>
               </Heading>
-              <Prose size="2" className="summary-description">
-                {skill?.description
-                  ? skillPurpose(skill.description)
-                  : skill
-                    ? t("skill.noDescription")
-                    : inventoryKnown
-                      ? t("skill.notInInventory")
-                      : t("skill.loadedUnknown")}
+              <Prose
+                size="2"
+                color="gray"
+                className={shortened ? "summary-description" : undefined}
+              >
+                {skill
+                  ? summary || t("skill.noDescription")
+                  : inventoryKnown
+                    ? t("skill.notInInventory")
+                    : t("skill.loadedUnknown")}
               </Prose>
-              <Disclosure title={t("skill.fullDescription")}>
-                <Prose size="2">{skill?.description || t("skill.noDescription")}</Prose>
-              </Disclosure>
+              {shortened && (
+                <Disclosure title={t("skill.fullDescription")}>
+                  <Prose size="2">{skill?.description}</Prose>
+                </Disclosure>
+              )}
             </div>
             <Check
               label={t("skill.enableNamed", { name })}

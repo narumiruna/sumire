@@ -1,4 +1,5 @@
 import { MAX_SCREENSHOT_BYTES } from "@narumitw/sumire-issues"
+import { LocalizedError } from "./i18n.js"
 
 export interface Point {
   x: number
@@ -67,7 +68,7 @@ export async function captureViewport(viewport: {
       new Promise<never>((_resolve, reject) => {
         timeout = setTimeout(() => {
           controller.abort()
-          reject(new Error("截圖逾時，請改用上傳圖片或文字回饋。"))
+          reject(new LocalizedError("feedback.captureTimeout"))
         }, 15000)
       }),
     ])
@@ -88,11 +89,11 @@ function fitCanvas(source: HTMLCanvasElement): HTMLCanvasElement {
 }
 export async function loadScreenshot(file: File): Promise<HTMLCanvasElement> {
   if (file.size > 8 * 1024 * 1024 || !["image/png", "image/jpeg", "image/webp"].includes(file.type))
-    throw new Error("請選擇 8 MiB 以下的 PNG、JPEG 或 WebP 圖片。")
+    throw new LocalizedError("feedback.invalidFile")
   const bitmap = await createImageBitmap(file)
   try {
     if (bitmap.width > 8192 || bitmap.height > 8192 || bitmap.width * bitmap.height > 16_777_216)
-      throw new Error("圖片過大，請先縮小到 1600 萬像素以下。")
+      throw new LocalizedError("feedback.imageTooLarge")
     const scale = Math.min(1, 2000 / bitmap.width, 2000 / bitmap.height)
     const canvas = document.createElement("canvas")
     canvas.width = Math.max(1, Math.round(bitmap.width * scale))
@@ -111,7 +112,7 @@ export function drawFeedback(
   selection?: Rectangle,
 ) {
   const context = target.getContext("2d")
-  if (!context) throw new Error("無法開啟圖片編輯器。")
+  if (!context) throw new LocalizedError("feedback.editorFailed")
   const area = crop ?? { x: 0, y: 0, width: source.width, height: source.height }
   target.width = Math.max(1, Math.round(area.width))
   target.height = Math.max(1, Math.round(area.height))
@@ -155,7 +156,6 @@ export function encodeFeedback(source: HTMLCanvasElement, marks: Mark[], crop?: 
   const data = canvas.toDataURL("image/png").split(",")[1] ?? ""
   const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0
   const bytes = (data.length / 4) * 3 - padding
-  if (!data || bytes > MAX_SCREENSHOT_BYTES)
-    throw new Error("圖片超過 2 MiB，請裁切成較小範圍再送出。")
+  if (!data || bytes > MAX_SCREENSHOT_BYTES) throw new LocalizedError("feedback.attachmentTooLarge")
   return data
 }

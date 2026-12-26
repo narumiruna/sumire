@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test"
-import { navigate } from "./admin-fixture.js"
+import { adminFixture, navigate } from "./admin-fixture.js"
 import { policyRecoveryFixture } from "./policy-recovery-fixture.js"
 
 async function addAuthor(page: Page, username: string) {
@@ -13,6 +13,31 @@ async function save(page: Page) {
     .getByRole("button", { name: "Save changes", exact: true })
     .click()
 }
+
+test("links saved setup blockers to their editors without granting access", async ({ page }) => {
+  const requests = await adminFixture(page)
+  await page.route("**/api/github/connection", (route) =>
+    route.fulfill({
+      json: {
+        revision: 1,
+        applied: 1,
+        status: "applied",
+        secretStatus: "ready",
+        mode: "none",
+        reconnectRequired: false,
+      },
+    }),
+  )
+  await navigate(page, "GitHub mentions")
+  const list = page.getByRole("list", { name: "Known GitHub blockers" })
+  await expect(list.getByRole("button", { name: "Manage GH_TOKEN" })).toBeVisible()
+  await list.getByRole("button", { name: "Providers & models" }).click()
+  await expect(page.locator("#bot-model-settings")).toBeFocused()
+  await navigate(page, "GitHub mentions")
+  await list.getByRole("button", { name: "Manage GH_TOKEN" }).click()
+  await expect(page.getByRole("button", { name: "Add secret", exact: true })).toBeEnabled()
+  expect(requests.every((request) => request.startsWith("GET "))).toBe(true)
+})
 
 test("legacy GitHub notifications links open the GitHub mention author allowlist", async ({
   page,

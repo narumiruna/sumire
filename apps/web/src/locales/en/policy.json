@@ -1,6 +1,7 @@
 {
   "commands.scope": "All chats share these settings. Availability is a preview. Chat and user permissions still apply.",
   "commands.selected": "{{selected}} of {{total}} selected",
+  "commands.statusCount": "{{status}}: {{count}}",
   "commands.pause": "Pause all commands",
   "commands.pauseHelp": "Keep your selections and stop Telegram commands without changing Pi’s tool permissions.",
   "commands.resumeHelp": "Commands are paused. Turn this switch off to resume your selection and edit individual commands.",

@@ -35,6 +35,7 @@ import { Disclosure, Panel, Prose, StatusLabel, TableToolbar } from "./surfaces.
 type Props = {
   inventory: Inventory
   policy: Policy
+  saved: Policy
   snapshot: Snapshot
   csrf: string
   busy: boolean
@@ -92,6 +93,7 @@ export function mcpObservationView(server: Inventory["mcp"][number], revision: n
 export function McpConnections({
   inventory,
   policy,
+  saved,
   snapshot,
   csrf,
   busy,
@@ -204,6 +206,8 @@ export function McpConnections({
           <div className="mcp-choice-grid">
             <div className="mcp-saved-list">
               {inventory.mcp.map((m) => {
+                const allowed = saved.servers.includes(m.name)
+                const draftAllowed = policy.servers.includes(m.name)
                 const view = mcpObservationView(
                   checking?.name === m.name
                     ? {
@@ -224,23 +228,59 @@ export function McpConnections({
                     aria-label={t("mcp.connectionName", { name: m.name })}
                   >
                     <div className="mcp-connection-row">
-                      <Flex justify="between" align="start" gap="2" wrap="wrap">
-                        <Heading as="h3" size="3">
-                          {m.name}
-                        </Heading>
-                        {mcpName === m.name && (
-                          <Badge color="blue" variant="outline">
-                            {t("settings.editing")}
-                          </Badge>
-                        )}
-                      </Flex>
-                      <Flex gap="2" wrap="wrap" className="mcp-summary-state">
-                        <StatusLabel>
-                          {m.enabled === false ? t("settings.disabled") : t("settings.enabled")}
-                        </StatusLabel>
-                        <StatusLabel>{t("mcp.testStatus", { status: view.label })}</StatusLabel>
-                        <Text size="2">{view.count}</Text>
-                      </Flex>
+                      <dl className="mcp-permission-grid">
+                        <div>
+                          <dt>{t("mcp.serverName")}</dt>
+                          <dd>
+                            <Heading as="h3" size="3">
+                              {m.name}
+                            </Heading>
+                            {mcpName === m.name && (
+                              <Badge color="blue" variant="outline">
+                                {t("settings.editing")}
+                              </Badge>
+                            )}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>{t("mcp.connection")}</dt>
+                          <dd>
+                            <StatusLabel>
+                              {t(m.enabled === false ? "settings.disabled" : "settings.enabled")}
+                            </StatusLabel>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>{t("mcp.connectionTest")}</dt>
+                          <dd>
+                            <StatusLabel
+                              tone={
+                                view.succeeded
+                                  ? "success"
+                                  : view.observation?.state === "failed"
+                                    ? "danger"
+                                    : "neutral"
+                              }
+                            >
+                              {view.label}
+                            </StatusLabel>
+                            <Text size="1">{view.count}</Text>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>{t("mcp.savedPermission")}</dt>
+                          <dd>
+                            <StatusLabel tone={allowed ? "success" : "neutral"}>
+                              {t(allowed ? "mcp.serverAllowed" : "mcp.serverNotAllowed")}
+                            </StatusLabel>
+                            {draftAllowed !== allowed && (
+                              <StatusLabel tone="warning">
+                                {t(draftAllowed ? "mcp.draftAllow" : "mcp.draftRevoke")}
+                              </StatusLabel>
+                            )}
+                          </dd>
+                        </div>
+                      </dl>
                       <Flex className="mcp-summary-actions" gap="2" wrap="wrap">
                         <Button
                           variant="solid"
@@ -394,11 +434,6 @@ export function McpConnections({
                           <DataList.Label minWidth="80px">{t("mcp.execution")}</DataList.Label>
                           <DataList.Value>
                             <Flex direction="column" align="start" gap="2">
-                              <Badge color={policy.servers.includes(m.name) ? "green" : "gray"}>
-                                {policy.servers.includes(m.name)
-                                  ? t("mcp.serverAllowed")
-                                  : t("mcp.serverNotAllowed")}
-                              </Badge>
                               <Text size="1" color="gray">
                                 {view.succeeded
                                   ? t("mcp.approvedTools", {

@@ -95,6 +95,22 @@ async function fixture(page: Page, items: ThreeSceneAdminRow[], limit = 2) {
   return state
 }
 
+async function pauseNextRead(page: Page) {
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route(
+    "**/api/three-scenes",
+    async (route) => {
+      await gate
+      await route.fallback()
+    },
+    { times: 1 },
+  )
+  return release
+}
+
 const results = (page: Page) => page.getByRole("region", { name: "Scene results", exact: true })
 const titles = (page: Page) => results(page).getByRole("rowheader")
 const statusFilter = (page: Page, name: string) =>
@@ -102,15 +118,10 @@ const statusFilter = (page: Page, name: string) =>
     .getByRole("group", { name: "Filter scenes by status" })
     .getByRole("button", { name, exact: true })
 const refresh = (page: Page) => page.getByRole("button", { name: "Refresh scenes", exact: true })
-const more = (page: Page, title: string) =>
-  page.getByRole("button", { name: `More actions for ${title}`, exact: true })
+const action = (page: Page, name: "Publish" | "Unpublish") =>
+  results(page).getByRole("button", { name, exact: true })
 const visibility = (page: Page, title: string) =>
   page.getByRole("alertdialog", { name: title, exact: true })
-
-async function chooseAction(page: Page, title: string, action: string) {
-  await more(page, title).press("Enter")
-  await page.getByRole("menuitem", { name: action, exact: true }).press("Enter")
-}
 
 test("searches title and ID, filters on the server, and refreshes only the current scene page", async ({
   page,
@@ -129,6 +140,9 @@ test("searches title and ID, filters on the server, and refreshes only the curre
   await expect(page).toHaveURL(/\?section=3D\+scenes$/)
   await expect(page.getByRole("heading", { name: "3D scenes", exact: true })).toBeFocused()
   await expect(titles(page)).toHaveText([newest.title + newest.id, hidden.title + hidden.id])
+  await expect(action(page, "Unpublish")).toHaveAccessibleDescription(newest.title)
+  await expect(action(page, "Publish")).toHaveAccessibleDescription(hidden.title)
+  await expect(results(page).locator('[aria-haspopup="menu"]')).toHaveCount(0)
   await expect(statusFilter(page, "All")).toHaveAttribute("aria-pressed", "true")
   const searchbox = page.getByRole("searchbox", { name: "Search by title or ID", exact: true })
   await searchbox.fill("  GARDEN  ")
@@ -173,18 +187,7 @@ test("searches title and ID, filters on the server, and refreshes only the curre
 test("announces loading, no scenes, no matches, and read failure", async ({ page }) => {
   const items: ThreeSceneAdminRow[] = []
   const state = await fixture(page, items)
-  let release = () => {}
-  const gate = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  await page.route(
-    "**/api/three-scenes",
-    async (route) => {
-      await gate
-      await route.fallback()
-    },
-    { times: 1 },
-  )
+  const release = await pauseNextRead(page)
   try {
     await navigate(page, "3D scenes")
     await expect(
@@ -248,28 +251,40 @@ test("opens and copies a public link, confirms visibility changes, and restores 
   ).toBeVisible()
 
   const hide = visibility(page, "Unpublish A house?")
-  await chooseAction(page, house.title, "Unpublish")
+  const unpublish = action(page, "Unpublish")
+  await page.keyboard.press("Tab")
+  await expect(unpublish).toBeFocused()
+  await page.keyboard.press("Enter")
   await expect(hide).toContainText("People with this URL will no longer be able to open the scene.")
   await expect(hide.getByRole("button", { name: "Cancel", exact: true })).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(hide).toHaveCount(0)
-  await expect(more(page, house.title)).toBeFocused()
+  await expect(unpublish).toBeFocused()
   expect(state.writes).toEqual([])
   await expect(open).toBeVisible()
 
-  await chooseAction(page, house.title, "Unpublish")
-  await hide.getByRole("button", { name: "Unpublish", exact: true }).press("Enter")
+  await unpublish.press("Space")
+  const release = await pauseNextRead(page)
+  try {
+    await hide.getByRole("button", { name: "Unpublish", exact: true }).press("Enter")
+    await expect(unpublish).toBeFocused()
+    await expect(unpublish).toBeDisabled()
+    await page.keyboard.press("Enter")
+    await expect(hide).toHaveCount(0)
+  } finally {
+    release()
+  }
   await expect(
     results(page).getByRole("status").filter({ hasText: "Unpublished A house." }),
   ).toBeVisible()
   await expect(results(page).getByRole("cell", { name: "Unpublished", exact: true })).toBeVisible()
   await expect(open).toHaveCount(0)
   await expect(copy).toHaveCount(0)
-  await expect(more(page, house.title)).toBeFocused()
+  await expect(action(page, "Publish")).toBeFocused()
 
   await statusFilter(page, "Unpublished").click()
   const restore = visibility(page, "Restore publication of A house?")
-  await chooseAction(page, house.title, "Restore publication")
+  await action(page, "Publish").press("Enter")
   await expect(restore).toContainText(
     "Anyone with the existing URL will be able to view the scene again.",
   )
@@ -294,14 +309,14 @@ test("rejects stale visibility changes without retrying the PUT", async ({ page 
   await expect(titles(page)).toHaveAccessibleName(house.title)
   house.visibilityRevision++
   house.status = "unpublished"
-  await chooseAction(page, house.title, "Unpublish")
+  await action(page, "Unpublish").click()
   await visibility(page, "Unpublish A house?")
     .getByRole("button", { name: "Unpublish", exact: true })
     .click()
   await expect(
     results(page).getByRole("alert").filter({ hasText: "visibility has changed" }),
   ).toBeVisible()
-  await expect(more(page, house.title)).toBeFocused()
+  await expect(action(page, "Unpublish")).toBeFocused()
   expect(state.writes).toEqual([
     { id: house.id, input: { status: "unpublished", expectedVisibilityRevision: 1 } },
   ])
@@ -314,12 +329,13 @@ test("localizes navigation, list headers, action names, and dates without a new 
   page,
 }) => {
   const house = scene("a", "A house")
-  const state = await fixture(page, [house])
+  const hidden = scene("b", "Garden", "unpublished")
+  const state = await fixture(page, [house, hidden])
   await navigate(page, "3D scenes")
-  await expect(titles(page)).toHaveAccessibleName(house.title)
+  await expect(titles(page)).toHaveText([hidden.title + hidden.id, house.title + house.id])
   const url = page.url()
   const language = page.locator(".language-selector select")
-  for (const [locale, heading, listHeading, search, status, copy] of [
+  for (const [locale, heading, listHeading, search, status, copy, unpublish, publish] of [
     [
       "ja",
       "3D シーン",
@@ -327,8 +343,19 @@ test("localizes navigation, list headers, action names, and dates without a new 
       "タイトルまたは ID で検索",
       "公開中",
       "リンクをコピー：A house",
+      "非公開にする",
+      "公開する",
     ],
-    ["zh-TW", "3D 場景", "場景清單", "按標題或 ID 搜尋", "已發布", "複製連結：「A house」"],
+    [
+      "zh-TW",
+      "3D 場景",
+      "場景清單",
+      "按標題或 ID 搜尋",
+      "已發布",
+      "複製連結：「A house」",
+      "取消發布",
+      "發布",
+    ],
     [
       "en",
       "3D scenes",
@@ -336,6 +363,8 @@ test("localizes navigation, list headers, action names, and dates without a new 
       "Search by title or ID",
       "Published",
       "Copy link to A house",
+      "Unpublish",
+      "Publish",
     ],
   ] as const) {
     await language.selectOption(locale)
@@ -348,6 +377,8 @@ test("localizes navigation, list headers, action names, and dates without a new 
     const table = page.getByRole("table", { name: listHeading, exact: true })
     await expect(table.getByRole("cell", { name: status, exact: true })).toBeVisible()
     await expect(table.getByRole("button", { name: copy, exact: true })).toBeVisible()
+    await expect(table.getByRole("button", { name: unpublish, exact: true })).toHaveText(unpublish)
+    await expect(table.getByRole("button", { name: publish, exact: true })).toHaveText(publish)
     const dates = await page.evaluate(
       ({ locale, createdAt, updatedAt }) => {
         const format = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" })
@@ -355,7 +386,7 @@ test("localizes navigation, list headers, action names, and dates without a new 
       },
       { locale, createdAt: house.createdAt, updatedAt: house.updatedAt },
     )
-    await expect(table.locator("time")).toHaveText(dates)
+    await expect(table.locator("time")).toHaveText([...dates, ...dates])
     expect(page.url()).toBe(url)
   }
   expect(state.reads).toEqual([""])
@@ -392,14 +423,16 @@ for (const textSize of [16, 32]) {
       await expect(cell).toHaveAttribute("headers", `${rowId} ${await header.getAttribute("id")}`)
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    await chooseAction(page, house.title, "Unpublish")
+    const unpublish = action(page, "Unpublish")
+    await expect(unpublish).toHaveText("Unpublish")
+    await unpublish.press("Enter")
     const cancel = visibility(page, `Unpublish ${house.title}?`).getByRole("button", {
       name: "Cancel",
       exact: true,
     })
     await expect(cancel).toBeFocused()
     await cancel.press("Enter")
-    await expect(more(page, house.title)).toBeFocused()
+    await expect(unpublish).toBeFocused()
   })
 }
 
@@ -412,7 +445,7 @@ for (const operation of ["list", "visibility"] as const) {
     state.expired = true
     if (operation === "list") await refresh(page).click()
     else {
-      await chooseAction(page, house.title, "Unpublish")
+      await action(page, "Unpublish").press("Enter")
       await visibility(page, "Unpublish A house?")
         .getByRole("button", { name: "Unpublish", exact: true })
         .click()

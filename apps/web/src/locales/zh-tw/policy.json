@@ -1,6 +1,7 @@
 {
   "commands.scope": "所有聊天共用這些設定。可用狀態僅供預覽，實際使用仍須符合聊天與使用者的權限限制。",
   "commands.selected": "已選 {{selected}} / {{total}} 項",
+  "commands.statusCount": "{{status}}：{{count}} 項",
   "commands.pause": "暫停全部指令",
   "commands.pauseHelp": "保留目前的勾選，暫停 Telegram 指令，不變更 Pi 的工具權限。",
   "commands.resumeHelp": "指令已暫停。解除暫停後即可編輯或恢復已勾選的指令。",

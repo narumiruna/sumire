@@ -12,18 +12,34 @@ const groups = [
   ["access", ["allow", "admin"]],
 ] as const satisfies readonly [string, readonly CommandId[]][]
 
-function commandStatus(id: CommandId, policy: Policy, inventory: Inventory) {
+const statusTones = {
+  "commands.available": "success",
+  "commands.adminOnly": "neutral",
+  "commands.needsNative": "warning",
+  "commands.needsPermission": "warning",
+  "settings.disabled": "neutral",
+  "commands.paused": "warning",
+} as const
+type CommandStatus = keyof typeof statusTones
+
+function commandStatus(id: CommandId, policy: Policy, inventory: Inventory): CommandStatus {
   const { paused, enabled } = policy.slashCommands
-  if (paused) return <StatusLabel tone="warning">{t("commands.paused")}</StatusLabel>
-  if (!enabled.includes(id)) return <StatusLabel>{t("settings.disabled")}</StatusLabel>
+  if (paused) return "commands.paused"
+  if (!enabled.includes(id)) return "settings.disabled"
   if (id === "bash") {
     if (inventory.vmBackend !== "native" || !inventory.builtInTools?.includes("bash"))
-      return <StatusLabel tone="warning">{t("commands.needsNative")}</StatusLabel>
-    if (!policy.tools.includes("bash"))
-      return <StatusLabel tone="warning">{t("commands.needsPermission")}</StatusLabel>
+      return "commands.needsNative"
+    if (!policy.tools.includes("bash")) return "commands.needsPermission"
   }
-  if (id === "admin") return <StatusLabel>{t("commands.adminOnly")}</StatusLabel>
-  return <StatusLabel tone="success">{t("commands.available")}</StatusLabel>
+  return id === "admin" ? "commands.adminOnly" : "commands.available"
+}
+
+function statusBadge(status: CommandStatus, count?: number) {
+  return (
+    <StatusLabel key={status} tone={statusTones[status]}>
+      {count === undefined ? t(status) : t("commands.statusCount", { status: t(status), count })}
+    </StatusLabel>
+  )
 }
 
 export function SlashCommands({
@@ -36,6 +52,11 @@ export function SlashCommands({
   onChange(value: Policy["slashCommands"]): void
 }) {
   const { paused, enabled } = policy.slashCommands
+  const totals = new Map<CommandStatus, number>([["commands.available", 0]])
+  for (const id of commandIds) {
+    const status = commandStatus(id, policy, inventory)
+    totals.set(status, (totals.get(status) ?? 0) + 1)
+  }
   const count = (ids: readonly CommandId[]) =>
     t("commands.selected", {
       selected: ids.filter((id) => enabled.includes(id)).length,
@@ -44,11 +65,10 @@ export function SlashCommands({
 
   return (
     <Flex direction="column" gap="4" className="slash-commands">
-      <Flex justify="between" align="center" gap="2" wrap="wrap">
-        <Prose>{t("commands.scope")}</Prose>
-        <Text weight="medium" role="status">
-          {count(commandIds)}
-        </Text>
+      <Prose>{t("commands.scope")}</Prose>
+      <Flex align="center" gap="2" wrap="wrap" role="status">
+        <Text weight="medium">{count(commandIds)}</Text>
+        {Array.from(totals, ([status, total]) => statusBadge(status, total))}
       </Flex>
       <Panel className="command-pause" data-paused={paused}>
         <div>
@@ -86,7 +106,9 @@ export function SlashCommands({
                   /{id}
                 </Code>
                 <Prose id={`command-purpose-${id}`}>{t(`commands.purpose.${id}`)}</Prose>
-                <span id={`command-status-${id}`}>{commandStatus(id, policy, inventory)}</span>
+                <span id={`command-status-${id}`}>
+                  {statusBadge(commandStatus(id, policy, inventory))}
+                </span>
                 <Switch
                   id={`command-${id}`}
                   size="3"

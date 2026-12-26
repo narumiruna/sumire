@@ -356,6 +356,25 @@ export function DurableHistory({
     </>
   )
 
+  const pagingDisabled = !data || Boolean(error) || denied || ownerUnavailable
+  const renderPager = (label: string) => (
+    <Flex asChild gap="2" wrap="wrap" align="center" className="durable-history-pages">
+      <nav aria-label={label}>
+        <Button variant="soft" disabled={page === 1 || pagingDisabled} onClick={onPrevious}>
+          {t("record.newerRecords")}
+        </Button>
+        <Button
+          variant="soft"
+          disabled={pagingDisabled || data?.state !== "loaded" || !data.nextCursor}
+          onClick={onNext}
+        >
+          {t("record.olderRecords")}
+        </Button>
+        <Text size="2">{t(page === 1 ? "record.latestPage" : "record.olderPage", { page })}</Text>
+      </nav>
+    </Flex>
+  )
+
   return (
     <section
       aria-label={t("record.conversationHistory")}
@@ -413,9 +432,18 @@ export function DurableHistory({
             <option value="other">{t("record.systemInternal")}</option>
           </select>
         </label>
-        <Text as="p" size="1" role="status" className="durable-match-count">
-          {t("record.matchesCount", { count, loaded: entries.length })}
-        </Text>
+        <Flex
+          className="durable-history-summary"
+          gap="2"
+          wrap="wrap"
+          align="center"
+          justify="between"
+        >
+          <Text as="p" size="1" role="status" className="durable-match-count">
+            {t("record.matchesCount", { count, loaded: entries.length })}
+          </Text>
+          {renderPager(t("record.pagesAbove"))}
+        </Flex>
       </div>
       <div className="durable-history-layout">
         <section
@@ -572,31 +600,7 @@ export function DurableHistory({
               {t("record.historyTruncated")}
             </Text>
           )}
-          <Flex gap="3" wrap="wrap" align="center" className="durable-history-pages">
-            <Button
-              variant="soft"
-              disabled={page === 1 || !data || Boolean(error) || denied || ownerUnavailable}
-              onClick={onPrevious}
-            >
-              {t("record.newerRecords")}
-            </Button>
-            <Button
-              variant="soft"
-              disabled={
-                data?.state !== "loaded" ||
-                !data.nextCursor ||
-                Boolean(error) ||
-                denied ||
-                ownerUnavailable
-              }
-              onClick={onNext}
-            >
-              {t("record.olderRecords")}
-            </Button>
-            <Text size="2">
-              {t(page === 1 ? "record.latestPage" : "record.olderPage", { page })}
-            </Text>
-          </Flex>
+          {renderPager(t("record.pagesBelow"))}
           {data && (
             <Text as="p" size="1" className="durable-read-time">
               {t("record.historyReadTime", { time: formatReadTime(data.readAt) })}

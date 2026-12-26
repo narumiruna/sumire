@@ -12,14 +12,15 @@ See [interface language selection](../webui.md#interface-language).
 - Use the shared off-white and forest-green palette. Retain native permission
   checkbox semantics and role-specific conversation colors.
 - All pages share a compact mobile header with the menu, brand, and account
-  controls. Desktop keeps the navigation sidebar. At narrow widths, the Sections
+  controls. Desktop shows sidebar labels unless the administrator saved a compact layout. At narrow widths, the Sections
   menu contains the language selector. Form controls and primary actions retain
   their touch targets.
-- Applied revision metadata is collapsed below the editor. Unsaved edits still
-  use the fixed changes bar. Failed, waiting, busy, and uncertain outcomes remain
+- Applied revision metadata is collapsed below the editor. Policy drafts use the
+  fixed changes bar. Secret and variable draft actions stay in their form. Failed, waiting, busy, and uncertain outcomes remain
   visible.
 - The provider directory has its own search and local credential status filters.
-  Catalog search in Add provider remains separate. The interface never displays
+  Show matching catalog entries separately from managed results. **Add provider**
+  still searches the full catalog. The interface never displays
   credentials or treats local configuration as proof of a successful remote test.
 - Explain that changes to the model, thinking level, tools, skills, and server
   permissions affect every approved, unpaused Telegram chat. Show the saved
@@ -41,7 +42,8 @@ the scroll position if the source set did not change.
 Keep the shared scope, search and status controls visible while scrolling.
 Use one checkbox styled as a switch per permission. Show the exact inventory
 name, permission status and any pending edit. Source selection and group
-expansion must not change the policy. In the shared review, list the effects
+expansion must not change the policy. Preview group additions before staging
+permissions. In the shared review, list the effects
 of each changed MCP gate separately from the edits that will be saved.
 Only use successful discovery results from the current applied revision.
 Distinguish unavailable inventory from a known empty result. Do not run a

@@ -94,6 +94,11 @@ test("navigation rail and reading width controls are reversible without data wri
   await page.setViewportSize({ width: 1440, height: 1050 })
   const state = await durableFixture(page, "/?section=Durable&chat=42", { historyMode: "reading" })
   const sidebar = page.locator(".sidebar")
+  await expect(sidebar).toHaveAttribute("data-collapsed", "false")
+  await expect(sidebar.getByText("Issues", { exact: true })).toBeVisible()
+  await expect(sidebar.getByText("3D scenes", { exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "Collapse navigation" }).click()
+  await page.reload()
   await expect(sidebar).toHaveAttribute("data-collapsed", "true")
   expect((await sidebar.boundingBox())?.width).toBe(76)
   await page.getByRole("button", { name: "Expand navigation", exact: true }).click()
@@ -118,6 +123,7 @@ test("compact navigation retains localized links and the native language selecto
   page,
 }) => {
   await adminDesignFixture(page, "reading")
+  await page.getByRole("button", { name: "Collapse navigation" }).click()
   await page.getByLabel("Language", { exact: true }).selectOption("zh-TW")
   await expect(page.getByRole("link", { name: "對話紀錄", exact: true })).toBeVisible()
   await page.getByRole("button", { name: "展開導覽", exact: true }).click()
@@ -135,6 +141,8 @@ test("pending save controls follow the rail width and keep review explicit", asy
   await page.getByRole("checkbox", { name: "Allow tool read", exact: true }).uncheck()
   const bar = page.locator(".changes-bar")
   await expect(bar).toBeVisible()
+  expect((await bar.boundingBox())?.x).toBe(244)
+  await page.getByRole("button", { name: "Collapse navigation" }).click()
   expect((await bar.boundingBox())?.x).toBe(76)
   await page.getByRole("button", { name: "Expand navigation", exact: true }).click()
   expect((await bar.boundingBox())?.x).toBe(244)

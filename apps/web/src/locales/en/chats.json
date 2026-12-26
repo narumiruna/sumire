@@ -71,6 +71,5 @@
   "access.resumeId": "Resume ID {{id}}",
   "access.undo": "Undo",
   "access.undoId": "Undo changes for ID {{id}}",
-  "access.scrollHint": "Scroll sideways for access status and actions.",
   "access.empty": "No approved chats. Add a Telegram ID to get started."
 }

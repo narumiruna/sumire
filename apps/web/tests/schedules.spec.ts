@@ -95,6 +95,11 @@ for (const width of [320, 390, 1440]) {
     await page.getByLabel("Target chat", { exact: true }).selectOption("-100")
     await page.getByLabel("First execution", { exact: true }).fill("2026-11-21T09:30")
     await page.getByLabel("Repeat", { exact: true }).selectOption("once")
+    await expect(page.locator(".schedule-preview")).toContainText("Scheduled run → -100")
+    await expect(page.locator(".schedule-preview time")).toHaveAttribute(
+      "datetime",
+      new Date(future).toISOString(),
+    )
     await expect(page.locator(".schedule-preview")).toContainText("GMT+8")
     await expect(page.locator("#schedule-time-help")).toContainText("Asia/Taipei")
     await page.screenshot({
@@ -131,6 +136,37 @@ for (const width of [320, 390, 1440]) {
     expect(errors).toEqual([])
   })
 }
+
+test("previews the first three runs and updates the destination without creating a task", async ({
+  page,
+}) => {
+  const state = await fixture(page)
+  await page.getByRole("button", { name: "Add task", exact: true }).click()
+  const destination = page.getByLabel("Target chat", { exact: true })
+  await destination.selectOption("42")
+  await page.getByLabel("First execution", { exact: true }).fill("2026-11-21T09:30")
+  const repeat = page.getByLabel("Repeat", { exact: true })
+  const preview = page.locator(".schedule-preview")
+  const times = preview.locator("time")
+  await repeat.selectOption("1440")
+  await expect(preview).toContainText("First 3 runs → Fixture chat · 42")
+  await expect(preview).toHaveAccessibleDescription(/Asia\/Taipei/)
+  await expect(times).toHaveText([
+    /Nov 21.*09:30.*GMT\+8/,
+    /Nov 22.*09:30.*GMT\+8/,
+    /Nov 23.*09:30.*GMT\+8/,
+  ])
+  await destination.selectOption("-100")
+  await repeat.selectOption("10080")
+  await expect(preview).toContainText("First 3 runs → -100")
+  await expect(times).toHaveText([/Nov 21/, /Nov 28/, /Dec 5/])
+  await expect(times.nth(1)).toHaveAttribute("datetime", "2026-11-28T01:30:00.000Z")
+  await repeat.selectOption("once")
+  await expect(preview).toContainText("Scheduled run → -100")
+  await expect(times).toHaveCount(1)
+  await expect(times).toHaveAttribute("datetime", new Date(future).toISOString())
+  expect(state.writes).toEqual([])
+})
 
 test("keeps execution details collapsed and available by keyboard", async ({ page }) => {
   const state = await fixture(page)
@@ -265,9 +301,9 @@ test("requires confirmation for overdue resumption and cannot resume an uncertai
   await expect(page.getByRole("heading", { name: "No tasks with this status" })).toBeVisible()
 })
 
-for (const [locale, heading, add] of [
-  ["zh-TW", "排程管理", "新增任務"],
-  ["ja", "スケジュール", "タスクを追加"],
+for (const [locale, heading, add, preview] of [
+  ["zh-TW", "排程管理", "新增任務", "前 3 次執行時間"],
+  ["ja", "スケジュール", "タスクを追加", "最初の 3 回の実行予定"],
 ] as const) {
   test(`localizes the schedule page in ${locale}`, async ({ page }, info) => {
     await page.setViewportSize({ width: 390, height: 844 })
@@ -277,6 +313,9 @@ for (const [locale, heading, add] of [
     await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible()
     await page.getByRole("button", { name: add, exact: true }).click()
     await expect(page.locator("#schedule-task-input")).toBeVisible()
+    await page.locator("#schedule-repeat").selectOption("60")
+    await expect(page.locator(".schedule-preview")).toContainText(preview)
+    await expect(page.locator(".schedule-preview time")).toHaveCount(3)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({
       animations: "disabled",
@@ -359,10 +398,15 @@ for (const width of [900, 1440]) {
       expect(rail).not.toBeNull()
       expect(feedback?.x).toBeGreaterThanOrEqual((rail?.width ?? 0) + 8)
     }
+    const collapse = page.getByRole("button", { name: "Collapse navigation", exact: true })
+    const expand = page.getByRole("button", { name: "Expand navigation", exact: true })
+    await expect(collapse).toHaveAttribute("aria-expanded", "true")
     await clearOfRail()
-    await page.getByRole("button", { name: "Expand navigation", exact: true }).click()
+    await collapse.click()
+    await expect(expand).toHaveAttribute("aria-expanded", "false")
     await clearOfRail()
-    await page.getByRole("button", { name: "Collapse navigation", exact: true }).click()
+    await expand.click()
+    await expect(collapse).toHaveAttribute("aria-expanded", "true")
     await navigate(page, "Audit")
     await navigate(page, "Schedule")
     await expect(page.getByRole("heading", { name: "Schedule", exact: true })).toBeVisible()

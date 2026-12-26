@@ -537,6 +537,30 @@ test("unauthorized visitor sees only passkey sign-in", async ({ page }) => {
     page.getByRole("button", { name: "Review and save changes", exact: true }),
   ).toHaveCount(0)
 })
+
+test("denied registration offers recovery, not another attempt with the stale setup link", async ({
+  page,
+}) => {
+  await setup(page, { signedIn: false })
+  let attempts = 0
+  await page.route("**/auth/passkey/register/options", (route) => {
+    attempts++
+    return route.fulfill({ status: 403, json: { error: "Registration denied" } })
+  })
+  await page.goto("/#setup=" + "x".repeat(43))
+  const register = page.getByRole("button", { name: "Register passkey" })
+  await register.click()
+  await expect(page.getByRole("alert")).toContainText("five minutes")
+  await expect(page.getByText("/admin", { exact: true })).toBeVisible()
+  await expect(register).toHaveCount(0)
+  await page.evaluate(() => {
+    window.location.hash = "setup=" + "y".repeat(43)
+  })
+  await expect(register).toBeVisible()
+  await expect(page.getByRole("alert")).toHaveCount(0)
+  expect(attempts).toBe(1)
+})
+
 test("registers and signs in with a browser passkey without Telegram Web Login", async ({
   page,
   context,
@@ -1506,8 +1530,11 @@ test("edits MCP fields without exposing secrets and preserves omitted replacemen
   )
   await page.reload()
   await navigate(page, "MCP connections")
-  await expect(page.getByText("Connection test:", { exact: false })).toContainText("Unknown")
   await closeConnectionEditor(page)
+  const row = page.getByRole("region", { name: "existing connection", exact: true })
+  await expect(
+    row.getByText("Connection test", { exact: true }).locator("..").locator("dd .status-label"),
+  ).toHaveText("Unknown")
   await page.getByRole("button", { name: "Edit fields for existing", exact: true }).click()
   await expect(page.getByLabel("Server configuration JSON")).toHaveValue("{}")
   await page.getByText("Secrets (optional)", { exact: true }).click()

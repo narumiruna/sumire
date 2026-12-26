@@ -54,15 +54,17 @@ export function TelegramTransport({ csrf, onExpired }: { csrf: string; onExpired
             setBusy("loading")
           }
         }
-        next ??= verified(await request(path, undefined, undefined, "GET", signal))
+        const current = next ?? verified(await request(path, undefined, undefined, "GET", signal))
         if (signal.aborted) return
-        setStatus(next)
-        setDraft(undefined)
+        setStatus(current)
+        // An explicit reload updates the baseline, not an unapplied choice.
+        setDraft((mode) => (change || mode === current.mode ? undefined : mode))
       } catch (failure) {
         if (signal.aborted) return
         if (failure instanceof ApiError && failure.status === 401) onExpired()
         else {
           setStatus(undefined)
+          if (change) setDraft(undefined)
           setError("telegram.loadFailed")
         }
       } finally {
@@ -111,6 +113,11 @@ export function TelegramTransport({ csrf, onExpired }: { csrf: string; onExpired
                   active: status.active ? t(`telegram.${status.active}`) : t("telegram.inactive"),
                 })}
               </Text>
+              {draft && (
+                <Text as="p" weight="medium" color="orange">
+                  {t("telegram.pending", { mode: t(`telegram.${draft}`) })}
+                </Text>
+              )}
               {status.switching && <Text as="p">{t("telegram.switching")}</Text>}
             </>
           ) : null}
@@ -129,7 +136,7 @@ export function TelegramTransport({ csrf, onExpired }: { csrf: string; onExpired
                   aria-describedby={`telegram-${mode}-help`}
                   disabled={mode === "webhook" && status.webhookUrl === null}
                   checked={selected === mode}
-                  onChange={() => setDraft(mode)}
+                  onChange={() => setDraft(mode === status.mode ? undefined : mode)}
                 />
                 <span>
                   <Text weight="medium" id={`telegram-${mode}-label`}>

@@ -37,6 +37,7 @@ import {
   loginUrl,
   providerReferences,
   providerSelection,
+  searchProviders,
   withProviderModel,
 } from "./provider-policy.js"
 import { SectionActive, SectionSelect as Select } from "./sections.js"
@@ -291,12 +292,18 @@ export function Providers({
   const blocked = busy || dirty || Boolean(oauth)
   const ref = provider && model ? `${provider}/${model}` : ""
   const providers = configuredProviders(snapshot.policy, inventory, savedPolicy)
-  const visibleProviders = providers.filter(
+  const visibleProviders = searchProviders(providers, directoryQuery).filter(
     (item) =>
-      `${item.name} ${item.id}`.toLowerCase().includes(directoryQuery.trim().toLowerCase()) &&
-      (providerFilter === "all" ||
-        (providerFilter === "configured" ? item.configured === true : item.configured !== true)),
+      providerFilter === "all" ||
+      (providerFilter === "configured" ? item.configured === true : item.configured !== true),
   )
+  const catalog =
+    view === "add"
+      ? searchProviders(inventory.providers, providerQuery)
+      : view === "list" && directoryQuery.trim()
+        ? searchProviders(inventory.providers, directoryQuery, providers)
+        : []
+  const resultCount = visibleProviders.length + catalog.length
   const references = providerReferences(savedPolicy, provider)
   const supported = selectedModel && supportedThinking(selectedModel.thinking).length > 0
   const allowed = snapshot.policy.models.includes(ref)
@@ -491,9 +498,9 @@ export function Providers({
         </SectionActive.Provider>
         {view === "list" && (
           <section aria-label={t("provider.configuredList")} className="settings-stack">
-            <Text as="p" color="gray">
-              {t(providers.length === 1 ? "provider.countOne" : "provider.count", {
-                count: providers.length,
+            <Text as="p" color="gray" role="status">
+              {t(resultCount === 1 ? "provider.countOne" : "provider.count", {
+                count: resultCount,
               })}
             </Text>
             <div className="provider-directory-toolbar">
@@ -529,9 +536,19 @@ export function Providers({
                 </button>
               ))}
             </fieldset>
-            {!providers.length && <Prose className="empty-state">{t("provider.none")}</Prose>}
-            {providers.length > 0 && !visibleProviders.length && (
-              <Prose className="empty-state">{t("provider.noFiltered")}</Prose>
+            {!resultCount && (
+              <Prose className="empty-state">
+                {t(
+                  providers.length || directoryQuery.trim()
+                    ? "provider.noFiltered"
+                    : "provider.none",
+                )}
+              </Prose>
+            )}
+            {visibleProviders.length > 0 && catalog.length > 0 && (
+              <Heading as="h2" size="4">
+                {t("provider.managed")}
+              </Heading>
             )}
             <div className="data-list provider-directory">
               {visibleProviders.map((item) => (
@@ -590,50 +607,48 @@ export function Providers({
             </div>
           </section>
         )}
-        {view === "add" && (
-          <section aria-label={t("provider.add")} className="settings-stack">
-            <Button
-              variant="ghost"
-              disabled={busy || Boolean(oauth)}
-              onClick={() => setView("list")}
-            >
-              {t("provider.back")}
-            </Button>
-            <Heading as="h2" size="4">
-              {t("provider.add")}
+        {(view === "add" || catalog.length > 0) && (
+          <section aria-labelledby="provider-catalog-heading" className="settings-stack">
+            {view === "add" && (
+              <Button
+                variant="ghost"
+                disabled={busy || Boolean(oauth)}
+                onClick={() => setView("list")}
+              >
+                {t("provider.back")}
+              </Button>
+            )}
+            <Heading as="h2" size="4" id="provider-catalog-heading">
+              {t(view === "add" ? "provider.add" : "provider.availableToAdd")}
             </Heading>
             <Prose>{t("provider.setupHelp")}</Prose>
-            <TextField.Root
-              aria-label={t("provider.search")}
-              value={providerQuery}
-              onChange={(event) => setProviderQuery(event.target.value)}
-            />
+            {view === "add" && (
+              <TextField.Root
+                aria-label={t("provider.search")}
+                value={providerQuery}
+                onChange={(event) => setProviderQuery(event.target.value)}
+              />
+            )}
             <div id="provider-choice" className="data-list" tabIndex={-1}>
-              {inventory.providers
-                .filter((item) =>
-                  `${item.id} ${item.name}`.toLowerCase().includes(providerQuery.toLowerCase()),
-                )
-                .map((item) => (
-                  <div className="data-row" key={item.id}>
-                    <Flex direction="column" gap="2">
-                      <strong>{item.name}</strong>
-                      <Code>{item.id}</Code>
-                    </Flex>
-                    <Button
-                      variant="outline"
-                      disabled={busy || Boolean(oauth)}
-                      aria-label={t("provider.setupNamed", { id: item.id })}
-                      onClick={() => openProvider(item.id)}
-                    >
-                      {t("provider.setup")}
-                    </Button>
-                  </div>
-                ))}
+              {catalog.map((item) => (
+                <div className="data-row" key={item.id}>
+                  <Flex direction="column" gap="2">
+                    <strong>{item.name}</strong>
+                    <Code>{item.id}</Code>
+                  </Flex>
+                  <Button
+                    variant="outline"
+                    disabled={busy || Boolean(oauth)}
+                    aria-label={t("provider.setupNamed", { id: item.id })}
+                    onClick={() => openProvider(item.id)}
+                  >
+                    {t("provider.setup")}
+                  </Button>
+                </div>
+              ))}
             </div>
-            {!inventory.providers.some((item) =>
-              `${item.id} ${item.name}`.toLowerCase().includes(providerQuery.toLowerCase()),
-            ) && <Prose>{t("provider.noMatches")}</Prose>}
-            {onCustomEndpoint && (
+            {!catalog.length && <Prose>{t("provider.noMatches")}</Prose>}
+            {view === "add" && onCustomEndpoint && (
               <Button
                 variant="outline"
                 onClick={() => {

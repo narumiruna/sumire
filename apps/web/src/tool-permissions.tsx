@@ -18,10 +18,10 @@ import {
   Text,
   TextField,
 } from "@radix-ui/themes"
-import { type ReactNode, useEffect, useId, useRef, useState } from "react"
+import { type ReactNode, useContext, useEffect, useId, useRef, useState } from "react"
 import type { Inventory, Policy } from "./api.js"
 import { type MessageKey, t } from "./i18n.js"
-import { SectionSelect as Select } from "./sections.js"
+import { SectionActive, SectionSelect as Select } from "./sections.js"
 import { countText } from "./status-text.js"
 import { Panel, Prose, StatusLabel } from "./surfaces.js"
 
@@ -161,13 +161,15 @@ export function mcpPermissionGroups(names: string[], inventory: Inventory): Perm
 }
 
 export function groupPermissionActions(policy: Policy, rows: PermissionRow[]) {
+  const additions = rows.filter(({ key, name }) => !policy[key].includes(name))
   return {
-    canSelect: rows.some(({ key, name }) => !policy[key].includes(name)),
-    canClear: rows.some(({ key, name }) => policy[key].includes(name)),
+    additions,
+    canSelect: additions.length > 0,
+    canClear: additions.length < rows.length,
     change(checked: boolean): Policy {
       const tools = new Set(policy.tools)
       const servers = new Set(policy.servers)
-      for (const { key, name } of rows) {
+      for (const { key, name } of checked ? additions : rows) {
         const names = key === "tools" ? tools : servers
         if (checked) names.add(name)
         else names.delete(name)
@@ -312,6 +314,17 @@ function PermissionGroup({
   const id = useId()
   const actions = groupPermissionActions(policy, group.rows)
   const count = countText(toolCount(group), "tool")
+  const active = useContext(SectionActive)
+  const toggle = useRef<HTMLButtonElement>(null)
+  const allow = useRef<HTMLButtonElement>(null)
+  const previewTitle = useRef<HTMLHeadingElement>(null)
+  // A change to the draft invalidates the set of names being reviewed.
+  const [reviewing, setReviewing] = useState<Policy>()
+  const preview = reviewing === policy && active && expanded && !!onToggle
+  useEffect(() => {
+    if (preview) previewTitle.current?.focus()
+    else setReviewing(undefined)
+  }, [preview])
   return (
     <section className="permission-group" aria-label={group.label}>
       <div className="permission-group-heading">
@@ -320,6 +333,7 @@ function PermissionGroup({
             <button
               type="button"
               className="permission-group-toggle"
+              ref={toggle}
               aria-expanded={expanded}
               aria-controls={id}
               onClick={onToggle}
@@ -356,8 +370,11 @@ function PermissionGroup({
           >
             <button
               type="button"
+              ref={allow}
               disabled={!actions.canSelect}
-              onClick={() => onChange(actions.change(true))}
+              aria-expanded={preview}
+              aria-controls={preview ? `${id}-preview` : undefined}
+              onClick={() => setReviewing(preview ? undefined : policy)}
             >
               {t("permissions.groupAllow")}
             </button>
@@ -372,6 +389,52 @@ function PermissionGroup({
         )}
       </div>
       <div id={id} hidden={!expanded}>
+        {preview && (
+          <fieldset id={`${id}-preview`} className="permission-group-preview">
+            <legend>
+              <Heading as="h5" size="2" tabIndex={-1} ref={previewTitle}>
+                {t("permissions.groupPreview", { count: actions.additions.length })}
+              </Heading>
+            </legend>
+            {(["servers", "tools"] as const).map((key) => {
+              const additions = actions.additions.filter((row) => row.key === key)
+              return (
+                additions.length > 0 && (
+                  <Flex key={key} gap="2" align="baseline" wrap="wrap">
+                    <strong>
+                      {t(key === "tools" ? "permissions.tools" : "permissions.servers")}
+                    </strong>
+                    {additions.map(({ name }) => (
+                      <Code key={name}>{name}</Code>
+                    ))}
+                  </Flex>
+                )
+              )
+            })}
+            <Flex gap="2" wrap="wrap" mt="3">
+              <Button
+                type="button"
+                onClick={() => {
+                  setReviewing(undefined)
+                  toggle.current?.focus()
+                  onChange(actions.change(true))
+                }}
+              >
+                {t("permissions.stageGroup")}
+              </Button>
+              <Button
+                type="button"
+                variant="soft"
+                onClick={() => {
+                  setReviewing(undefined)
+                  allow.current?.focus()
+                }}
+              >
+                {t("settings.cancel")}
+              </Button>
+            </Flex>
+          </fieldset>
+        )}
         <ul className="permission-list">{children}</ul>
       </div>
     </section>
