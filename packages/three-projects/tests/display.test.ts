@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { request } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { defaultTreeAdapter, parse } from "parse5"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { digest, makeManifest, writeArtifact, writeState } from "../src/artifacts.js"
 import { createThreeProjectDisplay } from "../src/display.js"
@@ -177,20 +178,39 @@ describe("Three.js public display", () => {
     expect((await visit(host, "/download")).status).toBe(404)
   })
 
-  it("preserves the doctype and UTF-8 markup around the download metadata", async () => {
-    const dir = join(publicPath, first, "revisions", "1")
-    const prologue = "\uFEFF<!DOCTYPE html>"
-    const html = '<html lang="zh-Hant" data-label="a > b"><head><title>作品</title></head></html>'
-    const artifact = [{ path: "index.html", bytes: Buffer.from(prologue + html) }]
-    const manifest = makeManifest(artifact)
-    mkdirSync(dirname(dir), { recursive: true })
-    writeArtifact(dir, manifest, artifact)
-    select(first, 1, digest(manifest))
-    const saved = await visit(hostFor(first), "/download")
-    expect(saved.body.toString().startsWith(`${prologue}<meta charset="utf-8">`)).toBe(true)
-    expect(saved.body.toString().endsWith(html)).toBe(true)
-    expect(saved.headers["content-length"]).toBe(String(saved.body.length))
-  })
+  it.each(['<html lang="zh-Hant"><head data-label="作品 > demo">', '<html lang="zh-Hant">', ""])(
+    "preserves standards mode and the original head: %s",
+    async (opening) => {
+      const dir = join(publicPath, first, "revisions", "1")
+      const prologue = `\uFEFF<!-- 作品 <head> -->\r\n<!DOCTYPE html>${opening}`
+      const html = '<title>作品</title><script type="module" src="./app.js"></script>'
+      const artifact = [{ path: "index.html", bytes: Buffer.from(prologue + html) }]
+      const manifest = makeManifest(artifact)
+      mkdirSync(dirname(dir), { recursive: true })
+      writeArtifact(dir, manifest, artifact)
+      select(first, 1, digest(manifest))
+      const saved = await visit(hostFor(first), "/download")
+      expect(saved.body.toString().startsWith(`${prologue}<meta charset="utf-8">`)).toBe(true)
+      expect(saved.body.toString().endsWith(html)).toBe(true)
+      const document = parse(saved.body.toString().slice(1))
+      expect(document.mode).toBe("no-quirks")
+      const root = document.childNodes.find(defaultTreeAdapter.isElementNode)
+      const head = root?.childNodes.find(defaultTreeAdapter.isElementNode)
+      expect(head?.tagName).toBe("head")
+      if (opening.includes("data-label")) {
+        expect(head?.attrs).toContainEqual({ name: "data-label", value: "作品 > demo" })
+      }
+      expect(head?.childNodes.map((node) => node.nodeName)).toEqual([
+        "meta",
+        "meta",
+        "meta",
+        "base",
+        "title",
+        "script",
+      ])
+      expect(saved.headers["content-length"]).toBe(String(saved.body.length))
+    },
+  )
 
   it("allows only the canvas origin to frame the current, verified project entry", async () => {
     const host = hostFor(first)

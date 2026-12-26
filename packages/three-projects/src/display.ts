@@ -1,6 +1,7 @@
 import { lstatSync } from "node:fs"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { dirname, join } from "node:path"
+import { defaultTreeAdapter, parse } from "parse5"
 import {
   artifactType,
   assertDirectory,
@@ -10,30 +11,13 @@ import {
   readState,
 } from "./artifacts.js"
 import { validateThreeProjectBaseDomain } from "./domain.js"
+import { canvasPolicy, projectDirectives } from "./project-policy.js"
 import { threeProjectIdPattern, threeProjectLimits } from "./types.js"
-
-function projectDirectives(root: string, base = "'none'") {
-  return [
-    "default-src 'none'",
-    `script-src ${root}`,
-    `style-src ${root}`,
-    `img-src ${root} data: blob:`,
-    `font-src ${root}`,
-    `connect-src ${root} blob: data:`,
-    "worker-src 'none'",
-    "object-src 'none'",
-    `base-uri ${base}`,
-    "form-action 'none'",
-  ].join("; ")
-}
 
 const directives = projectDirectives("'self'")
 export const contentSecurityPolicy = `${directives}; frame-ancestors 'none'`
 
-// The project has an opaque origin even on direct navigation. Only this revision supplies code or data.
-export function canvasPolicy(root: string, ancestor: string) {
-  return `sandbox allow-scripts; ${projectDirectives(root)}; frame-ancestors ${ancestor}`
-}
+export { canvasPolicy }
 
 const headers = {
   "Cache-Control": "no-store",
@@ -95,12 +79,25 @@ function empty(response: ServerResponse, status: number, extra?: Record<string, 
   response.end()
 }
 
+// Parse only the prologue. An omitted head or html element has no source location.
+function metadataOffset(bytes: Buffer) {
+  const bom = bytes.toString("utf8", 0, 3) === "\uFEFF" ? 3 : 0
+  const prefix = bytes.toString("utf8", bom, 8192)
+  const document = parse(prefix, { sourceCodeLocationInfo: true })
+  const html = document.childNodes.find(defaultTreeAdapter.isElementNode)
+  const head = html?.childNodes.find(defaultTreeAdapter.isElementNode)
+  const offset =
+    head?.sourceCodeLocation?.startTag?.endOffset ??
+    html?.sourceCodeLocation?.startTag?.endOffset ??
+    document.childNodes.find(defaultTreeAdapter.isDocumentTypeNode)?.sourceCodeLocation
+      ?.endOffset ??
+    0
+  return bom + Buffer.byteLength(prefix.slice(0, offset))
+}
+
 // Keep relative module and asset URLs on the verified revision when opened from disk.
-// Inspect only the prologue and write slices to avoid copying a potentially large entry file.
 function downloadHtml(response: ServerResponse, bytes: Buffer, root: string, filename: string) {
-  // Place the policy before any project element, but preserve the BOM and standards mode.
-  const prologue = bytes.subarray(0, 1024).toString("utf8")
-  const offset = Buffer.byteLength(/^\s*(?:<!doctype\s+html\s*>)?/iu.exec(prologue)?.[0] ?? "")
+  const offset = metadataOffset(bytes)
   const meta = Buffer.from(
     `<meta charset="utf-8"><meta name="referrer" content="no-referrer">` +
       `<meta http-equiv="Content-Security-Policy" content="${projectDirectives(root, root)}">` +
