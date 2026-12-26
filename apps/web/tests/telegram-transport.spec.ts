@@ -29,13 +29,14 @@ test("Telegram switches only on Apply and keeps policy drafts and audit history 
   const requests = await adminFixture(page)
   const ui = controls(page)
   const writes: unknown[] = []
+  let current = polling
   let release = () => {}
   const gate = new Promise<void>((resolve) => {
     release = resolve
   })
   await page.route(path, async (route) => {
     const request = route.request()
-    if (request.method() === "GET") return route.fulfill({ json: polling })
+    if (request.method() === "GET") return route.fulfill({ json: current })
     expect(request.method()).toBe("PUT")
     expect(request.headers()["x-csrf-token"]).toBe("fixture")
     writes.push(request.postDataJSON())
@@ -54,7 +55,16 @@ test("Telegram switches only on Apply and keeps policy drafts and audit history 
   await expect(ui.webhook).toHaveAccessibleDescription(/publicly reachable: https:\/\/example.org/)
   await ui.polling.press("ArrowDown")
   await expect(ui.webhook).toBeChecked()
-  await expect(ui.status).toHaveText("Saved: Polling · Active: Polling")
+  await expect(
+    ui.status.getByText("Saved: Polling · Active: Polling", { exact: true }),
+  ).toBeVisible()
+  await expect(ui.status.getByText("Pending: Webhook", { exact: true })).toBeVisible()
+  current = { ...polling, active: null }
+  await ui.reload.click()
+  await expect(ui.status).toContainText("Saved: Polling · Active: Not running")
+  await expect(ui.status).toContainText("Pending: Webhook")
+  await expect(ui.webhook).toBeChecked()
+  await expect(ui.apply).toBeEnabled()
   expect(writes).toEqual([])
   await ui.apply.click()
   await expect(ui.status).toHaveText("Applying mode…")
@@ -85,6 +95,34 @@ test("Telegram switches only on Apply and keeps policy drafts and audit history 
   await navigate(page, "Chats")
   await expect(page.getByRole("button", { name: "Undo changes for ID 42" })).toBeVisible()
   expect(requests.every((request) => request.startsWith("GET "))).toBe(true)
+})
+
+test("reload follows remote changes once a pending choice is saved or reverted", async ({
+  page,
+}) => {
+  await adminFixture(page)
+  const ui = controls(page)
+  let current = polling
+  await page.route(path, (route) => {
+    expect(route.request().method()).toBe("GET")
+    return route.fulfill({ json: current })
+  })
+  await navigate(page, "Telegram")
+  await ui.webhook.check()
+  current = webhook
+  await ui.reload.click()
+  await expect(ui.status).toHaveText("Saved: Webhook · Active: Webhook")
+  await expect(ui.apply).toBeDisabled()
+  current = polling
+  await ui.reload.click()
+  await expect(ui.polling).toBeChecked()
+  await ui.webhook.check()
+  await ui.polling.check()
+  await expect(ui.status).toHaveText("Saved: Polling · Active: Polling")
+  current = webhook
+  await ui.reload.click()
+  await expect(ui.webhook).toBeChecked()
+  await expect(ui.apply).toBeDisabled()
 })
 
 test("an unavailable webhook never blocks a return to polling", async ({ page }) => {
@@ -173,9 +211,9 @@ test("retries a failed read and expires an unauthorized session", async ({ page 
   await expect(page.locator("body")).not.toContainText("sensitive error")
 })
 
-for (const [locale, label] of [
-  ["zh-TW", "套用模式"],
-  ["ja", "モードを適用"],
+for (const [locale, label, pending] of [
+  ["zh-TW", "套用模式", "尚未套用：Webhook"],
+  ["ja", "モードを適用", "未適用：Webhook"],
 ] as const) {
   test(`a long webhook URL wraps on a narrow screen in ${locale}`, async ({ page }) => {
     await adminFixture(page)
@@ -186,6 +224,7 @@ for (const [locale, label] of [
     await page.goto("/?section=Telegram")
     await expect(page.getByText(webhookUrl, { exact: true })).toBeVisible()
     await page.getByRole("radio", { name: "Webhook" }).check()
+    await expect(page.getByText(pending, { exact: true })).toBeVisible()
     const apply = page.getByRole("button", { name: label })
     await expect(apply).toBeEnabled()
     const launcher = await page.locator(".feedback-launcher").boundingBox()

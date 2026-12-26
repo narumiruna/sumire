@@ -19,7 +19,7 @@ const policy = {
 }
 
 for (const width of [1440, 851, 850, 390, 320]) {
-  test(`one scrollable table preserves full IDs and reachable actions at ${width}px`, async ({
+  test(`one table preserves full IDs and actions without horizontal scrolling at ${width}px`, async ({
     page,
   }, testInfo) => {
     await page.setViewportSize({ width, height: 800 })
@@ -42,20 +42,26 @@ for (const width of [1440, 851, 850, 390, 320]) {
     }))
     expect(bounds.height).toBeLessThan(800)
     expect(bounds.scrollHeight).toBeGreaterThan(bounds.height)
-    if (width <= 390) {
-      expect(bounds.scrollWidth).toBeGreaterThan(bounds.width)
-      await scroll.press("ArrowRight")
-      await expect.poll(() => scroll.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
-    }
+    expect(bounds.scrollWidth).toBeLessThanOrEqual(bounds.width)
+    await expect(table.getByRole("columnheader")).toHaveCount(4)
     for (const index of [0, 10, 19]) {
       const entry = table.locator("tbody tr").nth(index)
       const button = entry.getByRole("button").last()
       await button.scrollIntoViewIfNeeded()
       await expect(button).toBeInViewport({ ratio: 1 })
-      await expect(table.getByRole("columnheader").last()).toBeInViewport()
       const buttonBox = await button.boundingBox()
       const actionsBox = await entry.getByRole("cell").last().boundingBox()
-      if (!buttonBox || !actionsBox) throw new Error("Missing action geometry")
+      const name = await entry.getByRole("rowheader").boundingBox()
+      const status = await entry.getByText("Saved: Enabled", { exact: true }).boundingBox()
+      if (!buttonBox || !actionsBox || !name || !status) throw new Error("Missing row geometry")
+      if (width === 1440) {
+        await expect(table.getByRole("columnheader").last()).toBeInViewport()
+        expect(status.x).toBeGreaterThanOrEqual(name.x + name.width)
+        expect(actionsBox.x).toBeGreaterThanOrEqual(status.x + status.width)
+      } else {
+        expect(status.y).toBeGreaterThanOrEqual(name.y + name.height)
+        expect(actionsBox.y).toBeGreaterThanOrEqual(status.y + status.height)
+      }
       expect(buttonBox.width).toBeGreaterThanOrEqual(44)
       expect(buttonBox.height).toBeGreaterThanOrEqual(44)
       expect(buttonBox.x).toBeGreaterThanOrEqual(actionsBox.x)

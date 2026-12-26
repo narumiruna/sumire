@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test"
-import { navigate } from "./admin-fixture.js"
+import { adminFixture, basePolicy, navigate } from "./admin-fixture.js"
 import { policyRecoveryFixture } from "./policy-recovery-fixture.js"
 
 async function addAuthor(page: Page, username: string) {
@@ -13,6 +13,63 @@ async function save(page: Page) {
     .getByRole("button", { name: "Save changes", exact: true })
     .click()
 }
+
+test("links saved setup blockers to their editors without granting access", async ({ page }) => {
+  const requests = await adminFixture(page)
+  await page.route("**/api/github/connection", (route) =>
+    route.fulfill({
+      json: {
+        revision: 1,
+        applied: 1,
+        status: "applied",
+        secretStatus: "ready",
+        mode: "none",
+        reconnectRequired: false,
+      },
+    }),
+  )
+  await navigate(page, "GitHub mentions")
+  const list = page.getByRole("list", { name: "Known GitHub blockers" })
+  await expect(list.getByRole("button", { name: "Manage GH_TOKEN" })).toBeVisible()
+  await list.getByRole("button", { name: "Providers & models" }).click()
+  await expect(page.locator("#bot-model-settings")).toBeFocused()
+  await navigate(page, "GitHub mentions")
+  await list.getByRole("button", { name: "Manage GH_TOKEN" }).click()
+  await expect(page.getByRole("button", { name: "Add secret", exact: true })).toBeEnabled()
+  expect(requests.every((request) => request.startsWith("GET "))).toBe(true)
+})
+
+test("an application blocker opens the matching revision before and after refreshing settings", async ({
+  page,
+}) => {
+  const requests = await adminFixture(page)
+  const newer = { revision: 2, applied: 1, status: "failed" }
+  await page.route("**/api/github/connection", (route) =>
+    route.fulfill({
+      json: { ...newer, secretStatus: "ready", mode: "manual", reconnectRequired: false },
+    }),
+  )
+  await navigate(page, "GitHub mentions")
+  const blocker = page
+    .getByRole("listitem")
+    .filter({ hasText: "Settings were saved but application failed." })
+  await blocker.getByRole("button").click()
+  const latest = page.getByText("Application: saved revision 2; applied 1; failed.", {
+    exact: false,
+  })
+  await expect(latest).toBeFocused()
+  await expect(latest).toContainText("Refresh settings")
+  await expect(page.locator("#saved-settings-details")).not.toHaveAttribute("open", "")
+
+  await page.route("**/api/settings", (route) =>
+    route.fulfill({ json: { ...newer, policy: basePolicy } }),
+  )
+  await page.getByRole("button", { name: "Refresh settings", exact: true }).click()
+  await blocker.getByRole("button", { name: "Saved configuration" }).click()
+  await expect(page.locator("#application-status")).toBeFocused()
+  await expect(page.getByRole("button", { name: "Retry application" })).toBeEnabled()
+  expect(requests.every((request) => request.startsWith("GET "))).toBe(true)
+})
 
 test("legacy GitHub notifications links open the GitHub mention author allowlist", async ({
   page,

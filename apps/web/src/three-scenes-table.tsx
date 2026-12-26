@@ -1,6 +1,5 @@
 import type { ThreeSceneAdminRow } from "@narumitw/sumire-contracts/three-scenes"
-import { DotsHorizontalIcon } from "@radix-ui/react-icons"
-import { Badge, Button, DropdownMenu, Flex } from "@radix-ui/themes"
+import { Badge, Button, Flex } from "@radix-ui/themes"
 import { getLocale, type MessageKey, t } from "./i18n.js"
 
 export const sceneStatusLabels = {
@@ -19,14 +18,14 @@ const columns = [
 export function ThreeScenesTable({
   items,
   headingId,
-  menuId,
+  visibilityId,
   saving,
   onCopy,
   onConfirm,
 }: {
   items: ThreeSceneAdminRow[]
   headingId: string
-  menuId(sceneId: string): string
+  visibilityId(sceneId: string): string
   saving: boolean
   onCopy(scene: ThreeSceneAdminRow): void
   onConfirm(scene: ThreeSceneAdminRow): void
@@ -120,29 +119,23 @@ export function ThreeScenesTable({
                       </Button>
                     </>
                   )}
-                  <DropdownMenu.Root>
-                    <DropdownMenu.Trigger>
-                      <Button
-                        type="button"
-                        id={menuId(scene.id)}
-                        size="2"
-                        variant="ghost"
-                        aria-label={t("threeScenes.more", title)}
-                        title={t("threeScenes.more", title)}
-                      >
-                        <DotsHorizontalIcon aria-hidden />
-                      </Button>
-                    </DropdownMenu.Trigger>
-                    <DropdownMenu.Content align="end">
-                      <DropdownMenu.Item
-                        color={published ? "red" : undefined}
-                        disabled={saving}
-                        onSelect={() => onConfirm(scene)}
-                      >
-                        {t(published ? "threeScenes.unpublish" : "threeScenes.restore")}
-                      </DropdownMenu.Item>
-                    </DropdownMenu.Content>
-                  </DropdownMenu.Root>
+                  {/* Keep the dialog's focus target available while the page refreshes. */}
+                  <Button
+                    type="button"
+                    id={visibilityId(scene.id)}
+                    size="2"
+                    variant="outline"
+                    color={published ? "red" : undefined}
+                    aria-describedby={`${row}-title`}
+                    aria-haspopup="dialog"
+                    aria-disabled={saving}
+                    data-disabled={saving || undefined}
+                    onClick={() => {
+                      if (!saving) onConfirm(scene)
+                    }}
+                  >
+                    {t(published ? "threeScenes.unpublish" : "threeScenes.publish")}
+                  </Button>
                 </Flex>
               </td>
             </tr>

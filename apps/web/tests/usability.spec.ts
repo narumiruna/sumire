@@ -290,14 +290,16 @@ test("audit filters query all records without clearing cross-section policy draf
   await page.getByRole("option", { name: "Settings application", exact: true }).click()
   await page.getByRole("combobox", { name: "Result", exact: true }).click()
   await page.getByRole("option", { name: "Failed", exact: true }).click()
-  await page.getByLabel("From date (UTC)", { exact: true }).fill("2026-10-16")
-  await page.getByLabel("Through date (UTC)", { exact: true }).fill("2026-10-16")
+  await page.getByLabel("From date (local time)", { exact: true }).fill("2026-10-16")
+  await page.getByLabel("Through date (local time)", { exact: true }).fill("2026-10-16")
   await page.getByRole("button", { name: "Apply audit filters" }).click()
   await expect(page.getByRole("list", { name: "Configuration activity" })).toContainText(
     "Actorsystem",
   )
   expect(state.auditQueries.at(-1)?.get("actor")).toBe("system")
-  expect(state.auditQueries.at(-1)?.get("from")).toBe(String(Date.parse("2026-10-16T00:00:00Z")))
+  expect(state.auditQueries.at(-1)?.get("from")).toBe(
+    await page.evaluate(() => String(new Date(2026, 9, 16).getTime())),
+  )
   await page.getByRole("button", { name: "Older", exact: true }).click()
   await expect(page.getByText("Showing records 101–101.", { exact: false })).toBeVisible()
   expect(state.auditQueries.at(-1)?.get("offset")).toBe("100")
@@ -545,10 +547,12 @@ test("measures normal, muted, disabled, pending, error, and control-boundary con
   measurements.disabled = await contrast(add)
   await navigate(page, "Tool permissions")
   measurements.warning = await contrast(
-    page.locator(".rt-CalloutText").filter({ hasText: "Shell and file tools" }),
+    page.locator(".permission-trust > summary").filter({ hasText: "On native, bash" }),
   )
+  // The visible switch track is inside the larger, transparent click target.
   const checkboxBoundary = await contrast(
     page.getByRole("checkbox", { name: "Allow tool bash", exact: true }),
+    "::before",
   )
   expect(checkboxBoundary.borderWidth).toBeGreaterThan(0)
   expect(checkboxBoundary.border).toBeGreaterThanOrEqual(3)

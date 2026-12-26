@@ -2,12 +2,12 @@ import type { Issue, IssuePage, IssueState } from "@narumitw/sumire-issues"
 import { Badge, Button, Callout, Flex, Heading, Text } from "@radix-ui/themes"
 import { lazy, Suspense, useEffect, useRef, useState } from "react"
 import { ApiError, request } from "./api.js"
-import { errorMessage, LocalizedError, type MessageKey } from "./i18n.js"
+import { errorMessage, getLocale, LocalizedError, type MessageKey, t } from "./i18n.js"
 import { IssueAnalysisPanel } from "./issue-analysis.js"
 import { IssuesList } from "./issues-list.js"
 
 const IssuesMcpGrants = lazy(() => import("./issues-mcp-grants.js"))
-const date = (value: number) => new Date(value).toLocaleString("zh-TW")
+const date = (value: number) => new Date(value).toLocaleString(getLocale())
 export function Issues({
   csrf,
   created,
@@ -25,7 +25,7 @@ export function Issues({
   const [cursors, setCursors] = useState<number[]>([])
   const [refresh, setRefresh] = useState(0)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<Error | string>("")
+  const [error, setError] = useState<Error>()
   const [listError, setListError] = useState<Error>()
   const listRef = useRef<HTMLDivElement>(null)
   const returnToIssue = useRef<number | undefined>(undefined)
@@ -50,7 +50,7 @@ export function Issues({
     if (created) {
       generation.current++
       returnToIssue.current = undefined
-      setError("")
+      setError(undefined)
       setNotice(created.id)
       onConsumedRef.current()
       setSelected(created)
@@ -94,10 +94,13 @@ export function Issues({
     const target = row ?? fallback
     target?.focus()
   }, [busy, listError, page, selected])
-  async function operate(work: (version: number) => Promise<void>, fallback?: MessageKey) {
+  async function operate(
+    work: (version: number) => Promise<void>,
+    fallback: MessageKey = "issues.detail.failed",
+  ) {
     if (busy) return
     setBusy(true)
-    setError("")
+    setError(undefined)
     const version = ++generation.current
     try {
       await work(version)
@@ -105,15 +108,7 @@ export function Issues({
       if (!alive.current) return
       if (error instanceof ApiError && error.status === 401) onExpiredRef.current()
       else if (version === generation.current)
-        setError(
-          error instanceof ApiError
-            ? error
-            : fallback
-              ? new LocalizedError(fallback)
-              : error instanceof Error
-                ? error
-                : "操作失敗，請重新整理確認狀態。",
-        )
+        setError(error instanceof ApiError ? error : new LocalizedError(fallback))
     } finally {
       if (alive.current) setBusy(false)
     }
@@ -133,10 +128,10 @@ export function Issues({
   }
   const visibleError = error || (!selected && listError)
   return (
-    <section aria-label="Issues" className="issues-workspace">
+    <section aria-label={t("nav.issues")} className="issues-workspace">
       {notice && (
         <Text as="p" role="status">
-          回饋 #{notice} 已儲存。
+          {t("issues.saved", { id: notice })}
         </Text>
       )}
       {visibleError && (
@@ -151,7 +146,7 @@ export function Issues({
               #{selected.id} {selected.title}
             </Heading>
             <Badge color={selected.state === "open" ? "green" : "gray"}>
-              {selected.state === "open" ? "開啟中" : "已關閉"}
+              {t(`issues.list.${selected.state}`)}
             </Badge>
           </header>
           <Flex className="issue-detail-actions" gap="3" wrap="wrap" align="center">
@@ -164,14 +159,14 @@ export function Issues({
                 setSelected(undefined)
               }}
             >
-              返回列表
+              {t("issues.detail.back")}
             </Button>
             <Button
               variant="soft"
               disabled={busy}
               onClick={() => void operate((version) => detail(selected.id, version))}
             >
-              重新整理回饋
+              {t("issues.detail.refresh")}
             </Button>
             <Button
               variant="soft"
@@ -195,19 +190,14 @@ export function Issues({
                 })
               }
             >
-              {selected.state === "open" ? "關閉回饋" : "重新開啟"}
+              {t(selected.state === "open" ? "issues.detail.close" : "issues.detail.reopen")}
             </Button>
             <Button
               color="red"
               variant="soft"
               disabled={busy}
               onClick={() => {
-                if (
-                  !window.confirm(
-                    `永久刪除回饋 #${selected.id} 及其截圖？此操作無法復原；備份中的副本需另行清除。`,
-                  )
-                )
-                  return
+                if (!window.confirm(t("issues.detail.confirmDelete", { id: selected.id }))) return
                 void operate(async (version) => {
                   await request(
                     `issues/${selected.id}`,
@@ -227,7 +217,7 @@ export function Issues({
                 })
               }}
             >
-              永久刪除
+              {t("issues.detail.delete")}
             </Button>
           </Flex>
           <div className="issue-detail-columns">
@@ -237,15 +227,16 @@ export function Issues({
                   {selected.section} · {date(selected.createdAt)}
                 </Text>
                 <Text as="p" size="2" color="gray">
-                  回報時視窗：{selected.source.viewport.width} × {selected.source.viewport.height}
-                  {" · "}更新：{date(selected.updatedAt)}
+                  {t("issues.detail.viewport", selected.source.viewport)}
+                  {" · "}
+                  {t("issues.detail.updated", { time: date(selected.updatedAt) })}
                 </Text>
               </div>
               {selected.description ? (
                 <p className="issue-description">{selected.description}</p>
               ) : (
                 <Text as="p" color="gray">
-                  未提供文字描述。
+                  {t("issues.detail.noDescription")}
                 </Text>
               )}
               {selected.hasScreenshot && (
@@ -297,14 +288,14 @@ function IssueScreenshot({ id, reload }: { id: number; reload: number }) {
     <>
       {failed && (
         <Callout.Root color="red" role="alert">
-          <Callout.Text>截圖無法載入，請確認登入狀態後重新整理。</Callout.Text>
+          <Callout.Text>{t("issues.detail.screenshotFailed")}</Callout.Text>
         </Callout.Root>
       )}
       <img
         key={reload}
         className="issue-screenshot"
         src={`/api/issues/${id}/screenshot?reload=${reload}`}
-        alt={`回饋 #${id} 的標註截圖`}
+        alt={t("issues.detail.screenshot", { id })}
         hidden={failed}
         onError={(event) => {
           if (event.currentTarget.isConnected) setFailed(true)

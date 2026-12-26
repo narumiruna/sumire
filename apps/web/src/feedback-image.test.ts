@@ -1,12 +1,20 @@
 import { MAX_SCREENSHOT_BYTES } from "@narumitw/sumire-issues"
 import { toCanvas } from "html-to-image"
-import { afterEach, describe, expect, it, vi } from "vitest"
-import { captureViewport, encodeFeedback, imagePoint, rectangle } from "./feedback-image.js"
+import { afterEach, assert, describe, expect, it, vi } from "vitest"
+import {
+  captureViewport,
+  encodeFeedback,
+  imagePoint,
+  loadScreenshot,
+  rectangle,
+} from "./feedback-image.js"
+import { errorMessage, LocalizedError, setLocale } from "./i18n.js"
 
 vi.mock("html-to-image", () => ({ toCanvas: vi.fn() }))
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.clearAllMocks()
+  setLocale("en")
 })
 
 describe("feedback image geometry", () => {
@@ -57,6 +65,17 @@ it("uses the supplied viewport snapshot even if dimensions change during lazy im
     }),
   )
 })
+it("keeps an existing upload error in the selected language", async () => {
+  const file = new File([""], "unsupported.gif", { type: "image/gif" })
+  const error = await loadScreenshot(file).catch((reason: unknown) => reason)
+  assert(error instanceof LocalizedError)
+  expect(errorMessage(error)).toBe("Choose a PNG, JPEG, or WebP image no larger than 8 MiB.")
+  setLocale("ja")
+  expect(errorMessage(error)).toBe("8 MiB 以下の PNG、JPEG、WebP 画像を選んでください。")
+  setLocale("zh-TW")
+  expect(errorMessage(error)).toBe("請選擇 8 MiB 以下的 PNG、JPEG 或 WebP 圖片。")
+})
+
 it.each([MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_BYTES + 1])(
   "checks exact PNG bytes rather than rounded Base64 length: %s",
   (size) => {
@@ -68,6 +87,6 @@ it.each([MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_BYTES + 1])(
     vi.stubGlobal("document", { createElement: () => canvas })
     const encode = () => encodeFeedback({ width: 10, height: 10 } as HTMLCanvasElement, [])
     if (size === MAX_SCREENSHOT_BYTES) expect(encode()).toHaveLength(4 * Math.ceil(size / 3))
-    else expect(encode).toThrow("圖片超過 2 MiB")
+    else expect(encode).toThrow("The image exceeds 2 MiB")
   },
 )

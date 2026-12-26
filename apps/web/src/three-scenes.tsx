@@ -47,7 +47,7 @@ export function ThreeScenes({ csrf, onExpired }: { csrf: string; onExpired(): vo
   const page = result.state === "ready" ? result.page : undefined
   const next = page?.next
   const previous = query.cursors.length > 0
-  const menuId = (sceneId: string) => `${id}-${sceneId}-menu`
+  const visibilityId = (sceneId: string) => `${id}-${sceneId}-visibility`
 
   const load = useCallback(
     async (nextQuery: Query) => {
@@ -75,10 +75,10 @@ export function ThreeScenes({ csrf, onExpired }: { csrf: string; onExpired(): vo
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Restore focus only after the new result is in the DOM.
   useLayoutEffect(() => {
-    const menu = returnToRow.current
+    const buttonId = returnToRow.current
     returnToRow.current = undefined
-    if (menu && document.activeElement === document.body)
-      (document.getElementById(menu) ?? heading.current)?.focus()
+    if (buttonId && document.activeElement === document.body)
+      (document.getElementById(buttonId) ?? heading.current)?.focus()
   }, [result])
 
   async function copyLink(scene: ThreeSceneAdminRow) {
@@ -106,8 +106,8 @@ export function ThreeScenes({ csrf, onExpired }: { csrf: string; onExpired(): vo
       expectedVisibilityRevision: scene.visibilityRevision,
     }
     const keepRowFocus = () => {
-      const menu = document.getElementById(menuId(scene.id))
-      if (menu?.closest("tr")?.contains(document.activeElement)) returnToRow.current = menu.id
+      const button = document.getElementById(visibilityId(scene.id))
+      if (button?.closest("tr")?.contains(document.activeElement)) returnToRow.current = button.id
     }
     try {
       const updated = threeSceneAdminRowSchema.parse(
@@ -248,7 +248,7 @@ export function ThreeScenes({ csrf, onExpired }: { csrf: string; onExpired(): vo
           <ThreeScenesTable
             items={page.items}
             headingId={`${id}-results`}
-            menuId={menuId}
+            visibilityId={visibilityId}
             saving={saving}
             onCopy={(scene) => void copyLink(scene)}
             onConfirm={setConfirming}
@@ -290,7 +290,7 @@ export function ThreeScenes({ csrf, onExpired }: { csrf: string; onExpired(): vo
             className="three-scenes-confirmation"
             onCloseAutoFocus={(event) => {
               event.preventDefault()
-              const target = document.getElementById(menuId(confirming.id)) ?? heading.current
+              const target = document.getElementById(visibilityId(confirming.id)) ?? heading.current
               target?.focus()
             }}
           >

@@ -17,7 +17,7 @@ const server: Inventory["mcp"][number] = {
 }
 const policy = initialPolicy()
 const snapshot = { policy, revision: 2, applied: 2, status: "applied", epoch: 1 }
-function markup(connection = server, draft = policy) {
+function markup(connection = server, draft = policy, saved = policy) {
   return renderToStaticMarkup(
     createElement(
       Theme,
@@ -25,10 +25,11 @@ function markup(connection = server, draft = policy) {
       createElement(McpConnections, {
         inventory: { tools: [], providers: [], mcp: [connection] },
         policy: draft,
-        snapshot,
+        saved,
+        snapshot: { ...snapshot, policy: draft },
         csrf: "fixture",
         busy: false,
-        dirty: draft !== policy,
+        dirty: draft !== saved,
         localPending: false,
         mcpDirty: false,
         secretPending: false,
@@ -139,6 +140,24 @@ describe("MCP observation presentation", () => {
     expect(policy.servers).toEqual([])
   })
 
+  it.each([
+    ["en", "Saved permission", "Server allowed", "Draft: Revoke permission"],
+    ["ja", "保存済みの権限", "サーバーは許可済み", "下書き：許可を取り消す"],
+    ["zh-TW", "已儲存的權限", "已允許伺服器", "草稿：撤銷伺服器權限"],
+  ] as const)(
+    "keeps a saved grant visible alongside a draft revocation in %s",
+    (locale, label, granted, revoke) => {
+      setLocale(locale)
+      const saved = { ...policy, servers: ["fixture"] }
+      const html = markup({ ...server, enabled: false }, policy, saved)
+      const summary = html.split("</dl>")[0]
+      expect(summary).toContain(`<dt>${label}</dt>`)
+      expect(summary).toContain(granted)
+      expect(summary).toContain(revoke)
+      expect(markup(server, saved, saved)).not.toContain(revoke)
+    },
+  )
+
   it("shows the server permission independently of published names and tool approval", () => {
     const current = {
       ...server,
@@ -151,9 +170,13 @@ describe("MCP observation presentation", () => {
     expect(html).toContain("Server not allowed")
     expect(html).toContain("Approved published tools: 1")
     expect(html).toContain("Policy draft")
-    const approved = markup(current, { ...draft, servers: ["fixture"] })
-    expect(approved).toContain("Server allowed")
-    expect(approved).toContain("Approved published tools: 1")
+    expect(html).not.toContain("Draft: Allow server")
+    expect(html).not.toContain("Draft: Revoke permission")
+    const pending = markup(current, { ...draft, servers: ["fixture"] })
+    expect(pending).toContain("Server not allowed")
+    expect(pending).not.toContain("Server allowed")
+    expect(pending).toContain("Draft: Allow server")
+    expect(pending).toContain("Approved published tools: 1")
     expect(markup({ ...current, observation: { state: "untested" } }, draft)).toContain(
       "Approved published tools: Unknown",
     )

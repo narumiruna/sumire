@@ -39,7 +39,9 @@ set the scope in the user-level MCP configuration:
 
 If Pi is already signed in, run `pi mcp logout sumire-issues` first. Then run
 `pi mcp login sumire-issues` and confirm that the consent page shows `issues:write`
-before you approve. Changing the configuration does not change an existing grant.
+before you approve. The permission list separates reading private reports and
+screenshots, editing issues, and permanent deletion. Read-only requests list
+only the first permission. Changing the configuration does not change an existing grant.
 To revoke an old grant, use **Issues > Manage Issues MCP grants**. WebUI sign-out
 does not revoke a grant.
 

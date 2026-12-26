@@ -95,7 +95,7 @@ for (const width of [1440, 390]) {
     expect(writes).toEqual([])
   })
 
-  test(`audit dates retain inclusive UTC bounds and balanced rows at ${width}px`, async ({
+  test(`audit dates retain inclusive local bounds and balanced rows at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 })
@@ -104,7 +104,7 @@ for (const width of [1440, 390]) {
       ".audit-filters .rt-TextFieldRoot, .audit-filters button[role=combobox]",
     )
     await expect(fields).toHaveCount(5)
-    for (const label of ["From date (UTC)", "Through date (UTC)"]) {
+    for (const label of ["From date (local time)", "Through date (local time)"]) {
       const date = page.getByLabel(label, { exact: true })
       await expect(date).toHaveAccessibleName(label)
       await expect(date).toHaveAttribute("type", "date")
@@ -124,15 +124,19 @@ for (const width of [1440, 390]) {
       expect(new Set(boxes.map((box) => box.x)).size).toBe(1)
       expect(new Set(boxes.map((box) => box.y)).size).toBe(5)
     }
-    await page.getByLabel("From date (UTC)", { exact: true }).fill("2026-10-20")
-    await page.getByLabel("Through date (UTC)", { exact: true }).fill("2026-10-21")
+    await page.getByLabel("From date (local time)", { exact: true }).fill("2026-10-20")
+    await page.getByLabel("Through date (local time)", { exact: true }).fill("2026-10-21")
     await page.getByRole("button", { name: "Apply audit filters", exact: true }).click()
-    await expect.poll(() => auditQueries.at(-1)?.get("from")).toBe(String(Date.UTC(2026, 9, 20)))
-    expect(auditQueries.at(-1)?.get("to")).toBe(String(Date.UTC(2026, 9, 22) - 1))
+    await expect
+      .poll(() => auditQueries.at(-1)?.get("from"))
+      .toBe(await page.evaluate(() => String(new Date(2026, 9, 20).getTime())))
+    expect(auditQueries.at(-1)?.get("to")).toBe(
+      await page.evaluate(() => String(new Date(2026, 9, 22).getTime() - 1)),
+    )
     const count = auditQueries.length
-    await page.getByLabel("From date (UTC)", { exact: true }).fill("2026-10-22")
+    await page.getByLabel("From date (local time)", { exact: true }).fill("2026-10-22")
     await page.getByRole("button", { name: "Apply audit filters", exact: true }).click()
-    await expect(page.getByRole("alert")).toContainText("Start date must precede end date.")
+    await expect(page.getByRole("alert")).toContainText("Start date cannot be after end date.")
     expect(auditQueries).toHaveLength(count)
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),

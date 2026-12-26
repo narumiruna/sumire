@@ -315,9 +315,9 @@ export function SideNavigation({
   const [open, setOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(() => {
     try {
-      return window.localStorage.getItem("sumire.admin.navigation") !== "expanded"
+      return window.localStorage.getItem("sumire.admin.navigation") === "compact"
     } catch {
-      return true
+      return false
     }
   })
   const toggleNavigation = () => {

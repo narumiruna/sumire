@@ -48,17 +48,15 @@
   font-size: var(--font-size-2);
 }
 .three-scenes-table .issues-list-head th:first-child {
-  inline-size: 29%;
+  inline-size: 26%;
 }
-.three-scenes-table .issues-list-head th:nth-child(2) {
-  inline-size: 15%;
-}
+.three-scenes-table .issues-list-head th:nth-child(2),
 .three-scenes-table .issues-list-head th:nth-child(3),
 .three-scenes-table .issues-list-head th:nth-child(4) {
   inline-size: 14%;
 }
 .three-scenes-row-actions > .rt-Button {
-  margin: 0;
+  padding-inline: var(--space-2);
   min-inline-size: 0;
   font-size: var(--font-size-2);
 }
@@ -68,8 +66,5 @@
 @container issues-list (inline-size < 37rem) {
   .three-scenes-list :is(.rt-Button, .rt-TextFieldRoot) {
     min-block-size: 44px;
-  }
-  .three-scenes-row-actions > .rt-Button:last-child {
-    min-inline-size: 44px;
   }
 }

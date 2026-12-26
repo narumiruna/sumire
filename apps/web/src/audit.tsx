@@ -37,10 +37,17 @@ export function auditSearch(filters: typeof empty, offset: number) {
   for (const key of ["actor", "operation", "outcome"] as const)
     if (filters[key].trim()) params.set(key, filters[key].trim())
   for (const key of ["from", "to"] as const) {
-    if (!filters[key]) continue
-    const time = Date.parse(`${filters[key]}T00:00:00.000Z`)
-    if (!Number.isFinite(time)) throw new AuditFilterError("audit.validDates")
-    params.set(key, String(time + (key === "to" ? 86400000 - 1 : 0)))
+    const value = filters[key]
+    if (!value) continue
+    const date = new Date(`${value}T00:00:00`)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || date.getDate() !== Number(value.slice(-2)))
+      throw new AuditFilterError("audit.validDates")
+    // The next local midnight can be 23 or 25 hours away.
+    const time = key === "to" ? date.setHours(24, 0, 0, 0) - 1 : date.getTime()
+    // A local day can straddle the API's lower bound (the Unix epoch).
+    if (time < 0 && (key === "to" || date.setHours(24, 0, 0, 0) <= 0))
+      throw new AuditFilterError("audit.validDates")
+    params.set(key, String(Math.max(0, time)))
   }
   if (
     params.has("from") &&
@@ -159,6 +166,7 @@ export function AuditHistory({
                         <TextField.Root
                           id={`audit-${key}`}
                           type={key === "actor" ? "text" : "date"}
+                          aria-describedby={key === "actor" ? undefined : "audit-date-help"}
                           maxLength={128}
                           value={draft[key]}
                           onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
@@ -178,6 +186,9 @@ export function AuditHistory({
                   ))}
                 </div>
               ))}
+              <Prose id="audit-date-help" size="2" color="gray">
+                {t("audit.dateHelp", { zone: Intl.DateTimeFormat().resolvedOptions().timeZone })}
+              </Prose>
             </div>
             <Flex gap="2" wrap="wrap" className="audit-filter-actions">
               <Button type="submit" disabled={loading}>

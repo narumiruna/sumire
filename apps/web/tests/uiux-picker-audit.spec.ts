@@ -215,7 +215,7 @@ for (const width of [1440, 390, 320]) {
     })
   }
 
-  test(`Audit names match all visible labels and preserve exact UTC filters at ${width}px`, async ({
+  test(`Audit names match all visible labels and preserve exact local-day filters at ${width}px`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 })
@@ -226,8 +226,8 @@ for (const width of [1440, 390, 320]) {
       ["actor", "Actor (exact)"],
       ["operation", "Operation type"],
       ["outcome", "Result"],
-      ["from", "From date (UTC)"],
-      ["to", "Through date (UTC)"],
+      ["from", "From date (local time)"],
+      ["to", "Through date (local time)"],
     ] as const) {
       await expect(page.locator(`label[for="audit-${id}"]`)).toBeVisible()
       await expect(page.locator(`label[for="audit-${id}"]`)).toContainText(label)
@@ -261,15 +261,28 @@ for (const width of [1440, 390, 320]) {
       await expect(control).toHaveAccessibleName(label)
       await custom.fill(`  ${value}  `)
     }
-    await page.getByLabel("From date (UTC)", { exact: true }).fill("2026-10-20")
-    await page.getByLabel("Through date (UTC)", { exact: true }).fill("2026-10-21")
+    const { zone, from, to } = await page.evaluate(() => ({
+      zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      from: new Date(2026, 9, 20).getTime(),
+      to: new Date(2026, 9, 21, 23, 59, 59, 999).getTime(),
+    }))
+    for (const label of ["From date (local time)", "Through date (local time)"])
+      await expect(page.getByLabel(label, { exact: true })).toHaveAccessibleDescription(
+        `Browser time zone: ${zone}. The range includes the entire first and last days.`,
+      )
+    await expect(page.locator(".audit-record-fields time")).toContainText("GMT")
+    await page.getByLabel("From date (local time)", { exact: true }).fill("2026-10-20")
+    await page.getByLabel("Through date (local time)", { exact: true }).fill("2026-10-21")
     await page.getByRole("button", { name: "Apply audit filters", exact: true }).click()
     await expect.poll(() => state.queries.at(-1)?.get("actor")).toBe("system")
     const query = state.queries.at(-1)
     expect(query?.get("operation")).toBe("historical.operation")
     expect(query?.get("outcome")).toBe("historical.result")
-    expect(query?.get("from")).toBe(String(Date.UTC(2026, 9, 20)))
-    expect(query?.get("to")).toBe(String(Date.UTC(2026, 9, 22) - 1))
+    expect(query?.get("from")).toBe(String(from))
+    expect(query?.get("to")).toBe(String(to))
+    await expect(page.locator(".audit-active-filters")).toContainText(
+      "Through date (local time): 2026-10-21",
+    )
     await expect(page.locator(".audit-active-filters")).toContainText("historical.operation")
     await page.getByRole("button", { name: "Clear audit filters", exact: true }).click()
     await expect.poll(() => state.queries.at(-1)?.toString()).toBe("offset=0")

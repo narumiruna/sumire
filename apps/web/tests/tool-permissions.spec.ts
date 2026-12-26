@@ -1018,6 +1018,47 @@ test("groups each MCP gate with its tools and keeps zero-tool servers visible", 
   expect(state.writes).toEqual([])
 })
 
+test("reviews the exact built-in additions before staging them for the usual save review", async ({
+  page,
+}) => {
+  const selected = ["read", "write", "edit"]
+  const additions = ["bash", "just_bash", "codemode", "find", "grep"]
+  const tools = [...selected, ...additions]
+  const state = await setup(page, {
+    inventory: { tools, builtInTools: tools, mcp: [], providers: [] },
+    grants: { tools: selected, servers: [] },
+  })
+  await navigate(page, "Tool permissions")
+  const allow = button(page, "Allow group")
+  const preview = page.getByRole("group", { name: "New permissions: 5", exact: true })
+  await allow.press("Enter")
+  await expect(allow).toHaveAttribute("aria-expanded", "true")
+  await expect(preview.getByRole("heading")).toBeFocused()
+  await expect(preview.locator("code")).toHaveText(additions)
+  await expect(grant(page, "bash")).not.toBeChecked()
+  await expect(page.locator(".changes-bar")).toBeHidden()
+  await preview.getByRole("button", { name: "Cancel" }).press("Enter")
+  await expect(allow).toBeFocused()
+  await expect(preview).toBeHidden()
+  await expect(page.locator(".changes-bar")).toBeHidden()
+
+  await allow.click()
+  const search = page.getByRole("textbox", { name: "Search tools and servers" })
+  await search.fill("bash")
+  await expect(button(page, "Add to draft")).toHaveCount(0)
+  await search.clear()
+  await expect(preview).toBeHidden()
+  await allow.click()
+  await button(page, "Add to draft").press("Enter")
+  await expect(button(page, "Built-in tools · 8 tools")).toBeFocused()
+  await expect(preview).toBeHidden()
+  for (const name of tools) await expect(grant(page, name)).toBeChecked()
+  await button(page, "Review and save changes").click()
+  await expect(page.getByRole("alertdialog")).toContainText("Authorized tools: 5 added, 0 removed")
+  expect(state.saved()).toEqual(state.initial)
+  expect(state.writes).toEqual([])
+})
+
 test("selects or clears an entire MCP group without changing unrelated permissions", async ({
   page,
 }) => {
@@ -1052,6 +1093,13 @@ test("selects or clears an entire MCP group without changing unrelated permissio
   await expect(gate).toBeChecked()
   await expect(tool).toBeChecked()
   await allowGroup.click()
+  const stage = group.getByRole("button", { name: "Add to draft", exact: true })
+  await expect(group.getByRole("group", { name: "New permissions: 1" }).locator("code")).toHaveText(
+    [other],
+  )
+  await expect(denied).not.toBeChecked()
+  await expect(page.locator(".changes-bar")).toBeHidden()
+  await stage.click()
   await expect(allowGroup).toBeDisabled()
   await expect(denied).toBeChecked()
   await expect(tool).toBeChecked()
@@ -1062,6 +1110,13 @@ test("selects or clears an entire MCP group without changing unrelated permissio
   await expect(tool).not.toBeChecked()
   await expect(denied).not.toBeChecked()
   await allowGroup.click()
+  const preview = group.getByRole("group", { name: "New permissions: 3" })
+  await expect(preview.locator("code")).toHaveText(["fixture", known, other])
+  await expect(preview.getByText("MCP servers", { exact: true })).toBeVisible()
+  await expect(preview.getByText("Tools", { exact: true })).toBeVisible()
+  await expect(gate).not.toBeChecked()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await stage.click()
   await expect(gate).toBeChecked()
   await expect(tool).toBeChecked()
   await expect(denied).toBeChecked()

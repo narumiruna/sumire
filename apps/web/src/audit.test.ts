@@ -1,6 +1,6 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   Activity,
   type AuditEntry,
@@ -13,7 +13,10 @@ import {
 import { auditSearch } from "./audit.js"
 import { setLocale } from "./i18n.js"
 
-afterEach(() => setLocale("en"))
+afterEach(() => {
+  vi.unstubAllEnvs()
+  setLocale("en")
+})
 
 const base: AuditEntry = {
   id: 1,
@@ -118,7 +121,8 @@ describe("audit views", () => {
       expect(params.get("outcome")).toBe(value)
     },
   )
-  it("encodes exact filters with inclusive UTC date boundaries and stable pagination", () => {
+  it("includes a Taipei record just after local midnight with exact filters and stable pagination", () => {
+    vi.stubEnv("TZ", "Asia/Taipei")
     const params = new URLSearchParams(
       auditSearch(
         {
@@ -135,10 +139,15 @@ describe("audit views", () => {
       actor: "42",
       operation: "settings.apply",
       outcome: "failed",
-      from: String(Date.parse("2026-10-16T00:00:00Z")),
-      to: String(Date.parse("2026-10-16T23:59:59.999Z")),
+      from: String(Date.parse("2026-10-15T16:00:00Z")),
+      to: String(Date.parse("2026-10-16T15:59:59.999Z")),
       offset: "100",
     })
+    const time = Date.parse("2026-10-15T16:30:00Z")
+    const html = renderToStaticMarkup(createElement(Activity, { entries: [{ ...base, time }] }))
+    expect(html).toContain("2026-10-15T16:30:00.000Z")
+    expect(html).toContain("10/16/2026")
+    expect(html).toContain("GMT+8")
     expect(() =>
       auditSearch(
         { actor: "", operation: "", outcome: "", from: "2026-10-17", to: "2026-10-16" },
@@ -146,6 +155,44 @@ describe("audit views", () => {
       ),
     ).toThrow("Start date")
   })
+  it.each([
+    ["2026-03-08", "2026-03-08T05:00:00Z", "2026-03-09T03:59:59.999Z"],
+    ["2026-11-01", "2026-11-01T04:00:00Z", "2026-11-02T04:59:59.999Z"],
+  ])("includes the whole local day across the New York clock change on %s", (day, start, end) => {
+    vi.stubEnv("TZ", "America/New_York")
+    const params = new URLSearchParams(
+      auditSearch({ actor: "", operation: "", outcome: "", from: day, to: day }, 0),
+    )
+    expect(params.get("from")).toBe(String(Date.parse(start)))
+    expect(params.get("to")).toBe(String(Date.parse(end)))
+  })
+
+  it("distinguishes repeated local times in grouped records by offset", () => {
+    vi.stubEnv("TZ", "America/New_York")
+    const entries = [
+      { ...base, time: Date.parse("2026-11-01T06:30:00Z") },
+      { ...base, id: 2, time: Date.parse("2026-11-01T05:30:00Z") },
+    ]
+    const html = renderToStaticMarkup(createElement(Activity, { entries }))
+    expect(html.match(/GMT-5/g)).toHaveLength(2)
+    expect(html.match(/GMT-4/g)).toHaveLength(1)
+  })
+
+  it("clips a local day that crosses the epoch to non-negative API bounds", () => {
+    vi.stubEnv("TZ", "Asia/Taipei")
+    const filters = { actor: "", operation: "", outcome: "", from: "1970-01-01", to: "1970-01-01" }
+    const params = new URLSearchParams(auditSearch(filters, 0))
+    expect(params.get("from")).toBe("0")
+    expect(params.get("to")).toBe(String(Date.parse("1970-01-01T15:59:59.999Z")))
+    expect(() => auditSearch({ ...filters, from: "1969-12-31" }, 0)).toThrow("Enter valid dates.")
+  })
+
+  it.each(["2026-02-30", "2026-13-01", "invalid"])("rejects an invalid date %s", (to) => {
+    expect(() => auditSearch({ actor: "", operation: "", outcome: "", from: "", to }, 0)).toThrow(
+      "Enter valid dates.",
+    )
+  })
+
   it("distinguishes provider initialization from historical model imports", () => {
     const html = renderToStaticMarkup(
       createElement(ImportHistory, {

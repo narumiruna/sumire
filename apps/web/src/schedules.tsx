@@ -4,7 +4,12 @@ import { Badge, Button, Callout, Flex, Heading, Text, TextArea } from "@radix-ui
 import { useEffect, useId, useRef, useState } from "react"
 import { ApiError, request } from "./api.js"
 import { errorMessage, LocalizedError, t } from "./i18n.js"
-import { formatScheduleTime, localScheduleTime, parseScheduleTime } from "./schedule-time.js"
+import {
+  formatScheduleTime,
+  localScheduleTime,
+  parseScheduleTime,
+  schedulePreview,
+} from "./schedule-time.js"
 import { Disclosure, Panel, Prose } from "./surfaces.js"
 
 export function Schedules({
@@ -138,12 +143,7 @@ export function Schedules({
     const chat = knownChats.find((chat) => chat.id === id)
     return chat?.name?.trim() && chat.name !== String(id) ? `${chat.name} · ${id}` : String(id)
   }
-  let preview = ""
-  try {
-    preview = formatScheduleTime(parseScheduleTime(runAt), timeZone)
-  } catch {
-    /* Validation appears on submit. */
-  }
+  const preview = schedulePreview(runAt, repeatMinutes)
   const items = result?.items.filter((item) => filter === "all" || item.state === filter)
   const repeatLabel = (minutes: Schedule["repeatMinutes"]) =>
     t(
@@ -333,10 +333,27 @@ export function Schedules({
               <Text as="p" size="2" id="schedule-time-help">
                 {t("schedule.timeHelp", { zone: timeZone })}
               </Text>
-              {preview && chatId && (
-                <p className="schedule-preview">
-                  {t("schedule.preview", { time: preview, chat: name(Number(chatId)) })}
-                </p>
+              {preview.length > 0 && chatId && (
+                <div
+                  className="schedule-preview"
+                  role="status"
+                  aria-describedby="schedule-time-help"
+                >
+                  <Text weight="medium">
+                    {t(repeatMinutes === null ? "schedule.preview" : "schedule.repeatPreview", {
+                      chat: name(Number(chatId)),
+                    })}
+                  </Text>
+                  <ol>
+                    {preview.map((time) => (
+                      <li key={time}>
+                        <time dateTime={new Date(time).toISOString()}>
+                          {formatScheduleTime(time, timeZone)}
+                        </time>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
               )}
               <Text as="p" size="2" color="gray">
                 {t("schedule.repeatHelp")}

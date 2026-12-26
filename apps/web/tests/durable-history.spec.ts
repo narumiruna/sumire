@@ -9,6 +9,8 @@ const history = (page: Page) =>
   inspector(page).getByRole("region", { name: "Conversation history", exact: true })
 const entries = (page: Page) =>
   history(page).getByRole("region", { name: "Conversation entries", exact: true })
+const pager = (page: Page, position: "above" | "below") =>
+  history(page).getByRole("navigation", { name: `History pages ${position} entries`, exact: true })
 const views = (page: Page) =>
   inspector(page).getByRole("navigation", { name: "Conversation record views", exact: true })
 const eventDetails = (page: Page) =>
@@ -228,10 +230,52 @@ test("search and record type filters inspect only the loaded page without server
   await expect(history(page)).toContainText("0 matching / 9 loaded records")
   expect(state.requests).toHaveLength(reads)
   expect(state.requests.some((url) => url.searchParams.has("q"))).toBe(false)
-  await history(page).getByRole("button", { name: "Older records", exact: true }).click()
+  await pager(page, "above").getByRole("button", { name: "Older records", exact: true }).click()
   await expectIds(history(page), [159])
   await expect(search).toHaveValue("Older saved answer")
   await expect(history(page)).toContainText("1 matching / 3 loaded records")
+})
+
+test("the reading toolbar and footer page through the same filtered history on a phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  const state = await durableFixture(
+    page,
+    "/?section=Durable&chat=42&view=history&conversationId=7",
+    {
+      historyMode: "reading",
+    },
+  )
+  const toolbar = history(page).locator(".durable-history-filters")
+  const top = pager(page, "above")
+  const bottom = pager(page, "below")
+  await expect(toolbar.getByRole("status")).toHaveText("9 matching / 9 loaded records")
+  await expect(toolbar.getByRole("navigation")).toHaveAccessibleName("History pages above entries")
+  const url = page.url()
+  const search = toolbar.getByRole("searchbox")
+  const filter = toolbar.getByRole("combobox")
+  await search.fill("Older")
+  await filter.selectOption("assistant")
+  await expect(toolbar.getByRole("status")).toHaveText("0 matching / 9 loaded records")
+  await top.getByRole("button", { name: "Older records" }).press("Enter")
+  await expect(toolbar.getByRole("status")).toHaveText("2 matching / 3 loaded records")
+  await expect(entries(page).locator(".reading-entry")).toHaveCount(2)
+  for (const navigation of [top, bottom]) {
+    await expect(navigation).toContainText("Page 2 · older records")
+    await expect(navigation.getByRole("button", { name: "Older records" })).toBeDisabled()
+    await expect(navigation.getByRole("button", { name: "Newer records" })).toBeEnabled()
+  }
+  await expectNoOverflow(page)
+  await bottom.getByRole("button", { name: "Newer records" }).click()
+  await expect(toolbar.getByRole("status")).toHaveText("0 matching / 9 loaded records")
+  await expect(search).toHaveValue("Older")
+  await expect(filter).toHaveValue("assistant")
+  await expect(page).toHaveURL(url)
+  expect(
+    state.requests.filter((request) => request.searchParams.get("view") === "history"),
+  ).toHaveLength(3)
+  expect(state.methods.every((method) => method === "GET")).toBe(true)
 })
 
 test("entry order reverses native loaded order, including filtered groups, without reads", async ({
@@ -492,8 +536,8 @@ test("older and newer controls use native cursors and preserve partial-turn boun
   page,
 }) => {
   const state = await durableFixture(page, "/?section=Durable&chat=42")
-  const newer = history(page).getByRole("button", { name: "Newer records", exact: true })
-  const older = history(page).getByRole("button", { name: "Older records", exact: true })
+  const newer = pager(page, "above").getByRole("button", { name: "Newer records", exact: true })
+  const older = pager(page, "below").getByRole("button", { name: "Older records", exact: true })
   await expect(newer).toBeDisabled()
   await expect(older).toBeEnabled()
   await expect(history(page)).toContainText("Page 1 · latest records")
@@ -527,7 +571,7 @@ test("event selections retain the history list, search, record type, and older p
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const state = await durableFixture(page, "/?section=Durable&chat=42")
-  await history(page).getByRole("button", { name: "Older records", exact: true }).click()
+  await pager(page, "below").getByRole("button", { name: "Older records", exact: true }).click()
   await expectIds(history(page), [157, 158, 159])
   const search = history(page).getByRole("searchbox", { name: "Search loaded page", exact: true })
   const filter = history(page).getByRole("combobox", { name: "Record type", exact: true })
@@ -755,9 +799,10 @@ test("no chat, unloaded chat, and an empty saved page are distinct and read-only
   state.historyOlderItems.delete(7)
   await page.goto("/?section=Durable&chat=42")
   await expect(history(page)).toContainText("No saved entries on this page.")
-  await expect(
-    history(page).getByRole("button", { name: "Older records", exact: true }),
-  ).toBeDisabled()
+  for (const navigation of [pager(page, "above"), pager(page, "below")])
+    await expect(
+      navigation.getByRole("button", { name: "Older records", exact: true }),
+    ).toBeDisabled()
   expect(state.methods.every((method) => method === "GET")).toBe(true)
 })
 
@@ -773,9 +818,10 @@ test("history failure hides old content and refresh retries without changing the
   await refresh(page).click()
   await expect(history(page).getByRole("alert")).toHaveText("Read failed. Refresh to retry.")
   await expect(history(page).getByRole("article")).toHaveCount(0)
-  await expect(
-    history(page).getByRole("button", { name: "Older records", exact: true }),
-  ).toBeDisabled()
+  for (const navigation of [pager(page, "above"), pager(page, "below")])
+    await expect(
+      navigation.getByRole("button", { name: "Older records", exact: true }),
+    ).toBeDisabled()
   state.failures.delete("history")
   await refresh(page).click()
   await expectIds(history(page), [160, 195, 196])
@@ -825,10 +871,10 @@ for (const ownerState of ["not-loaded", "changed"] as const)
     await page.setViewportSize({ width: 1440, height: 900 })
     const state = await durableFixture(page, "/?section=Durable&chat=42")
     await expectIds(history(page), latestIds)
-    await history(page).getByRole("button", { name: "Older records", exact: true }).click()
+    await pager(page, "above").getByRole("button", { name: "Older records", exact: true }).click()
     await expectIds(history(page), [157, 158, 159])
     await expect(
-      history(page).getByRole("button", { name: "Newer records", exact: true }),
+      pager(page, "above").getByRole("button", { name: "Newer records", exact: true }),
     ).toBeEnabled()
     await inspectEntry(page, 159).click()
     await expect(eventDetails(page)).toContainText("Older saved answer.")
@@ -845,8 +891,9 @@ for (const ownerState of ["not-loaded", "changed"] as const)
       eventDetails(page).getByRole("region", { name: "Entry content", exact: true }),
     ).toHaveCount(0)
     await expect(page.getByText("Older saved answer.", { exact: true })).toHaveCount(0)
-    for (const name of ["Newer records", "Older records"])
-      await expect(history(page).getByRole("button", { name, exact: true })).toBeDisabled()
+    for (const navigation of [pager(page, "above"), pager(page, "below")])
+      for (const name of ["Newer records", "Older records"])
+        await expect(navigation.getByRole("button", { name, exact: true })).toBeDisabled()
     state.notLoadedViews.clear()
     state.failures.delete("entries")
     await refresh(page).click()

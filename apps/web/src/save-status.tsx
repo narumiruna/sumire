@@ -84,7 +84,7 @@ export function SaveStatus({
   onReviewOpenChange: setReviewOpen,
   dirty,
   busy,
-  localPending,
+  localPending: unfinishedPending,
   mcpDirty,
   providerPending,
   navigate,
@@ -94,8 +94,9 @@ export function SaveStatus({
   recover,
 }: Props) {
   const ref = useRef<HTMLElement>(null)
-  const pending =
-    dirty || localPending || mcpDirty || providerPending || runtimePending || Boolean(recover)
+  // Runtime drafts have an in-flow action block but still block policy writes and retries.
+  const pending = dirty || unfinishedPending || mcpDirty || providerPending || Boolean(recover)
+  const localPending = unfinishedPending || runtimePending
   const scopes = [
     ...new Set(entries.flatMap((entry) => entry.targets.map((target) => pageLabel(target.page)))),
   ]
@@ -149,14 +150,7 @@ export function SaveStatus({
   }, [pending])
   const applied = snapshot.status === "applied" && snapshot.revision === snapshot.applied
   const compact =
-    applied &&
-    !dirty &&
-    !busy &&
-    !localPending &&
-    !mcpDirty &&
-    !providerPending &&
-    !runtimePending &&
-    !recover
+    applied && !dirty && !busy && !localPending && !mcpDirty && !providerPending && !recover
   const foldSaved = quiet && applied && !busy && !recover
   const [notify, setNotify] = useState(false)
   const previousBusy = useRef(busy)

@@ -22,15 +22,8 @@
 .chat-access .prose[role="status"] {
   margin-block: 0.5rem;
 }
-.chat-access-hint {
-  display: none;
-}
-@container (width < 44rem) {
-  .chat-access-hint {
-    display: inline;
-  }
-}
 .chat-access-scroll {
+  position: relative;
   overflow: auto;
   max-inline-size: 100%;
   max-block-size: 70vh;
@@ -47,7 +40,6 @@
   border-spacing: 0;
   border-collapse: separate;
   inline-size: 100%;
-  min-inline-size: 44rem;
   text-align: start;
 }
 .chat-access :is(th, td) {
@@ -61,7 +53,6 @@
   background: var(--gray-3);
 }
 .chat-access tbody th {
-  background: var(--color-panel-solid);
   overflow-wrap: anywhere;
 }
 .chat-access thead th:first-child {
@@ -81,13 +72,40 @@
 .chat-access .rt-Badge {
   white-space: normal;
 }
-/* Pin names only when the remaining columns still have room to scroll into view. */
-@container (min-width: 32rem) {
-  .chat-access th:first-child {
-    position: sticky;
-    inset-inline-start: 0;
+@container (width < 44rem) {
+  .chat-access-scroll {
+    scroll-padding-block-start: 0;
   }
-  .chat-access thead th:first-child {
-    background: var(--gray-3);
+  .chat-access table {
+    table-layout: fixed;
+  }
+  /* Keep the column headers available to screen readers. */
+  .chat-access thead {
+    position: absolute;
+    inset-inline-start: 0;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .chat-access :is(tbody, tbody tr, tbody th, tbody td) {
+    display: block;
+  }
+  .chat-access tbody tr {
+    padding: 0.75rem;
+  }
+  .chat-access tbody tr + tr {
+    border-block-start: 1px solid var(--surface-line);
+  }
+  .chat-access tbody :is(th, td) {
+    padding: 0;
+    border: 0;
+  }
+  .chat-access tbody td {
+    margin-block-start: 0.5rem;
+  }
+  .chat-access tbody code {
+    white-space: normal;
   }
 }

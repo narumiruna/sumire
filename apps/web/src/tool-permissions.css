@@ -219,7 +219,28 @@ main .permission-group-heading .rt-Heading:not(#current-section-heading) {
 :is(.permission-toolbar, .permission-group-heading) button:enabled:hover {
   text-decoration: underline;
 }
-.permission-results :is(.permission-row, button) {
+.permission-group-preview {
+  min-inline-size: 0;
+  margin: 8px 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--surface-line);
+  border-radius: 10px;
+  background: var(--surface-main);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.permission-group-preview legend {
+  max-width: 100%;
+  padding-inline: 4px;
+}
+.permission-group-preview .rt-Code {
+  white-space: pre-wrap;
+  max-width: 100%;
+}
+.permission-group-preview > .rt-Flex + .rt-Flex {
+  margin-top: 8px;
+}
+.permission-results :is(.permission-row, button, .permission-group-preview h5) {
   scroll-margin-top: calc(var(--sticky-top) + 72px);
 }
 .permission-list {
@@ -292,6 +313,7 @@ main .permission-group-heading .rt-Heading:not(#current-section-heading) {
 .permission-row .rt-CheckboxRoot::before {
   width: 36px;
   height: 20px;
+  border: 1px solid var(--ink-muted);
   border-radius: 20px;
   background: #81988d;
   box-shadow: none;

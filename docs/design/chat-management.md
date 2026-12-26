@@ -2,8 +2,8 @@
 
 **Chats** manages access only. Use one semantic table on desktop and narrow
 screens. Its columns are name with full Telegram ID, type, access status, and
-actions. Identify headers with `scope`, allow horizontal scrolling when needed,
-and keep IDs and actions readable. Do not substitute cards or a detail editor.
+actions. Identify headers with `scope`. On narrow screens, stack the actions
+below the chat details and keep the full ID visible without horizontal scrolling. Do not substitute cards or a detail editor.
 
 Build the rows from approved private users, groups, and channels, including
 paused chats and pending access changes. Deduplicate and sort by numeric ID.

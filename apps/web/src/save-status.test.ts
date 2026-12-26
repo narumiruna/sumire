@@ -60,12 +60,7 @@ describe("SaveStatus", () => {
     expect(pending).toContain("Review and save changes")
     expect(render({ quiet: true }, { status: "failed" })).toContain("Retry application")
   })
-  it.each([
-    { localPending: true },
-    { mcpDirty: true },
-    { providerPending: true },
-    { runtimePending: true },
-  ])(
+  it.each([{ localPending: true }, { mcpDirty: true }, { providerPending: true }])(
     "keeps editor-draft warnings visible while folding previously applied metadata: %j",
     (draft) => {
       const html = render({ quiet: true, ...draft })
@@ -76,6 +71,11 @@ describe("SaveStatus", () => {
       expect(html).toContain('id="saved-settings-details"')
     },
   )
+  it("keeps runtime-only drafts out of the floating bar while still blocking retry", () => {
+    const html = render({ quiet: true, runtimePending: true }, { status: "failed" })
+    expect(html).not.toContain('class="changes-bar"')
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Retry application<\/button>/)
+  })
   it("never folds failed, waiting, busy or uncertain saved outcomes", () => {
     for (const status of ["failed", "pending", "unknown"] as const) {
       const html = render({ quiet: true }, { status })

@@ -291,6 +291,22 @@ describe("shared tool permissions", () => {
     expect(names).toEqual(["read", "mcp__fixture__new", "manual", "other-tool"])
   })
 
+  it("previews only new permissions relative to the draft, including bash", () => {
+    const policy = { ...initialPolicy(), tools: ["read", "edit", "write"] }
+    const names = ["read", "write", "edit", "bash", "just_bash", "codemode", "find", "grep"]
+    const rows = toolPermissionGroups(names, { ...inventory, builtInTools: names })[0]?.rows ?? []
+    const actions = groupPermissionActions(policy, rows)
+    expect(actions.additions.map(({ name }) => name)).toEqual([
+      "bash",
+      "just_bash",
+      "codemode",
+      "find",
+      "grep",
+    ])
+    expect(policy.tools).toEqual(["read", "edit", "write"])
+    expect(actions.change(true).tools).toEqual([...policy.tools, ...names.slice(3)])
+  })
+
   it("sets or clears only the selected group, including a mixed MCP group", () => {
     const policy = initialPolicy()
     policy.tools = ["read", "other"]
@@ -305,14 +321,21 @@ describe("shared tool permissions", () => {
       })[0]?.rows ?? []
     const before = structuredClone(policy)
     const actions = groupPermissionActions(policy, rows)
-    expect(actions).toMatchObject({ canSelect: true, canClear: true })
+    expect(actions).toMatchObject({
+      additions: [gate, { key: "tools", name: "new", server: "fixture" }],
+      canSelect: true,
+      canClear: true,
+    })
     const selected = actions.change(true)
     expect(selected).toEqual({
       ...policy,
       tools: ["read", "other", "new"],
       servers: ["other", "fixture"],
     })
-    expect(groupPermissionActions(selected, rows).canSelect).toBe(false)
+    expect(groupPermissionActions(selected, rows)).toMatchObject({
+      additions: [],
+      canSelect: false,
+    })
     const cleared = actions.change(false)
     expect(cleared).toEqual({ ...policy, tools: ["other"], servers: ["other"] })
     expect(groupPermissionActions(cleared, rows).canClear).toBe(false)

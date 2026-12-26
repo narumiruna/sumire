@@ -61,6 +61,20 @@ async function fixture(
   return state
 }
 
+test("read-only consent does not imply permission to modify or delete", async ({ page }) => {
+  const state = await fixture(page)
+  await page.route("**/api/issues-mcp/consent?*", (route) =>
+    route.fulfill({
+      json: { clientName, redirectUri: callback, scope: "issues:read" },
+    }),
+  )
+  await page.goto(requestUrl)
+  await expect(page.getByRole("listitem")).toHaveCount(1)
+  await expect(page.getByRole("listitem")).toContainText("screenshots")
+  await expect(page.getByText(/permanently delete/i)).toHaveCount(0)
+  expect(state.decisions).toEqual([])
+})
+
 test("keeps consent in the hash across reload and passkey sign-in, then explicitly approves", async ({
   page,
   context,
@@ -136,7 +150,11 @@ test("keeps consent in the hash across reload and passkey sign-in, then explicit
   await expect(consent.getByText(callback, { exact: true })).toBeVisible()
   await expect(consent.getByText("issues:write", { exact: true })).toBeVisible()
   await expect(consent.getByText(/Sumire does not verify it/)).toBeVisible()
-  await expect(consent.getByText(/permanently delete issues/)).toBeVisible()
+  const permissions = consent.getByRole("listitem")
+  await expect(permissions).toHaveCount(3)
+  await expect(permissions.nth(0)).toContainText("screenshots")
+  await expect(permissions.nth(1)).toContainText("reopen")
+  await expect(permissions.nth(2)).toHaveText("Permanently delete issues.")
   await expect(page.getByRole("complementary")).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   expect(

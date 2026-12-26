@@ -1,3 +1,4 @@
+import type { ScheduleInput } from "@narumitw/sumire-contracts"
 import { getLocale, LocalizedError } from "./i18n.js"
 
 export function localScheduleTime(date: Date): string {
@@ -12,6 +13,21 @@ export function parseScheduleTime(value: string): number {
   if (!Number.isFinite(date.getTime()) || localScheduleTime(date) !== value)
     throw new LocalizedError("schedule.invalidTime")
   return date.getTime()
+}
+export function schedulePreview(
+  value: string,
+  repeatMinutes: ScheduleInput["repeatMinutes"],
+): number[] {
+  let first: number
+  try {
+    first = parseScheduleTime(value)
+  } catch {
+    // An incomplete or invalid local time is validated on submit.
+    return []
+  }
+  if (repeatMinutes === null) return [first]
+  const interval = repeatMinutes * 60_000
+  return [first, first + interval, first + 2 * interval]
 }
 export function formatScheduleTime(value: number, timeZone: string): string {
   return new Intl.DateTimeFormat(getLocale(), {

@@ -150,7 +150,13 @@ export function groupActivity(entries: AuditEntry[]) {
   return groups
 }
 
-function AuditRecord({ entry }: { entry: AuditEntry }) {
+function AuditRecord({
+  entry,
+  dateFormat,
+}: {
+  entry: AuditEntry
+  dateFormat: Intl.DateTimeFormat
+}) {
   if (typeof entry.time !== "number" || !Number.isFinite(entry.time)) {
     throw new Error("Audit record time is missing or invalid.")
   }
@@ -161,7 +167,7 @@ function AuditRecord({ entry }: { entry: AuditEntry }) {
         <div>
           <dt>{t("audit.timestamp")}</dt>
           <dd>
-            <time dateTime={time.toISOString()}>{time.toLocaleString(getLocale())}</time>
+            <time dateTime={time.toISOString()}>{dateFormat.format(time)}</time>
           </dd>
         </div>
         <div>
@@ -210,6 +216,15 @@ export function Activity({ entries }: { entries: AuditEntry[] }) {
         {t("audit.noRecords")}
       </Text>
     )
+  const dateFormat = new Intl.DateTimeFormat(getLocale(), {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZoneName: "shortOffset",
+  })
   return (
     <ol className="activity" aria-label={t("audit.activity")}>
       {groupActivity(entries).map((group) => (
@@ -221,7 +236,7 @@ export function Activity({ entries }: { entries: AuditEntry[] }) {
           }
         >
           {group.length === 1 ? (
-            group[0] && <AuditRecord entry={group[0]} />
+            group[0] && <AuditRecord entry={group[0]} dateFormat={dateFormat} />
           ) : (
             <>
               <Flex
@@ -233,7 +248,7 @@ export function Activity({ entries }: { entries: AuditEntry[] }) {
               >
                 <Text size="2" weight="medium">
                   {countText(group.length, "save/application record")} ·{" "}
-                  {group[0] && new Date(group[0].time).toLocaleString(getLocale())}
+                  {group[0] && dateFormat.format(group[0].time)}
                 </Text>
                 <Flex gap="2" wrap="wrap">
                   {[...new Set(group.map((entry) => entry.outcome))].map((outcome) => (
@@ -259,7 +274,7 @@ export function Activity({ entries }: { entries: AuditEntry[] }) {
                 <ul className="activity-group-records">
                   {group.map((entry) => (
                     <li key={entry.id}>
-                      <AuditRecord entry={entry} />
+                      <AuditRecord entry={entry} dateFormat={dateFormat} />
                     </li>
                   ))}
                 </ul>

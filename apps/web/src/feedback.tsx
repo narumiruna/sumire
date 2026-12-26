@@ -20,9 +20,11 @@ import {
   type Rectangle,
   rectangle,
 } from "./feedback-image.js"
-import { t } from "./i18n.js"
+import { errorMessage, LocalizedError, type MessageKey, t } from "./i18n.js"
+import { type Page, pageLabel } from "./navigation.js"
 
-type Tool = "pen" | "box" | "redact" | "crop"
+const tools = ["pen", "box", "redact", "crop"] as const
+type Tool = (typeof tools)[number]
 export function FeedbackWidget({
   csrf,
   section,
@@ -30,14 +32,14 @@ export function FeedbackWidget({
   onExpired,
 }: {
   csrf: string
-  section: string
+  section: Page
   onCreated(issue: Issue): void
   onExpired(): void
 }) {
   const [expanded, setExpanded] = useState(false)
   const [open, setOpen] = useState(false)
   const [source, setSource] = useState<HTMLCanvasElement>()
-  const [metadata, setMetadata] = useState<Feedback["source"]>()
+  const [metadata, setMetadata] = useState<ReturnType<typeof context>>()
   const [description, setDescription] = useState("")
   const [analyzeAfterSubmit, setAnalyzeAfterSubmit] = useState(false)
   const [marks, setMarks] = useState<Mark[]>([])
@@ -45,7 +47,7 @@ export function FeedbackWidget({
   const [crop, setCrop] = useState<Rectangle>()
   const [selection, setSelection] = useState<Rectangle>()
   const [review, setReview] = useState<string>()
-  const [error, setError] = useState("")
+  const [error, setError] = useState<Error>()
   const [busy, setBusy] = useState(false)
   const [uncertain, setUncertain] = useState(false)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -79,8 +81,12 @@ export function FeedbackWidget({
     [],
   )
   useEffect(() => {
-    if (open && !review && source && canvas.current)
+    if (!open || review || !source || !canvas.current) return
+    try {
       drawFeedback(canvas.current, source, marks, undefined, selection ?? crop)
+    } catch {
+      setError(new LocalizedError("feedback.editorFailed"))
+    }
   }, [source, marks, crop, selection, open, review])
   useEffect(() => {
     if (!open || (!source && !description)) return
@@ -101,7 +107,7 @@ export function FeedbackWidget({
     setCrop(undefined)
     setSelection(undefined)
     setReview(undefined)
-    setError("")
+    setError(undefined)
     setUncertain(false)
     submitted.current = undefined
     start.current = undefined
@@ -112,11 +118,7 @@ export function FeedbackWidget({
     if (busy) return
     if (
       (source || description) &&
-      !window.confirm(
-        uncertain
-          ? "提交結果尚未確認，回饋可能已儲存。仍要關閉並丟棄本機草稿嗎？"
-          : "要丟棄尚未送出的回饋嗎？",
-      )
+      !window.confirm(t(uncertain ? "feedback.discardUncertain" : "feedback.discard"))
     )
       return
     reset()
@@ -132,9 +134,10 @@ export function FeedbackWidget({
   }
   async function prepare(
     capture: (viewport: Feedback["source"]["viewport"]) => Promise<HTMLCanvasElement>,
+    fallback: MessageKey = "feedback.captureFailed",
   ) {
     setBusy(true)
-    setError("")
+    setError(undefined)
     const origin = context()
     const version = pageVersion.current
     const viewport = viewportVersion.current
@@ -145,9 +148,8 @@ export function FeedbackWidget({
         origin.viewport.width !== window.innerWidth ||
         origin.viewport.height !== window.innerHeight
       )
-        throw new Error("擷取期間視窗大小已變更，請重新擷取。")
-      if (version !== pageVersion.current)
-        throw new Error("擷取期間頁面已變更，請在目前頁面重新擷取。")
+        throw new LocalizedError("feedback.viewportChanged")
+      if (version !== pageVersion.current) throw new LocalizedError("feedback.pageChanged")
       if (live.current) {
         setSource(image)
         setMetadata(origin)
@@ -156,9 +158,7 @@ export function FeedbackWidget({
       }
     } catch (error) {
       if (live.current)
-        setError(
-          error instanceof Error ? error.message : "無法擷取畫面，請改用上傳圖片或文字回饋。",
-        )
+        setError(error instanceof LocalizedError ? error : new LocalizedError(fallback))
     } finally {
       if (live.current) setBusy(false)
     }
@@ -229,7 +229,7 @@ export function FeedbackWidget({
     const deadline = setTimeout(() => attempt.abort(), 30000)
     const previouslyUncertain = uncertain
     setBusy(true)
-    setError("")
+    setError(undefined)
     try {
       const value = submitted.current ?? {
         requestId: crypto.randomUUID(),
@@ -260,14 +260,11 @@ export function FeedbackWidget({
       const unknownOutcome =
         previouslyUncertain || !(error instanceof ApiError) || error.status >= 500
       setUncertain(unknownOutcome)
-      if (!unknownOutcome) submitted.current = undefined
-      setError(
-        unknownOutcome
-          ? "提交結果尚未確認。請重試相同內容；重試不會重複新增。也可以先至 Issues 確認。"
-          : error instanceof Error
-            ? error.message
-            : "送出失敗。",
-      )
+      if (unknownOutcome) setError(new LocalizedError("feedback.uncertain"))
+      else {
+        submitted.current = undefined
+        setError(error)
+      }
     } finally {
       clearTimeout(deadline)
       if (submission.current === attempt) submission.current = undefined
@@ -278,20 +275,18 @@ export function FeedbackWidget({
     <>
       <div className="feedback-launcher" data-feedback-ui>
         {expanded && (
-          <fieldset className="feedback-toolbar" aria-label="回饋工具">
+          <fieldset className="feedback-toolbar" aria-label={t("feedback.toolbar")}>
             <Button
               disabled={busy || blockedCapture}
-              title={
-                blockedCapture ? "此頁包含敏感內容，請使用文字或經遮蔽的圖片。" : "截取目前畫面"
-              }
+              title={t(blockedCapture ? "feedback.sensitiveHelp" : "feedback.captureHelp")}
               onClick={() => void prepare(captureViewport)}
             >
-              <CameraIcon />
-              截圖
+              <CameraIcon aria-hidden />
+              {t("feedback.capture")}
             </Button>
             <Button disabled={busy} onClick={() => file.current?.click()}>
-              <UploadIcon />
-              上傳
+              <UploadIcon aria-hidden />
+              {t("feedback.upload")}
             </Button>
             <Button
               disabled={busy}
@@ -301,31 +296,31 @@ export function FeedbackWidget({
                 setExpanded(false)
               }}
             >
-              <Pencil1Icon />
-              文字
+              <Pencil1Icon aria-hidden />
+              {t("feedback.text")}
             </Button>
-            {blockedCapture && <Text size="2">敏感頁面不提供自動截圖。</Text>}
+            {blockedCapture && <Text size="2">{t("feedback.sensitive")}</Text>}
           </fieldset>
         )}
         {busy && !open && (
           <Text size="2" role="status">
-            正在處理圖片，請勿切換頁面…
+            {t("feedback.processing")}
           </Text>
         )}
         {!open && error && (
           <Callout.Root color="red" role="alert">
-            <Callout.Text>{error}</Callout.Text>
+            <Callout.Text>{errorMessage(error)}</Callout.Text>
           </Callout.Root>
         )}
         <IconButton
           size="3"
           radius="full"
-          aria-label="回報問題"
+          aria-label={t("feedback.title")}
           aria-expanded={expanded}
           disabled={busy || open}
           onClick={() => setExpanded(!expanded)}
         >
-          <ChatBubbleIcon />
+          <ChatBubbleIcon aria-hidden />
         </IconButton>
         <input
           ref={file}
@@ -335,7 +330,7 @@ export function FeedbackWidget({
           onChange={(event) => {
             const value = event.target.files?.[0]
             event.target.value = ""
-            if (value) void prepare(() => loadScreenshot(value))
+            if (value) void prepare(() => loadScreenshot(value), "feedback.uploadFailed")
           }}
         />
       </div>
@@ -346,25 +341,17 @@ export function FeedbackWidget({
         }}
       >
         <Dialog.Content maxWidth="1000px" data-feedback-ui className="feedback-dialog">
-          <Dialog.Title>回報問題</Dialog.Title>
+          <Dialog.Title>{t("feedback.title")}</Dialog.Title>
           <Dialog.Description>
-            標註不滿意的地方，裁切或遮蔽敏感內容後送出。文字描述可不填。
+            {t(source ? "feedback.imageHelp" : "feedback.textHelp")}
           </Dialog.Description>
           <Text as="p" size="2">
-            來源：{metadata?.section}。僅儲存送出後的圖片與描述，不收集網址參數、DOM
-            或表單值。圖片可能仍含私人內容，請檢查。
+            {t("feedback.privacy", { section: pageLabel(metadata?.section ?? section) })}
           </Text>
           {source && !review && (
             <>
-              <Flex gap="2" wrap="wrap" role="group" aria-label="圖片標註工具">
-                {(
-                  [
-                    ["pen", "畫筆"],
-                    ["box", "方框"],
-                    ["redact", "遮蔽"],
-                    ["crop", "裁切"],
-                  ] as const
-                ).map(([value, label]) => (
+              <Flex gap="2" wrap="wrap" role="group" aria-label={t("feedback.annotationTools")}>
+                {tools.map((value) => (
                   <Button
                     key={value}
                     variant={tool === value ? "solid" : "soft"}
@@ -372,27 +359,27 @@ export function FeedbackWidget({
                     disabled={busy || uncertain}
                     onClick={() => setTool(value)}
                   >
-                    {value === "crop" && <CropIcon />}
-                    {label}
+                    {value === "crop" && <CropIcon aria-hidden />}
+                    {t(`feedback.tool.${value}`)}
                   </Button>
                 ))}
                 <Button
                   disabled={busy || uncertain || !marks.length}
                   onClick={() => setMarks((current) => current.slice(0, -1))}
                 >
-                  復原標註
+                  {t("feedback.undo")}
                 </Button>
                 <Button disabled={busy || uncertain || !crop} onClick={() => setCrop(undefined)}>
-                  取消裁切
+                  {t("feedback.clearCrop")}
                 </Button>
               </Flex>
               <Text as="p" size="2">
-                拖曳圖片來標註／裁切。最多 100 個標註。觸控或無法繪圖時，也可只填文字描述。
+                {t("feedback.annotationHelp")}
               </Text>
               <canvas
                 ref={canvas}
                 className="feedback-canvas"
-                aria-label="回饋圖片標註區"
+                aria-label={t("feedback.canvas")}
                 onPointerDown={down}
                 onPointerMove={move}
                 onPointerUp={up}
@@ -414,13 +401,17 @@ export function FeedbackWidget({
                     gesture.current = undefined
                     setSelection(undefined)
                     setReview(encoded)
-                    setError("")
+                    setError(undefined)
                   } catch (error) {
-                    setError(error instanceof Error ? error.message : "無法處理圖片。")
+                    setError(
+                      error instanceof LocalizedError
+                        ? error
+                        : new LocalizedError("feedback.processFailed"),
+                    )
                   }
                 }}
               >
-                預覽送出圖片
+                {t("feedback.preview")}
               </Button>
             </>
           )}
@@ -429,22 +420,22 @@ export function FeedbackWidget({
               <img
                 className="feedback-preview"
                 src={`data:image/png;base64,${review}`}
-                alt="即將送出的裁切與標註圖片"
+                alt={t("feedback.previewAlt")}
               />
               <Button disabled={busy || uncertain} onClick={() => setReview(undefined)}>
-                返回編輯圖片
+                {t("feedback.editImage")}
               </Button>
             </>
           )}
           <label className="feedback-description" htmlFor="feedback-description">
-            文字描述（選填）
+            {t(source ? "feedback.optionalDescription" : "feedback.description")}
             <TextArea
               id="feedback-description"
               value={description}
               maxLength={8000}
               disabled={busy || uncertain}
               onChange={(event) => setDescription(event.target.value)}
-              placeholder="哪裡不符合預期？希望如何改善？"
+              placeholder={t("feedback.placeholder")}
             />
           </label>
           <label htmlFor="feedback-analyze">
@@ -458,27 +449,28 @@ export function FeedbackWidget({
             {t("issues.analyzeConsent")}
           </label>
           <Text as="p" size="2">
-            附件上限 {MAX_SCREENSHOT_BYTES / 1024 / 1024} MiB。{t("issues.feedbackHelp")}
+            {t("feedback.attachmentLimit", { max: MAX_SCREENSHOT_BYTES / 1024 / 1024 })}{" "}
+            {t("issues.feedbackHelp")}
           </Text>
           {error && (
             <Callout.Root color="red" role="alert">
-              <Callout.Text>{error}</Callout.Text>
+              <Callout.Text>{errorMessage(error)}</Callout.Text>
             </Callout.Root>
           )}
-          <Flex justify="end" gap="3" mt="4">
+          <Flex justify="end" gap="3" mt="4" wrap="wrap">
             {busy && (
               <Button variant="soft" onClick={() => submission.current?.abort()}>
                 {t("issues.stopWaiting")}
               </Button>
             )}
             <Button variant="soft" disabled={busy} onClick={close}>
-              取消
+              {t("app.cancel")}
             </Button>
             <Button
               disabled={busy || Boolean(source && !review) || (!review && !description.trim())}
               onClick={() => void submit()}
             >
-              {busy ? "送出中…" : uncertain ? "重試相同提交" : "送出回饋"}
+              {t(busy ? "feedback.sending" : uncertain ? "feedback.retry" : "feedback.submit")}
             </Button>
           </Flex>
         </Dialog.Content>

@@ -58,6 +58,21 @@ export function configuredProviders(policy: Policy, inventory: Inventory, saved?
   }))
 }
 
+/** Exclude the entire managed list from setup results, even when a status filter hides a row. */
+export function searchProviders<T extends { id: string; name: string }>(
+  providers: T[],
+  query: string,
+  exclude: { id: string }[] = [],
+) {
+  const search = query.trim().toLowerCase()
+  const seen = new Set(exclude.map((provider) => provider.id))
+  return providers.filter(({ id, name }) => {
+    if (seen.has(id) || !`${name} ${id}`.toLowerCase().includes(search)) return false
+    seen.add(id)
+    return true
+  })
+}
+
 /** Provider login URLs are untrusted data. Never render executable URL schemes. */
 export function loginUrl(value?: string): string | undefined {
   if (!value) return

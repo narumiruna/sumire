@@ -1,8 +1,8 @@
 import type { Locator } from "@playwright/test"
 
 /** Composite translucent Radix tokens over the actual ancestor backgrounds. */
-export async function contrast(locator: Locator) {
-  return locator.evaluate((element) => {
+export async function contrast(locator: Locator, pseudo?: "::before") {
+  return locator.evaluate((element, pseudo) => {
     type Color = [number, number, number, number]
     const parse = (value: string): Color => {
       const values = value.match(/[\d.]+/g)?.map(Number) ?? []
@@ -20,7 +20,7 @@ export async function contrast(locator: Locator) {
       ancestors.unshift(current)
     for (const ancestor of ancestors)
       background = over(parse(getComputedStyle(ancestor).backgroundColor), background)
-    const style = getComputedStyle(element)
+    const style = getComputedStyle(element, pseudo)
     const foreground = over(parse(style.color), background)
     const luminance = (color: Color) =>
       color.slice(0, 3).reduce((sum, channel, index) => {
@@ -46,5 +46,5 @@ export async function contrast(locator: Locator) {
       borderColor,
       borderWidth: borderWidth || Number(inset?.[2] ?? 0),
     }
-  })
+  }, pseudo)
 }

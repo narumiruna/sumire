@@ -5,6 +5,8 @@ import { policyRecoveryFixture } from "./policy-recovery-fixture.js"
 
 const toggle = (page: Page, name: string) => page.getByRole("switch", { name, exact: true })
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
+const breakdown = (page: Page) =>
+  page.locator(".slash-commands").getByRole("status").locator(".status-label")
 
 async function saveReviewed(page: Page) {
   await button(page, "Save changes").click()
@@ -36,6 +38,11 @@ for (const width of [1440, 390]) {
     await navigate(page, "Slash commands")
     await expect(page).toHaveURL(/section=Slash\+commands/)
     await capture("initial", 10)
+    await expect(breakdown(page)).toHaveText([
+      "Available: 8",
+      "Needs native backend: 1",
+      "Admin only: 1",
+    ])
     await expect(bash).toBeChecked()
     await expect(bash).toHaveAccessibleDescription(/Needs native backend/)
     await expect(toggle(page, "/admin")).toHaveAccessibleDescription(/Admin only/)
@@ -53,6 +60,7 @@ for (const width of [1440, 390]) {
     )
     await pause.press("Space")
     await expect(pause).toBeChecked()
+    await expect(breakdown(page)).toHaveText(["Available: 0", "Paused: 10"])
     await expect(toggle(page, "/help")).toBeChecked()
     await expect(page.getByRole("switch", { disabled: true })).toHaveCount(10)
     await expect(
@@ -99,6 +107,7 @@ for (const width of [1440, 390]) {
     await expect(bash).toBeEnabled()
     await expect(reset).toHaveAccessibleDescription(/Disabled/)
     await expect(toggle(page, "/help")).toHaveAccessibleDescription(/Available/)
+    await expect(breakdown(page)).toHaveText(["Available: 7", "Disabled: 2", "Admin only: 1"])
     await button(page, "Review and save changes").click()
     await expect(review.getByRole("listitem")).toHaveCount(1)
     await expect(review).toContainText("Resume selected commands")
@@ -124,6 +133,11 @@ test("previews the tool draft without granting or revoking bash", async ({ page 
   await page.goto("/?section=Slash+commands")
   const bash = toggle(page, "/bash")
   await expect(bash).toHaveAccessibleDescription(/Needs bash permission/)
+  await expect(breakdown(page)).toHaveText([
+    "Available: 8",
+    "Needs bash permission: 1",
+    "Admin only: 1",
+  ])
   await bash.click()
   await navigate(page, "Tool permissions")
   const grant = page.getByRole("checkbox", { name: "Allow tool bash", exact: true })
@@ -133,6 +147,7 @@ test("previews the tool draft without granting or revoking bash", async ({ page 
   await expect(bash).not.toBeChecked()
   await bash.click()
   await expect(bash).toHaveAccessibleDescription(/Available/)
+  await expect(breakdown(page)).toHaveText(["Available: 9", "Admin only: 1"])
   await bash.click()
   await navigate(page, "Tool permissions")
   await expect(grant).toBeChecked()
@@ -154,6 +169,7 @@ test("recovers an empty selection after a failed save only by explicit choice", 
   await page.goto("/?section=Slash+commands")
   for (const name of ["/admin", "/allow", "/cancel"]) await toggle(page, name).press("Space")
   await expect(page.getByText("0 of 10 selected")).toBeVisible()
+  await expect(breakdown(page)).toHaveText(["Available: 0", "Disabled: 10"])
   fixture.advance((policy) => {
     policy.slashCommands.enabled = ["help"]
     policy.thinking = "low"

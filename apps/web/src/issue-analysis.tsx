@@ -19,7 +19,7 @@ import {
 } from "@radix-ui/themes"
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { ApiError, request } from "./api.js"
-import { t } from "./i18n.js"
+import { errorMessage, getLocale, LocalizedError, t } from "./i18n.js"
 
 export function IssueAnalysisPanel({
   issue,
@@ -34,8 +34,8 @@ export function IssueAnalysisPanel({
   const [extra, setExtra] = useState("")
   const [preview, setPreview] = useState<Proposal>()
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState("")
-  const [readError, setReadError] = useState("")
+  const [error, setError] = useState<Error>()
+  const [readError, setReadError] = useState<Error>()
   const [uncertain, setUncertain] = useState(false)
   const [readAt, setReadAt] = useState<number>()
   const pending = useRef<{ requestId: string; revision: number; context: string } | undefined>(
@@ -51,14 +51,14 @@ export function IssueAnalysisPanel({
     if (alive.current) {
       reads.current++
       setData(value)
-      setReadError("")
+      setReadError(undefined)
       setReadAt(Date.now())
     }
   }, [])
-  const fail = useCallback((error: unknown, showError: (message: string) => void) => {
+  const fail = useCallback((error: unknown, showError: (error: Error) => void) => {
     if (!alive.current || controller.current.signal.aborted) return
     if (error instanceof ApiError && error.status === 401) onExpiredRef.current()
-    else showError(error instanceof Error ? error.message : t("issues.failed"))
+    else showError(error instanceof ApiError ? error : new LocalizedError("issues.failed"))
   }, [])
   const load = useCallback(async () => {
     const version = ++reads.current
@@ -122,7 +122,7 @@ export function IssueAnalysisPanel({
   async function mutate(work: () => Promise<IssueAnalyses>) {
     if (busy) return
     setBusy(true)
-    setError("")
+    setError(undefined)
     reads.current++
     try {
       accept(await work())
@@ -193,7 +193,7 @@ export function IssueAnalysisPanel({
           variant="soft"
           disabled={busy}
           onClick={() => {
-            setError("")
+            setError(undefined)
             void load()
           }}
         >
@@ -205,7 +205,7 @@ export function IssueAnalysisPanel({
       </Text>
       {readAt && (
         <Text as="p" size="2" color="gray">
-          {t("issues.readAt", { time: new Date(readAt).toLocaleTimeString() })}
+          {t("issues.readAt", { time: new Date(readAt).toLocaleTimeString(getLocale()) })}
         </Text>
       )}
       {data && !data.available && (
@@ -215,7 +215,7 @@ export function IssueAnalysisPanel({
       )}
       {visibleError && (
         <Callout.Root color="red" role="alert">
-          <Callout.Text>{visibleError}</Callout.Text>
+          <Callout.Text>{errorMessage(visibleError)}</Callout.Text>
         </Callout.Root>
       )}
       {uncertain && (
@@ -365,7 +365,7 @@ function AnalysisAttempt({
         <summary>{t("issues.runDetails")}</summary>
         <div className="issue-analysis-disclosure-content">
           <Text as="p" size="2">
-            {t("issues.session")}:{" "}
+            {t("issues.session")}{" "}
             {analysis.sessionId ? <Code>{analysis.sessionId}</Code> : t("issues.sessionPending")}
           </Text>
           {analysis.conversationId !== null && (
@@ -401,7 +401,7 @@ function AnalysisAttempt({
                 ))}
               </ul>
               <Text as="p">
-                {t("issues.tradeoffs")}: {proposal.tradeoffs}
+                {t("issues.tradeoffs")} {proposal.tradeoffs}
               </Text>
               {selection && (
                 <Button

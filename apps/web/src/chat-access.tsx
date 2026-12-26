@@ -61,16 +61,23 @@ function ChatRow({
   const changed = before !== after
   const undo = !added && changed
   const resume = after === "paused"
+  const row = `access-chat-${id}`
   return (
-    <tr data-chat-id={id}>
-      <th scope="row">
+    // biome-ignore lint/a11y/noRedundantRoles: Preserve row semantics in the stacked layout.
+    <tr data-chat-id={id} role="row">
+      {/* biome-ignore lint/a11y/noRedundantRoles: Preserve row-header semantics in the stacked layout. */}
+      <th scope="row" role="rowheader" id={row} headers="access-name">
         <bdi>{observedName(chat) || t("chat.unnamed")}</bdi>
         <Code variant="ghost" size="2">
           {id}
         </Code>
       </th>
-      <td>{chatType(id, chat?.type)}</td>
-      <td>
+      {/* biome-ignore lint/a11y/noRedundantRoles: Preserve cell semantics in the stacked layout. */}
+      <td role="cell" headers={`${row} access-type`}>
+        {chatType(id, chat?.type)}
+      </td>
+      {/* biome-ignore lint/a11y/noRedundantRoles: Preserve cell semantics in the stacked layout. */}
+      <td role="cell" headers={`${row} access-status`}>
         <Flex direction="column" align="start" gap="1">
           <Badge color={before === "enabled" ? "green" : "gray"}>
             {t(
@@ -94,7 +101,8 @@ function ChatRow({
           )}
         </Flex>
       </td>
-      <td>
+      {/* biome-ignore lint/a11y/noRedundantRoles: Preserve cell semantics in the stacked layout. */}
+      <td role="cell" headers={`${row} access-actions`}>
         <Flex gap="2" wrap="wrap">
           <Button
             ref={firstAction}
@@ -300,28 +308,37 @@ export function ChatAccess({
             : directory.loading
               ? t("chat.loading")
               : t("chat.noSearchMatchesShort")}
-        {matches.length > 0 && <span className="chat-access-hint"> {t("access.scrollHint")}</span>}
       </Prose>
       <section
         ref={scroll}
         className="chat-access-scroll"
         aria-labelledby="access-caption"
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users need to scroll the table on narrow screens.
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users need to scroll long pages of chats.
         tabIndex={0}
       >
         <table>
           <caption className="visually-hidden" id="access-caption">
             {t("access.title")}
           </caption>
-          <thead>
+          {/* biome-ignore lint/a11y/noRedundantRoles: Preserve header semantics in the stacked layout. */}
+          <thead role="rowgroup">
             <tr>
-              <th scope="col">{t("access.nameId")}</th>
-              <th scope="col">{t("access.type")}</th>
-              <th scope="col">{t("chat.accessFilter")}</th>
-              <th scope="col">{t("chat.actions")}</th>
+              <th scope="col" id="access-name">
+                {t("access.nameId")}
+              </th>
+              <th scope="col" id="access-type">
+                {t("access.type")}
+              </th>
+              <th scope="col" id="access-status">
+                {t("chat.accessFilter")}
+              </th>
+              <th scope="col" id="access-actions">
+                {t("chat.actions")}
+              </th>
             </tr>
           </thead>
-          <tbody>
+          {/* biome-ignore lint/a11y/noRedundantRoles: Preserve table semantics in the stacked layout. */}
+          <tbody role="rowgroup">
             {visible.map((id) => (
               <ChatRow
                 key={id}

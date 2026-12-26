@@ -89,6 +89,8 @@
   "provider.loginReadFailed": "プロバイダーのログイン状態を読み取れませんでした。再試行するか、操作をキャンセルしてください。",
   "provider.dirtyHelp": "プロバイダーの認証情報を変更する前に、未保存の設定を保存または破棄してください。",
   "provider.configuredList": "設定済みプロバイダー",
+  "provider.managed": "管理中のプロバイダー",
+  "provider.availableToAdd": "追加できるプロバイダー",
   "provider.search": "プロバイダーを検索",
   "provider.add": "プロバイダーを追加",
   "provider.status": "プロバイダーの状態",

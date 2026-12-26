@@ -196,7 +196,7 @@ function App() {
   const [editingProvider, setEditingProvider] = useState<ProviderSettings>()
   const [endpointEditorVersion, setEndpointEditorVersion] = useState(0)
   const [toolName, setToolName] = useState("")
-  const [setup, setSetup] = useState(initialSetup)
+  const [setup, setSetup] = useState<string | null>(initialSetup)
   const [accessToken, setAccessToken] = useState(initialAccess)
   const clearAccess = useCallback(() => {
     clearAccessLink(accessStorage)
@@ -359,9 +359,15 @@ function App() {
   }
   const signIn = (setup: string) =>
     void run(async () => {
-      const next = await signInWithPasskey(setup)
-      setSetup("")
-      setSession(next)
+      try {
+        const next = await signInWithPasskey(setup)
+        setSetup("")
+        setSession(next)
+      } catch (failure) {
+        // Registration denies expired, superseded and otherwise invalid links alike.
+        if (!setup || !(failure instanceof ApiError) || failure.status !== 403) throw failure
+        setSetup((current) => (current === setup ? null : current))
+      }
     })
   if (issuesConsent !== null)
     return (
@@ -396,9 +402,11 @@ function App() {
     return (
       <PasskeyScreen
         registering={Boolean(setup)}
+        recovery={setup === null}
+        onBack={() => setSetup("")}
         busy={busy}
         error={errorText}
-        onSignIn={() => signIn(setup)}
+        onSignIn={() => signIn(setup ?? "")}
       />
     )
   if (!snapshot)
@@ -520,7 +528,7 @@ function App() {
             openEditor={openEditor}
             dirty={dirty}
             busy={busy}
-            localPending={localPending || runtimePending}
+            localPending={localPending}
             mcpDirty={mcpDirty}
             providerPending={providerPending}
             navigate={setPage}
@@ -779,6 +787,7 @@ function App() {
             <McpConnections
               inventory={inventory}
               policy={policy}
+              saved={savedPolicy ?? policy}
               snapshot={snapshot}
               csrf={session.csrf}
               busy={busy}
@@ -1018,9 +1027,9 @@ function App() {
       </main>
       {createdIssue && page !== "Issues" && (
         <div className="feedback-saved-notice" data-feedback-ui role="status">
-          回饋 #{createdIssue.id} 已儲存。
+          {t("issues.saved", { id: createdIssue.id })}
           <Button variant="ghost" onClick={() => setPage("Issues")}>
-            查看 Issues
+            {t("issues.view")}
           </Button>
         </div>
       )}

@@ -68,8 +68,9 @@ for (const width of [1440, 390]) {
     const enable = page.getByRole("checkbox", { name: "Enable skill expenses", exact: true })
     const loaded = page.getByRole("region", { name: "Skill load-public-url", exact: true })
     await expect(
-      loaded.getByText("Load a public page with URL tools.", { exact: true }).first(),
+      loaded.getByText("Load a public page with URL tools.", { exact: true }),
     ).toBeVisible()
+    await expect(loaded.getByText("Full description", { exact: true })).toHaveCount(0)
     await expect(loaded.getByText("Enabled", { exact: true })).toBeVisible()
     await expect(loaded.getByRole("checkbox")).toHaveCount(1)
     await expect(loaded.getByRole("checkbox")).toBeChecked()
@@ -158,6 +159,7 @@ for (const width of [1440, 390]) {
     const before = structuredClone(state.saved())
     const missing = page.getByRole("region", { name: "Skill missing", exact: true })
     await expect(missing.getByText("Not loaded", { exact: true })).toBeVisible()
+    await expect(missing.getByText("Full description", { exact: true })).toHaveCount(0)
     const toggle = missing.getByRole("checkbox", { name: "Enable skill missing", exact: true })
     await expect(toggle).toBeChecked()
     await toggle.uncheck()

@@ -71,6 +71,5 @@
   "access.resumeId": "重新啟用 ID {{id}}",
   "access.undo": "復原",
   "access.undoId": "復原 ID {{id}} 的變更",
-  "access.scrollHint": "左右捲動即可查看存取狀態與操作。",
   "access.empty": "尚無已核准的聊天。請新增 Telegram ID。"
 }

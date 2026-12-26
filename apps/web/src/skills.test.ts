@@ -89,17 +89,51 @@ describe("skills workspace", () => {
   })
 
   it("bounds the purpose and keeps complete text in details", () => {
-    expect(skillPurpose("First purpose. Full instructions follow.")).toBe("First purpose.")
-    expect(skillPurpose("long ".repeat(100))).toHaveLength(140)
+    expect(skillPurpose("First purpose. Full instructions follow.")).toEqual({
+      summary: "First purpose.",
+      shortened: true,
+    })
+    expect(skillPurpose("long ".repeat(100)).summary).toHaveLength(140)
     const html = markup(initialPolicy())
     expect(html).toContain('id="default-skills"')
     expect(html).toContain("Installation instructions")
     expect(html).not.toContain("Show skill setup instructions")
     expect(html).toContain(">Read a document.<")
     expect(html).toContain(">Read a document. Check its sources.<")
+    expect(html.match(/Full description/g)).toHaveLength(1)
     expect(html).toContain("read their files under /skills but cannot change them")
     expect(html).toContain("Enabling a skill does not grant tool access")
     expect(html).toContain("all active chats")
+  })
+
+  it("offers no disclosure for complete, blank or missing descriptions", () => {
+    const policy = initialPolicy()
+    policy.skills = ["missing"]
+    const html = markup(policy, {
+      ...inventory,
+      skills: [
+        { name: "notes", description: "  Extract   decisions\nfrom transcripts.  " },
+        { name: "limit", description: "a".repeat(140) },
+        { name: "empty", description: "  " },
+      ],
+    })
+    expect(html).toContain(">Extract decisions from transcripts.<")
+    expect(html).toContain("a".repeat(140))
+    expect(html).toContain("No description available.")
+    expect(html).toContain("Not in the loaded inventory.")
+    expect(html).not.toContain("Full description")
+    expect(html).not.toContain("summary-description")
+  })
+
+  it("keeps the original text available beyond the length limit", () => {
+    const description = "x".repeat(141)
+    const html = markup(initialPolicy(), {
+      ...inventory,
+      skills: [{ name: "long", description }],
+    })
+    expect(html).toContain(`>${"x".repeat(139)}…<`)
+    expect(html).toContain("Full description")
+    expect(html).toContain(`>${description}<`)
   })
 
   it("distinguishes an empty inventory from unavailable metadata without granting tools", () => {
@@ -111,6 +145,7 @@ describe("skills workspace", () => {
     policy.skills = ["offline"]
     const missing = markup(policy, { ...inventory, skills: undefined })
     expect(missing).toContain("Loaded state unknown.")
+    expect(missing).not.toContain("Full description")
     expect(missing).not.toContain("Not loaded")
     expect(policy.tools).toEqual([])
   })
