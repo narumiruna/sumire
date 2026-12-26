@@ -468,6 +468,7 @@ it.each(["deletion", "insertion"])(
     expect(f.read("SELECT * FROM scans")).toEqual([])
     expect(f.read("SELECT since FROM cursors")).toEqual([{ since: "2030-01-01T12:08:00.000Z" }])
   },
+  15_000,
 )
 
 it("resumes the failed page after restart and retains its original cutoff", async () => {

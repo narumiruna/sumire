@@ -32,8 +32,6 @@ import { type ProjectOwner, type ProjectTarget, validProjectOwner } from "./type
 const draftLifetime = 24 * 60 * 60 * 1000
 const approvalLifetime = 30 * 60 * 1000
 const draftsPerCreator = 4
-const projectsPerCreator = 10
-const totalProjects = 32
 const totalDrafts = 32
 const retainedBindings = 32
 const retainedReceipts = 32
@@ -256,13 +254,18 @@ export class ThreeProjectStore {
 
   targetForCanvas(owner: ProjectOwner, canvasId: string): ProjectTarget | undefined {
     requireOwner(owner)
-    const owned = this.#all<{ id: string }>(
-      "SELECT id FROM projects WHERE user_id=? AND chat_id=? AND topic_id=?",
+    const candidates = this.#all<{ id: string }>(
+      `SELECT id FROM projects WHERE user_id=? AND chat_id=? AND topic_id=? AND id IN (
+         SELECT project_id FROM operations WHERE canvas_id=?
+         UNION SELECT project_id FROM drafts WHERE canvas_id=?
+       )`,
       owner.userId,
       owner.chatId,
       owner.topicId ?? 0,
+      canvasId,
+      canvasId,
     )
-    const matches = owned.filter(({ id }) => this.canvasForProject(owner, id) === canvasId)
+    const matches = candidates.filter(({ id }) => this.canvasForProject(owner, id) === canvasId)
     if (matches.length > 1) throw unavailable()
     return this.target(owner, matches[0]?.id)
   }
@@ -758,12 +761,6 @@ export class ThreeProjectStore {
   #createProject(owner: ProjectOwner, canvasId?: string): ProjectRow {
     // Concurrent first builds on the same canvas must not create two projects.
     if (canvasId && this.targetForCanvas(owner, canvasId)) throw unavailable()
-    if (
-      this.#count("SELECT count(*) AS count FROM projects WHERE user_id=?", owner.userId) >=
-        projectsPerCreator ||
-      this.#count("SELECT count(*) AS count FROM projects") >= totalProjects
-    )
-      throw new Error("Three.js project limit reached")
     const projectId = id()
     this.#run(
       "INSERT INTO projects (id,user_id,chat_id,topic_id) VALUES (?,?,?,?)",

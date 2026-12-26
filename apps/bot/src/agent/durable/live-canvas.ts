@@ -92,7 +92,7 @@ export function liveCanvas(
             return
           return { owner, id, receipt, source, requestId: request.requestId }
         } catch (error) {
-          // Commit the pending target even on quota or storage failure.
+          // Commit the pending target even if opening the canvas fails.
           // A later build in this turn must never select an older canvas.
           return { error }
         }

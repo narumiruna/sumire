@@ -429,8 +429,8 @@ export function createThreeProjectTool(
       }
       return failure(
         step === "canvas"
-          ? "The public canvas could not be opened. Check access and scene limits."
-          : "The project preview could not be saved. Check authorization and project limits, then try again.",
+          ? "The public canvas could not be opened. Check access and available storage."
+          : "The project preview could not be saved. Check authorization and draft limits, then try again.",
       )
     }
   })
