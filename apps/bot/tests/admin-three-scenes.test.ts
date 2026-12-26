@@ -212,7 +212,13 @@ it("serves automatic releases until replacement or withdrawal and rechecks visib
       stage,
     )
   const root = `/three/${id}/project`
+  const download = `/three/${id}/download`
+  expect(await call(download)).toMatchObject({
+    status: 404,
+    body: expect.stringContaining("請在作品發布後再試"),
+  })
   const first = publish("one")
+  expect((await call(download)).body).toContain(`<base href="${origin}${root}/1/">one`)
   expect(await call(`${root}/1/index.html`)).toMatchObject({ status: 200, body: "one" })
   expect(await call(`${root}/1/texture.png`, "HEAD")).toMatchObject({
     status: 200,
@@ -220,6 +226,7 @@ it("serves automatic releases until replacement or withdrawal and rechecks visib
     headers: { "content-length": "7" },
   })
   publish("two", "checkpoint")
+  expect((await call(download)).body).toContain(`<base href="${origin}${root}/2/">two`)
   expect((await call(`${root}/1/texture.png`)).status).toBe(404)
   expect(await call(`${root}/2/index.html`)).toMatchObject({ status: 200, body: "two" })
   const final = publish("three")
@@ -243,15 +250,18 @@ it("serves automatic releases until replacement or withdrawal and rechecks visib
   writeFileSync(file, "changed")
   expect((await call(`${root}/3/texture.png`)).status).toBe(404)
   const current = scenes.publicCanvas.bind(scenes)
-  const lookup = vi
-    .spyOn(scenes, "publicCanvas")
-    .mockImplementationOnce(current)
-    .mockImplementationOnce((canvasId) => {
-      scenes.unpublish(owner, id, "withdraw-during-read")
+  const lookup = vi.spyOn(scenes, "publicCanvas")
+  for (const url of [`${root}/3/index.html`, download]) {
+    lookup.mockImplementationOnce(current).mockImplementationOnce((canvasId) => {
+      scenes.unpublish(owner, id, `withdraw-during-read:${url}`)
       return current(canvasId)
     })
-  expect(await call(`${root}/3/index.html`)).toMatchObject({ status: 404, body: "" })
-  expect(lookup).toHaveBeenCalledTimes(2)
+    expect(await call(url)).toMatchObject({ status: 404, body: "" })
+    expect(lookup).toHaveBeenCalledTimes(2)
+    lookup.mockClear()
+    if (url !== download)
+      scenes.setVisibility(id, { status: "published", expectedVisibilityRevision: 2 })
+  }
 })
 
 it("serves only the active project on its original public canvas, without a project hostname", async () => {
@@ -310,7 +320,9 @@ it("serves only the active project on its original public canvas, without a proj
   expect(await poll()).toEqual({ revision: 2 })
   const root = `${path}/project/1/`
   const entry = `${root}index.html`
+  const download = `${path}/download`
   expect((await call(entry)).status).toBe(404)
+  expect((await call(download)).status).toBe(404)
   const publication = projectStore.confirm(owner, token, 11, () => {})
   expect(await poll()).toEqual({ revision: 2, projectRevision: 1 })
   const response = await call(`${path}/data`)
@@ -327,6 +339,30 @@ it("serves only the active project on its original public canvas, without a proj
       "x-content-type-options": "nosniff",
     },
   })
+  const saved = await call(download)
+  expect(saved).toMatchObject({
+    status: 200,
+    headers: {
+      "content-type": "application/octet-stream",
+      "content-disposition": `attachment; filename="sumire-${id}-v1.html"`,
+      "cache-control": "no-store",
+      "content-security-policy": expect.stringContaining("sandbox; default-src 'none'"),
+      "content-length": String(Buffer.byteLength(saved.body)),
+    },
+  })
+  expect(saved.body).toContain(`<base href="${origin}${root}">${frame.body}`)
+  expect(saved.body).toContain(`script-src ${origin}${root}`)
+  expect(saved.body).not.toContain(draft.projectId)
+  expect(await call(download, "HEAD")).toMatchObject({
+    status: 200,
+    body: "",
+    headers: {
+      "content-disposition": saved.headers["content-disposition"],
+      "content-length": saved.headers["content-length"],
+    },
+  })
+  expect((await call(download, "POST")).status).toBe(405)
+  expect((await call(download, "GET", { "sec-fetch-dest": "worker" })).status).toBe(404)
   const csp = String(frame.headers["content-security-policy"])
   for (const directive of [
     "sandbox allow-scripts",
@@ -366,11 +402,21 @@ it("serves only the active project on its original public canvas, without a proj
     `${root}assets/../index.html`,
     `${root}assets/%61pp.js`,
     `${entry}?draft`,
+    `${download}?draft`,
+    `${download}/index.html`,
+    `/three/${other.id}/download`,
   ])
     expect((await call(invalid)).status).toBe(404)
   expect(await data(2)).toEqual(house)
   scenes.unpublish(owner, id, "hide")
-  for (const suffix of ["", "/data", "/live", "/project/1/index.html", "/project/1/model.glb"]) {
+  for (const suffix of [
+    "",
+    "/data",
+    "/live",
+    "/download",
+    "/project/1/index.html",
+    "/project/1/model.glb",
+  ]) {
     const response = await call(path + suffix, "GET", auth())
     expect(response.status).toBe(404)
     expectPublicHeaders(response)
@@ -385,6 +431,7 @@ it("serves only the active project on its original public canvas, without a proj
   expect((await call(`${path}/data`)).headers["x-sumire-project-revision"]).toBeUndefined()
   expect((await call(entry)).status).toBe(404)
   expect((await call(`${root}model.glb`)).status).toBe(404)
+  expect((await call(download)).status).toBe(404)
   expect(await poll()).toEqual({ revision: 2 })
   expect(await data(2)).toEqual(house)
 })

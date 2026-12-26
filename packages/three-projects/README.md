@@ -17,6 +17,10 @@ The tests start a local read-only display server and check that it serves only v
 
 For live builds with project reads enabled, `ThreeProjectWorker.build` can return an optional `source` snapshot from the same input as the verified build. It includes the project directory, `index.html` and code under `src/`, not assets. If the code exceeds 1 MiB or is not UTF-8 text, the build proceeds without a snapshot. Only `files` are public build output. The bot owns [snapshot access and retention](../../docs/webui.md#enable-project-publishing).
 
+## Download the public HTML
+
+`GET` or `HEAD` on `/three/<canvasId>/download` (canvas) or `/download` (standalone host) selects the active public `index.html`. The response is an attachment. The downloaded HTML uses a `<base>` URL and a content security policy scoped to that revision. Public assets support credential-free cross-origin requests so a browser can load them from a saved file. The download does not include the assets or a private source snapshot.
+
 ## Project budget
 
 `THREE_PROJECT_MAX_MIB` sets a per-project limit in MiB. The source snapshot and the built artifact each get the full budget, not a share of it. The default is 128 MiB each. Each tree can contain up to 384 files. The two preview PNGs still share a separate 4 MiB limit.

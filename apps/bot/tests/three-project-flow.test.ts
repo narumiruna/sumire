@@ -224,7 +224,7 @@ async function setup(
   let sequence = 0
   const messages: Array<{ method: string; text: string; id: number; topic: unknown }> = []
   const receipt = { fail: false, failEdit: false, text: "" }
-  const canvas = { sent: vi.fn(async () => {}) }
+  const canvas = { sent: vi.fn(async (_markup: InlineKeyboardMarkup) => {}) }
   const transport: Transformer = async (_previous, method, payload) => {
     const data = payload as Record<string, unknown>
     const messageId = typeof data.message_id === "number" ? data.message_id : id++
@@ -239,15 +239,16 @@ async function setup(
       receipt.text = text
     }
     const markup = data.reply_markup as InlineKeyboardMarkup | undefined
-    const button = markup?.inline_keyboard[0]?.[0]
+    const button = markup?.inline_keyboard.at(-1)?.[0]
     if (
       method === "sendMessage" &&
+      markup &&
       button &&
       "callback_data" in button &&
       button.callback_data.startsWith("canvas:withdraw:")
     ) {
       buttons.push({ data: button.callback_data, id: messageId })
-      await canvas.sent()
+      await canvas.sent(markup)
     }
     if (method === "editMessageReplyMarkup" && button && "callback_data" in button) {
       buttons.push({ data: button.callback_data, id: messageId })
@@ -528,6 +529,16 @@ it.each([privateChat, group, forum])(
       expect(f.scenes.canvasDelivery(f.actor, pending.id)).toBe("sending")
       const notice = f.messages.find(({ text }) => text.includes(`/three/${pending.id}`))
       expect(notice?.text).toContain("畫布一開始是空白的，第一版通過驗證後會自動顯示")
+      const url = `${SUMIRE_ORIGIN}/three/${pending.id}`
+      expect(f.canvas.sent).toHaveBeenCalledWith({
+        inline_keyboard: [
+          [
+            { text: "開啟", url },
+            { text: "下載", url: `${url}/download` },
+          ],
+          [{ text: "撤下畫布", callback_data: `canvas:withdraw:${pending.id}` }],
+        ],
+      })
       expect(notice?.text).toContain("所有隨附素材都會自動公開")
       expect(notice?.text).toContain("回覆這則訊息或我對這張畫布的後續答覆")
       expect(f.store.activeCanvasRelease(f.actor, pending.id)).toBeUndefined()

@@ -10,39 +10,14 @@ import {
   readState,
 } from "./artifacts.js"
 import { validateThreeProjectBaseDomain } from "./domain.js"
+import { metadataOffset } from "./html-prologue.js"
+import { canvasPolicy, projectDirectives } from "./project-policy.js"
 import { threeProjectIdPattern, threeProjectLimits } from "./types.js"
 
-const directives = [
-  "default-src 'none'",
-  "script-src 'self'",
-  "style-src 'self'",
-  "img-src 'self' data: blob:",
-  "font-src 'self'",
-  "connect-src 'self' blob: data:",
-  "worker-src 'none'",
-  "base-uri 'none'",
-  "object-src 'none'",
-  "form-action 'none'",
-].join("; ")
+const directives = projectDirectives("'self'")
 export const contentSecurityPolicy = `${directives}; frame-ancestors 'none'`
 
-// The project has an opaque origin even on direct navigation. Only this revision supplies code or data.
-export function canvasPolicy(root: string, ancestor: string) {
-  return [
-    "sandbox allow-scripts",
-    "default-src 'none'",
-    `script-src ${root}`,
-    `style-src ${root}`,
-    `img-src ${root} data: blob:`,
-    `font-src ${root}`,
-    `connect-src ${root} blob: data:`,
-    "worker-src 'none'",
-    "object-src 'none'",
-    "base-uri 'none'",
-    "form-action 'none'",
-    `frame-ancestors ${ancestor}`,
-  ].join("; ")
-}
+export { canvasPolicy }
 
 const headers = {
   "Cache-Control": "no-store",
@@ -55,6 +30,13 @@ const headers = {
   "X-Content-Type-Options": "nosniff",
 }
 const standalone = { ...headers, "X-Frame-Options": "DENY" }
+const publicAssets = {
+  "Access-Control-Allow-Origin": "*",
+  "Cross-Origin-Resource-Policy": "cross-origin",
+}
+const standaloneAssets = { ...standalone, ...publicAssets }
+const inertPolicy =
+  "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 const maxStreamingResponses = 8
 // Keep the old 8 × 24 MiB envelope, or admit one entire larger release.
@@ -97,6 +79,35 @@ function empty(response: ServerResponse, status: number, extra?: Record<string, 
   response.end()
 }
 
+// Keep relative module and asset URLs on the verified revision when opened from disk.
+function downloadHtml(
+  response: ServerResponse,
+  bytes: Buffer,
+  offset: number,
+  root: string,
+  filename: string,
+) {
+  const meta = Buffer.from(
+    `<meta charset="utf-8"><meta name="referrer" content="no-referrer">` +
+      `<meta http-equiv="Content-Security-Policy" content="${projectDirectives(root, root)}">` +
+      `<base href="${root}">`,
+  )
+  response.writeHead(200, {
+    ...standalone,
+    "Content-Security-Policy": inertPolicy,
+    "Content-Type": "application/octet-stream",
+    "Content-Disposition": `attachment; filename="${filename}"`,
+    "Content-Length": String(bytes.length + meta.length),
+  })
+  if (response.req.method === "HEAD") {
+    response.end()
+    return
+  }
+  if (offset) response.write(bytes.subarray(0, offset))
+  response.write(meta)
+  response.end(bytes.subarray(offset))
+}
+
 function createFileSender() {
   let streaming = 0
   let streamingBytes = 0
@@ -133,7 +144,7 @@ function createFileSender() {
     file: NonNullable<ReturnType<typeof findFile>>,
     policy: Record<string, string>,
     stillPublic: () => boolean,
-    redirect?: string,
+    action?: { redirect: string } | { downloadRoot: string; id: string },
   ) => {
     const size = file.entry.size
     if (
@@ -159,9 +170,21 @@ function createFileSender() {
     })
     try {
       const bytes = await readDisplayFile(file.dir, file.entry, stop.signal)
+      const offset =
+        action && "downloadRoot" in action && response.req.method !== "HEAD"
+          ? await metadataOffset(bytes, stop.signal)
+          : 0
       if (response.destroyed) return
       if (!file.current() || !stillPublic()) return empty(response, 404)
-      if (redirect) return empty(response, 302, { Location: redirect })
+      if (action && "redirect" in action) return empty(response, 302, { Location: action.redirect })
+      if (action)
+        return downloadHtml(
+          response,
+          bytes,
+          offset,
+          action.downloadRoot,
+          `sumire-${action.id}-v${file.revision}.html`,
+        )
       response.writeHead(200, {
         ...policy,
         "Content-Type": file.mime,
@@ -180,19 +203,25 @@ export function createCanvasDisplay(publicPath: string, origin: string) {
   return async (
     response: ServerResponse,
     canvasId: string,
-    version: string,
-    path: string,
+    target: { version: string; path: string } | "download",
     current: () => CanvasRelease | undefined,
   ) => {
     try {
       const release = current()
+      if (!release && target === "download") {
+        response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" })
+        response.end("目前沒有可下載的公開版本。請在作品發布後再試。")
+        return
+      }
       if (
         !release ||
         !threeProjectIdPattern.test(release.projectId) ||
-        !threeProjectIdPattern.test(canvasId) ||
-        String(release.revision) !== version
+        !threeProjectIdPattern.test(canvasId)
       )
         return empty(response, 404)
+      const version = String(release.revision)
+      if (target !== "download" && target.version !== version) return empty(response, 404)
+      const path = target === "download" ? "index.html" : target.path
       const file = findFile(join(publicPath, release.projectId), path, version, release)
       if (!file) return empty(response, 404)
       const root = `${origin}/three/${canvasId}/project/${version}/`
@@ -201,12 +230,9 @@ export function createCanvasDisplay(publicPath: string, origin: string) {
         file,
         {
           ...headers,
-          "Access-Control-Allow-Origin": "*",
-          "Cross-Origin-Resource-Policy": "cross-origin",
+          ...publicAssets,
           "Content-Security-Policy":
-            path === "index.html"
-              ? canvasPolicy(root, origin)
-              : "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            path === "index.html" ? canvasPolicy(root, origin) : inertPolicy,
         },
         () => {
           const latest = current()
@@ -216,6 +242,7 @@ export function createCanvasDisplay(publicPath: string, origin: string) {
             latest.manifest === release.manifest
           )
         },
+        target === "download" ? { downloadRoot: root, id: canvasId } : undefined,
       )
     } catch {
       if (!response.headersSent) empty(response, 404)
@@ -267,13 +294,19 @@ export function createThreeProjectDisplay({
       }
       const versioned = /^\/v\/([1-9][0-9]{0,15})\/(.+)$/u.exec(request.url)
       const canvas = versioned?.[2] === "canvas.html"
-      const path = request.url === "/" || canvas ? "index.html" : versioned?.[2]
+      const download = request.url === "/download"
+      const path = request.url === "/" || canvas || download ? "index.html" : versioned?.[2]
       if (!path) return empty(response, 404)
       try {
         const file = findFile(join(publicPath, projectId), path, versioned?.[1])
         if (!file) return empty(response, 404)
-        const redirect = request.url === "/" ? `/v/${file.revision}/index.html` : undefined
-        void send(response, file, canvas ? embedded : standalone, () => true, redirect)
+        const action = download
+          ? { downloadRoot: `https://${projectId}.${domain}/v/${file.revision}/`, id: projectId }
+          : request.url === "/"
+            ? { redirect: `/v/${file.revision}/index.html` }
+            : undefined
+        const policy = canvas ? embedded : path === "index.html" ? standalone : standaloneAssets
+        void send(response, file, policy, () => true, action)
       } catch {
         return empty(response, 404)
       }

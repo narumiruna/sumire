@@ -171,13 +171,14 @@ function fixture() {
     }
     return bot.handleUpdate(update)
   }
+  const lastEdit = () => methods.findLast((entry) => entry.method === "editMessageReplyMarkup")
+  const keyboard = () =>
+    (lastEdit()?.payload.reply_markup as InlineKeyboardMarkup | undefined)?.inline_keyboard
   const button = () => {
-    const edit = methods.findLast((entry) => entry.method === "editMessageReplyMarkup")
-    const markup = edit?.payload.reply_markup as InlineKeyboardMarkup | undefined
-    const item = markup?.inline_keyboard[0]?.[0]
+    const item = keyboard()?.at(-1)?.[0]
     if (!item || !("callback_data" in item)) throw new Error("Missing button")
     expect(Buffer.byteLength(item.callback_data)).toBeLessThanOrEqual(64)
-    return { data: item.callback_data, messageId: Number(edit?.payload.message_id) }
+    return { data: item.callback_data, messageId: Number(lastEdit()?.payload.message_id) }
   }
   return {
     bot,
@@ -187,6 +188,7 @@ function fixture() {
     deliver,
     click,
     button,
+    keyboard,
     commit,
     methods,
     events,
@@ -291,6 +293,7 @@ describe("Telegram Three.js project preview", () => {
     expect(desktop?.payload.caption).toBe("桌面預覽")
     expect(mobile?.payload.caption).toBe("手機預覽")
     expect(f.store.bindPreview).toHaveBeenCalledExactlyOnceWith(owner, buildId, 102, [100, 101])
+    expect(f.keyboard()).toEqual([[{ text: "發布此版本", callback_data: previewButton.data }]])
     expect(f.button()).toEqual({ data: previewButton.data, messageId: 102 })
     expect(
       f.logs.map((log) => [
@@ -598,6 +601,13 @@ describe("Telegram Three.js project callbacks", () => {
       withdrawToken,
       100,
     )
+    expect(f.keyboard()).toEqual([
+      [
+        { text: "開啟", url },
+        { text: "下載", url: `${url}download` },
+      ],
+      [{ text: "撤下作品", callback_data: `three:withdraw:${withdrawToken}` }],
+    ])
     expect(f.button()).toEqual({ data: `three:withdraw:${withdrawToken}`, messageId: 100 })
     expect(JSON.stringify(f.methods)).not.toContain(untrusted)
     expect(f.logs.slice(3)).toMatchObject([
@@ -638,7 +648,12 @@ describe("Telegram Three.js project callbacks", () => {
     })
     await f.click()
     const notice = f.methods.find(({ method }) => method === "sendMessage")
-    expect(notice?.payload.text).toContain(`https://origin.example.test:8443/three/${canvasId}`)
+    const canvasUrl = `https://origin.example.test:8443/three/${canvasId}`
+    expect(notice?.payload.text).toContain(canvasUrl)
+    expect(f.keyboard()?.[0]).toEqual([
+      { text: "開啟", url: canvasUrl },
+      { text: "下載", url: `${canvasUrl}/download` },
+    ])
     expect(JSON.stringify(f.methods)).not.toContain(url)
     expect(f.button().data).toBe(`three:withdraw:${withdrawToken}`)
   })

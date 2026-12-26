@@ -1,6 +1,6 @@
 import type { FileHandle } from "node:fs/promises"
 import { artifactType } from "./artifacts.js"
-import { canvasPolicy } from "./display.js"
+import { canvasPolicy } from "./project-policy.js"
 import { threeProjectLimits as limits, type ProjectFile } from "./types.js"
 import { ThreeProjectWorkerError } from "./worker-progress.js"
 

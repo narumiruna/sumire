@@ -363,6 +363,8 @@ Optionally enable `threejs_read_project` to inspect the current live revision an
 2. Reply to the original public canvas message or a linked Sumire answer. Even a question or a proposed change without a build stays linked. For example, the creator can confirm a [one-time import](../../docs/webui.md#canvas-working-files) by replying directly to Sumire’s question. **Any member who sends as themselves in the original approved group and topic can edit and publish**, including on existing canvases. In private chats only the creator can edit. A link or file path does not grant edit access. If the reply is no longer linked, for example after `/reset`, reply to the original canvas message. If link delivery is uncertain, Sumire cannot publish or send a replacement link.
 3. Only the creator can withdraw the canvas in Telegram. Select **撤下畫布** or ask Sumire to unpublish it in the original chat and topic. After a reset, include the exact link for withdrawal. The administrator can restore public access at the same URL in [3D scenes](../../docs/webui.md#3d-scenes).
 
+In the Telegram link message, select **開啟** to view the work or **下載** to save the HTML of the current public version. For a new canvas, wait for the first verified build. The download can include a checkpoint. The HTML loads scripts, styles and other assets over the network. It is not an offline copy. If the version changes, download the new version. Withdrawing the work stops access to its assets.
+
 Links have no automatic expiry. A failed build, restart, `/cancel` or `/reset` leaves the canvas public, even if it is blank or shows an unfinished version. Existing JSON drawings remain viewable and can be withdrawn or restored. Sumire no longer creates, reads back or edits them through Pi tools. A new project on an existing live canvas does not modify the stored drawing.
 
 ## Publish an interactive Three.js project
@@ -377,7 +379,7 @@ While visible, the canvas checks for updates about every two seconds and can ski
 
 To roll back, reply to the canvas and ask to restore the preceding **final** version, even if a checkpoint is currently public. This changes the public release, not the working files. If the project has only checkpoints, there is nothing to restore.
 
-Standalone projects do not support checkpoints. Only the creator can update a project and confirm publication after reviewing the preview. Withdrawing a canvas does not recall downloaded copies or withdraw a separate standalone publication.
+Standalone projects do not support checkpoints. Only the creator can update a project and confirm publication after reviewing the preview. The publication message has the same **開啟** and **下載** buttons as a live canvas. Withdrawing a canvas does not recall downloaded copies or withdraw a separate standalone publication.
 
 ## Telegram message length and Morsel
 

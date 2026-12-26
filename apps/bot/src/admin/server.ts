@@ -275,7 +275,9 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
     }
     const project =
       isPublicScene &&
-      /^\/three\/([a-f0-9]{32})\/project\/([1-9][0-9]{0,15})\/(.+)$/u.exec(url.pathname)
+      /^\/three\/([a-f0-9]{32})\/(?:download|project\/([1-9][0-9]{0,15})\/(.+))$/u.exec(
+        url.pathname,
+      )
     if (project) {
       if (method !== "GET" && method !== "HEAD") {
         res.setHeader("allow", "GET, HEAD")
@@ -286,14 +288,13 @@ export function createAdminServer(config: AdminConfig, services: AdminServices) 
       if (
         !display ||
         !id ||
-        !revision ||
-        !file ||
         req.url !== url.pathname ||
         req.headers["service-worker"] ||
         ["serviceworker", "worker", "sharedworker"].includes(req.headers["sec-fetch-dest"] ?? "")
       )
         throw new AdminError(404, "Not found")
-      return display(res, id, revision, file, () => {
+      const target = revision && file ? { version: revision, path: file } : "download"
+      return display(res, id, target, () => {
         const canvas = services.scenes?.publicCanvas(id)
         return canvas && services.projectStore?.activeCanvasRelease(canvas.owner, id)
       })
