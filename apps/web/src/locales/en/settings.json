@@ -158,6 +158,7 @@
   "github.priorVerification": "Prior account verification: {{account}}.",
   "github.accountDuringAuthorization": "{{login}} (ID {{id}}) during GitHub authorization",
   "github.applicationSummary": "Application: {{state}}.",
+  "github.refreshSettings": "This revision is newer than the settings on this page. Review any drafts, then select {{action}} to load the latest settings.",
   "github.applicationRevision": "saved revision {{revision}}; applied {{applied}}; {{status}}",
   "github.restoreUsername": "Restore username {{username}}",
   "github.removeUsername": "Remove username {{username}}",

@@ -158,6 +158,7 @@
   "github.priorVerification": "以前のアカウント確認：{{account}}。",
   "github.accountDuringAuthorization": "GitHub 認証時の {{login}}（ID {{id}}）",
   "github.applicationSummary": "適用：{{state}}。",
+  "github.refreshSettings": "このリビジョンはこのページの設定より新しいものです。下書きを確認してから「{{action}}」を選択し、最新の設定を読み込んでください。",
   "github.applicationRevision": "保存済みリビジョン {{revision}}、適用済み {{applied}}、{{status}}",
   "github.restoreUsername": "ユーザー名 {{username}} を復元",
   "github.removeUsername": "ユーザー名 {{username}} を削除",

@@ -104,10 +104,8 @@ export function GithubNotifications({
       })
     return () => controller.abort()
   }, [active, application?.revision, onSessionExpired, reload])
-  const current =
-    !application || (connection && connection.revision > application.revision)
-      ? connection
-      : application
+  const newerConnection = connection && (!application || connection.revision > application.revision)
+  const current = newerConnection ? connection : application
   const blockers = mentionBlockers(saved, connection, current).filter(
     (key) =>
       key !== "github.blockerEmpty" && !(readFailed && key === "github.blockerCredentialUnknown"),
@@ -189,8 +187,15 @@ export function GithubNotifications({
                     {(key === "github.blockerApplicationPending" ||
                       key === "github.blockerApplicationFailed" ||
                       key === "github.blockerApplicationUnknown") && (
-                      <Button variant="soft" onClick={() => focusEditor("#application-status")}>
-                        {t("save.configuration")}
+                      <Button
+                        variant="soft"
+                        onClick={() =>
+                          focusEditor(
+                            newerConnection ? "#github-application-status" : "#application-status",
+                          )
+                        }
+                      >
+                        {t(newerConnection ? "github.statusDetails" : "save.configuration")}
                       </Button>
                     )}
                   </li>
@@ -226,7 +231,7 @@ export function GithubNotifications({
                   : t("github.noAccountMetadata"),
               })}
             </Text>
-            <Text as="p">
+            <Text as="p" id="github-application-status" tabIndex={-1}>
               {t("github.applicationSummary", {
                 state: current
                   ? t("github.applicationRevision", {
@@ -236,6 +241,7 @@ export function GithubNotifications({
                     })
                   : t("settings.unknownTitle"),
               })}
+              {newerConnection && <> {t("github.refreshSettings", { action: t("app.refresh") })}</>}
             </Text>
             <Text as="p">{t("github.remoteUnavailable")}</Text>
           </Disclosure>
