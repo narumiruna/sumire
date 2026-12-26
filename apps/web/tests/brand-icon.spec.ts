@@ -10,8 +10,8 @@ for (const width of [1440, 390]) {
     await expect(icon).toBeVisible()
     await expect(icon).toHaveAttribute("alt", "")
     await expect(icon).toHaveAttribute("aria-hidden", "true")
-    await expect(icon).toHaveCSS("width", width > 650 ? "36px" : "32px")
-    await expect(icon).toHaveCSS("height", width > 650 ? "36px" : "32px")
+    await expect(icon).toHaveCSS("width", width > 650 ? "42px" : "32px")
+    await expect(icon).toHaveCSS("height", width > 650 ? "42px" : "32px")
     await expect(page.getByRole("heading", { name: "Sumire", exact: true })).toBeVisible()
     await expect
       .poll(() =>
@@ -47,7 +47,14 @@ for (const setup of [false, true]) {
       page.getByRole("button", { name: setup ? "Register passkey" : "Sign in with passkey" }),
     ).toBeVisible()
 
-    await expect(page.getByText("/admin", { exact: true })).toHaveCount(setup ? 0 : 1)
+    await expect(page.getByText("/admin", { exact: true })).toHaveCount(0)
+    if (!setup) {
+      await page.getByRole("button", { name: "Set up a passkey" }).click()
+      await expect(page.getByText("/admin", { exact: true })).toBeVisible()
+      await expect(page.getByText(/system browser/)).toBeVisible()
+      await page.getByRole("button", { name: "Back to sign-in" }).click()
+      await expect(page.getByRole("button", { name: "Sign in with passkey" })).toBeVisible()
+    }
     const icon = page.locator(".session-content .brand-icon")
     await expect(icon).toBeVisible()
     await expect(icon).toHaveCSS("width", "44px")

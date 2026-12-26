@@ -71,6 +71,5 @@
   "access.resumeId": "ID {{id}} を再開",
   "access.undo": "元に戻す",
   "access.undoId": "ID {{id}} の変更を元に戻す",
-  "access.scrollHint": "横にスクロールすると、アクセス状態と操作が表示されます。",
   "access.empty": "承認済みのチャットはありません。Telegram ID を追加してください。"
 }

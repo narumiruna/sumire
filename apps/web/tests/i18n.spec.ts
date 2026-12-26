@@ -91,6 +91,47 @@ test("retained runtime metadata errors follow language changes without new reque
   }
 })
 
+test("the feedback toolbar and upload error change language without another request", async ({
+  page,
+}) => {
+  const requests = await adminFixture(page)
+  const launcher = page.locator(".feedback-launcher")
+  await launcher.getByRole("button", { name: "Report an issue", exact: true }).click()
+  await launcher.locator('input[type="file"]').setInputFiles({
+    name: "unsupported.gif",
+    mimeType: "image/gif",
+    buffer: Buffer.from("invalid"),
+  })
+  const before = [...requests]
+  for (const [locale, title, tools, upload, message] of [
+    [
+      "en",
+      "Report an issue",
+      "Feedback tools",
+      "Upload image",
+      "Choose a PNG, JPEG, or WebP image no larger than 8 MiB.",
+    ],
+    [
+      "ja",
+      "問題を報告",
+      "報告方法",
+      "画像をアップロード",
+      "8 MiB 以下の PNG、JPEG、WebP 画像を選んでください。",
+    ],
+    ["zh-TW", "回報問題", "回饋工具", "上傳圖片", "請選擇 8 MiB 以下的 PNG、JPEG 或 WebP 圖片。"],
+  ] as const) {
+    await page.locator(languageSelect).selectOption(locale)
+    await expect(launcher.getByRole("button", { name: title, exact: true })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    )
+    const toolbar = launcher.getByRole("group", { name: tools, exact: true })
+    await expect(toolbar.getByRole("button", { name: upload, exact: true })).toBeEnabled()
+    await expect(launcher.getByRole("alert")).toHaveText(message)
+    expect(requests).toEqual(before)
+  }
+})
+
 test("an explicit language choice persists after reload", async ({ page }) => {
   const requests = await adminFixture(page)
   await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("ja")

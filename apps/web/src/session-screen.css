@@ -100,6 +100,7 @@
   margin-top: 16px;
 }
 .session-content aside {
+  display: grid;
   margin-top: 6px;
   padding-top: 23px;
   border-top: 1px solid var(--surface-line);
@@ -112,6 +113,13 @@
 }
 .session-content aside span {
   display: inline-block;
+}
+.consent-permissions {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+.consent-permissions li + li {
+  margin-top: 8px;
 }
 .session-content aside code {
   padding: 0.12em 0.33em;

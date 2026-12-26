@@ -364,8 +364,63 @@
 .admin-shell .runtime-values-row + .runtime-values-row {
   margin-top: 14px;
 }
+.mcp-saved-list {
+  container-type: inline-size;
+}
 .admin-shell .mcp-connection-summary {
   padding: 16px;
+  overflow-wrap: anywhere;
+}
+.admin-shell .mcp-connection-row {
+  grid-template-columns: minmax(0, 1fr);
+}
+.mcp-permission-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.75fr) minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+.mcp-permission-grid > div {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+}
+.mcp-permission-grid dt {
+  color: var(--ink-muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+.mcp-permission-grid dd {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  min-width: 0;
+  margin: 0;
+  gap: 4px;
+}
+.admin-shell .mcp-summary-actions {
+  margin-top: 0;
+}
+@container (width >= 1000px) {
+  .admin-shell .mcp-connection-row {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+  .admin-shell .mcp-summary-actions {
+    justify-content: end;
+  }
+}
+@container (width < 640px) {
+  .mcp-permission-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .mcp-permission-grid > div {
+    grid-row: auto;
+    grid-template-rows: auto;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    align-items: baseline;
+    gap: 8px;
+  }
 }
 .admin-shell .mcp-summary-facts :is(.rt-DataListLabel, .rt-DataListValue),
 .admin-shell .mcp-summary-actions > button {
@@ -543,6 +598,12 @@
   }
   .admin-shell-durable > main > .workspace-header {
     margin-bottom: 12px;
+  }
+  .admin-shell-durable > main > .workspace-header .page-header__copy {
+    padding-block: 6px;
+  }
+  .admin-shell-durable > main > .workspace-header #current-section-heading {
+    line-height: 1.15;
   }
   .admin-shell .durable-copy-button {
     width: 44px;

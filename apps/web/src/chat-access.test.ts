@@ -74,6 +74,12 @@ describe("chat access table", () => {
       expect(html.match(/<table\b/g)).toHaveLength(1)
       expect(html.match(/scope="col"/g)).toHaveLength(4)
       expect(html.match(/scope="row"/g)).toHaveLength(3)
+      expect(html.match(/role="rowheader"/g)).toHaveLength(3)
+      expect(html.match(/role="cell"/g)).toHaveLength(9)
+      for (const column of ["type", "status", "actions"]) {
+        expect(html).toContain(`id="access-${column}"`)
+        expect(html).toContain(`headers="access-chat-42 access-${column}"`)
+      }
       expect(html).not.toContain('role="tab"')
     }
   })

@@ -89,6 +89,8 @@
   "provider.loginReadFailed": "Could not read provider login. Retry or cancel the interaction.",
   "provider.dirtyHelp": "Save or discard pending settings before changing provider credentials.",
   "provider.configuredList": "Configured providers",
+  "provider.managed": "Managed providers",
+  "provider.availableToAdd": "Available to add",
   "provider.search": "Search providers",
   "provider.add": "Add provider",
   "provider.status": "Provider status",

@@ -91,12 +91,14 @@ async function serveViewer(
   return { dataHeaders, unexpectedRequests }
 }
 
+const cameraControls = (page: Page) => page.getByRole("toolbar", { name: "Camera controls" })
+
 function sceneFrame(canvas: Locator, path?: string) {
   return canvas.screenshot({
     path,
     scale: "css",
     style:
-      "#scene-info, #scene-info-button { opacity: 0 !important; } canvas { outline: none !important; }",
+      "#scene-info, #scene-controls { opacity: 0 !important; } canvas { outline: none !important; }",
   })
 }
 
@@ -124,7 +126,10 @@ test("fills the viewport, supports drag and keyboard controls, and reloads edits
   await expect(canvas).toHaveCSS("border-radius", "0px")
   await expect(canvas).toHaveAccessibleDescription(/A red gable roof.*right-button drag.*Shift/)
   await expect(panel).toBeHidden()
-  await expect(page.getByRole("button")).toHaveCount(1)
+  const toolbar = cameraControls(page)
+  await expect(toolbar).toBeVisible()
+  await expect(toolbar.getByRole("button")).toHaveText(["Zoom in", "Zoom out", "Reset view"])
+  await expect(page.getByRole("button")).toHaveCount(4)
   await page.keyboard.press("Tab")
   await expect(canvas).toBeFocused()
   const screenshot = () => sceneFrame(canvas)
@@ -161,21 +166,27 @@ test("fills the viewport, supports drag and keyboard controls, and reloads edits
   await expect(page.getByText(description, { exact: true })).toBeVisible()
   await expect(page.locator("header img, header strong")).toHaveCount(0)
   expect(await canvas.boundingBox()).toEqual(bounds)
+  await page.keyboard.press("Escape")
+  await expect(panel).toBeHidden()
+  await expect(info).toBeFocused()
+
   await page.keyboard.press("Tab")
-  await expect(page.getByRole("button", { name: "Zoom in" })).toBeFocused()
+  await expect(toolbar.getByRole("button", { name: "Zoom in" })).toBeFocused()
+  await page.keyboard.press("ArrowLeft")
+  await expect(toolbar.getByRole("button", { name: "Reset view" })).toBeFocused()
+  await page.keyboard.press("ArrowRight")
+  await expect(toolbar.getByRole("button", { name: "Zoom in" })).toBeFocused()
   await page.keyboard.press("Enter")
   const zoomed = await screenshot()
   expect(zoomed.equals(keyboardPanned)).toBe(false)
   await page.keyboard.press("Tab")
-  await expect(page.getByRole("button", { name: "Zoom out" })).toBeFocused()
+  await expect(toolbar.getByRole("button", { name: "Zoom out" })).toBeFocused()
   await page.keyboard.press("Enter")
   expect((await screenshot()).equals(zoomed)).toBe(false)
   await page.keyboard.press("Tab")
-  await expect(page.getByRole("button", { name: "Reset view" })).toBeFocused()
+  await expect(toolbar.getByRole("button", { name: "Reset view" })).toBeFocused()
   await page.keyboard.press("Enter")
-  await page.keyboard.press("Escape")
   await expect(panel).toBeHidden()
-  await expect(info).toBeFocused()
   await canvas.focus()
   expect((await screenshot()).equals(initial)).toBe(true)
 
@@ -207,8 +218,21 @@ test("fills the viewport, supports drag and keyboard controls, and reloads edits
   expect(pixels.area).toBeLessThanOrEqual(4_000_000)
   expect(await canvas.boundingBox()).toEqual({ x: 0, y: 0, width: 320, height: 650 })
   await expect(panel).toBeHidden()
+  await expect(toolbar).toBeInViewport({ ratio: 1 })
+  const infoBox = await info.boundingBox()
+  if (!infoBox) throw new Error("Missing scene information button")
+  for (const button of await toolbar.getByRole("button").all()) {
+    const box = await button.boundingBox()
+    if (!box) throw new Error("Missing camera control")
+    expect(box.height).toBeGreaterThanOrEqual(44)
+    expect(box.width).toBeGreaterThanOrEqual(44)
+    expect(box.x + box.width).toBeLessThan(infoBox.x)
+    expect(box.y + box.height).toBeLessThan(80)
+    expect((await contrast(button)).text).toBeGreaterThanOrEqual(4.5)
+  }
   await info.click()
-  await expect(page.getByRole("button", { name: "Reset view" })).toBeVisible()
+  await expect(panel).toBeVisible()
+  await expect(toolbar.getByRole("button", { name: "Reset view" })).toBeVisible()
 })
 
 test("resets the view with a middle click and still zooms with the wheel", async ({ page }) => {
@@ -269,6 +293,7 @@ test("keeps the description visible when WebGL 2 is unavailable", async ({ page 
   await expect(page.getByRole("status")).toContainText("WebGL 2, which is unavailable")
   await expect(page.locator("canvas")).toBeHidden()
   await expect(page.getByRole("button", { name: "Scene information" })).toBeHidden()
+  await expect(cameraControls(page)).toBeHidden()
 })
 
 test("shows unavailable when the public data endpoint returns 404", async ({ page }) => {
@@ -276,6 +301,7 @@ test("shows unavailable when the public data endpoint returns 404", async ({ pag
   await page.goto(scenePath)
   await expect(page.getByRole("status")).toHaveText("This scene is not available.")
   await expect(page.locator("canvas")).toBeHidden()
+  await expect(cameraControls(page)).toBeHidden()
 })
 
 test("renders extended scene features and lets reduced-motion users opt into animation", async ({
@@ -363,6 +389,7 @@ test("rejects invalid scene data before requesting a WebGL context", async ({ pa
   await expect(page.getByRole("status")).toContainText("Could not load this scene")
   await expect(page.locator("canvas")).toBeHidden()
   await expect(page.locator("html[data-webgl-requested]")).toHaveCount(0)
+  await expect(cameraControls(page)).toBeHidden()
 })
 
 test("casts a shadow even when a caster is farther from the target than the authored light", async ({
@@ -606,6 +633,7 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
     for (const page of viewers) {
       await expect(page.getByRole("status")).toHaveText("正在創作中…")
       await expect(page.locator("#scene-info-button")).toBeHidden()
+      await expect(cameraControls(page)).toBeHidden()
       await expect(page.locator("canvas")).toBeHidden()
       await expect(page.locator("canvas")).not.toHaveAttribute("data-engine")
       await page.screenshot({
@@ -706,6 +734,7 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
     offline = true
     for (const page of viewers) {
       await expect(page.getByRole("status")).toContainText("Live updates paused")
+      await expect(cameraControls(page)).toBeVisible()
       await expect(page.locator("canvas")).toBeVisible()
     }
     const interrupted = await Promise.all(viewers.map(visibleScene))
@@ -747,10 +776,13 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
       await expect(frame.contentFrame().getByRole("heading")).toHaveText("Build 1")
       await expect(page.locator("a")).toHaveCount(0)
       await expect(page.locator("canvas")).toBeHidden()
+      await expect(cameraControls(page)).toBeHidden()
       await page.getByRole("button", { name: "Show drawing" }).click()
       await expect(frame).toHaveCount(0)
       await expect(page.locator("canvas")).toBeVisible()
+      await expect(cameraControls(page)).toBeVisible()
       await page.getByRole("button", { name: "Show project" }).click()
+      await expect(cameraControls(page)).toBeHidden()
       await expect(frame.contentFrame().getByRole("heading")).toHaveText("Build 1")
       expect(requests.get(page)?.filter((x) => x === "/data")).toHaveLength(5)
     }
@@ -779,6 +811,7 @@ test("two anonymous viewers follow live stages, recover and stop on withdrawal",
       await expect(page.getByRole("status")).toHaveText("This scene is not available.")
       await expect(page.locator("canvas")).toBeHidden()
       await expect(page.locator("#toggle-project")).toBeHidden()
+      await expect(cameraControls(page)).toBeHidden()
       await expect(page.locator("iframe")).toHaveCount(0)
       await expect(page.locator("#scene-description")).toBeEmpty()
       await expect(page).toHaveTitle("3D scene | Sumire")
@@ -836,11 +869,17 @@ test.describe("mobile viewer", () => {
     expect(panned.equals(initial)).toBe(false)
 
     const panel = page.locator("#scene-info")
+    await expect(panel).toBeHidden()
+    // Move the touch highlight off the toolbar before comparing rendered frames.
+    await cameraControls(page).getByRole("button", { name: "Zoom in" }).tap()
+    await canvas.tap({ position: { x: 20, y: 820 } })
+    expect((await sceneFrame(canvas)).equals(panned)).toBe(false)
+    await cameraControls(page).getByRole("button", { name: "Reset view" }).tap()
+    await canvas.tap({ position: { x: 20, y: 820 } })
+    await expect.poll(async () => (await sceneFrame(canvas)).equals(initial)).toBe(true)
     await page.getByRole("button", { name: "Scene information" }).tap()
     await expect(panel).toBeVisible()
     expect(await canvas.boundingBox()).toEqual(bounds)
-    await page.getByRole("button", { name: "Zoom in" }).tap()
-    expect((await sceneFrame(canvas)).equals(panned)).toBe(false)
     await page.getByRole("button", { name: "Play animation" }).tap()
     await page.getByRole("button", { name: "Pause animation" }).tap()
     await expect(page.getByRole("button", { name: "Play animation" })).toBeVisible()

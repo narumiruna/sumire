@@ -23,22 +23,24 @@
           </header>
           <p id="status" role="status">This scene needs JavaScript to load.</p>
         </div>
+        <div id="scene-controls" hidden>
+          <button id="scene-info-button" type="button" aria-label="Scene information" popovertarget="scene-info">
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 11v5m0-8h.01" />
+            </svg>
+          </button>
+          <div id="camera-controls" role="toolbar" aria-label="Camera controls">
+            <button id="zoom-in" type="button">Zoom in</button>
+            <button id="zoom-out" type="button">Zoom out</button>
+            <button id="reset-view" type="button">Reset view</button>
+          </div>
+        </div>
       </div>
       <button type="button" id="toggle-project" hidden>Show drawing</button>
       <p id="updates-paused" role="status" hidden>Live updates paused. Retrying…</p>
-      <button id="scene-info-button" type="button" aria-label="Scene information" popovertarget="scene-info" hidden>
-        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 11v5m0-8h.01" />
-        </svg>
-      </button>
       <section id="scene-info" aria-labelledby="scene-title" popover hidden>
-        <div class="buttons">
-          <button id="zoom-in" type="button">Zoom in</button>
-          <button id="zoom-out" type="button">Zoom out</button>
-          <button id="reset-view" type="button">Reset view</button>
-          <button id="toggle-motion" type="button" hidden>Play animation</button>
-        </div>
+        <button id="toggle-motion" type="button" hidden>Play animation</button>
         <p id="view-help">Orbit with a left-button drag, one finger, or the arrow keys. Pan with a right-button drag, two fingers, or Shift + an arrow key. Scroll, pinch, or use + and − to zoom. Click the middle mouse button to reset the view.</p>
       </section>
     </main>

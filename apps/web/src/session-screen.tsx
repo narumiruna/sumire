@@ -1,6 +1,6 @@
 import { ExclamationTriangleIcon } from "@radix-ui/react-icons"
 import { Button, Callout, Heading } from "@radix-ui/themes"
-import type { ReactNode } from "react"
+import { type ReactNode, useState } from "react"
 import { Trans } from "react-i18next"
 import garden from "./assets/sumire-garden.svg?no-inline"
 import { BrandIcon } from "./brand-icon.js"
@@ -49,15 +49,44 @@ export function SessionScreen({
 
 export function PasskeyScreen({
   registering,
+  recovery,
+  onBack,
   busy,
   error,
   onSignIn,
 }: {
   registering: boolean
+  recovery: boolean
+  onBack: () => void
   busy: boolean
   error: string
   onSignIn: () => void
 }) {
+  const [firstVisit, setFirstVisit] = useState(false)
+  if (recovery || (!registering && firstVisit))
+    return (
+      <SessionScreen title={t(recovery ? "app.setupFailed" : "app.setupPasskey")}>
+        <aside>
+          {recovery && <strong role="alert">{t("app.setupRecovery")}</strong>}
+          <p>
+            <Trans
+              i18nKey="app.firstVisitHelp"
+              components={{ command: <code />, step: <span /> }}
+            />
+          </p>
+          <p>{t("app.setupBrowser")}</p>
+        </aside>
+        <Button
+          variant="soft"
+          onClick={() => {
+            setFirstVisit(false)
+            onBack()
+          }}
+        >
+          {t("app.backToSignIn")}
+        </Button>
+      </SessionScreen>
+    )
   return (
     <SessionScreen description={registering ? t("app.registerHelp") : undefined} error={error}>
       <Button disabled={busy} onClick={onSignIn}>
@@ -81,12 +110,9 @@ export function PasskeyScreen({
       {!registering && (
         <aside>
           <strong>{t("app.firstVisit")}</strong>
-          <p>
-            <Trans
-              i18nKey="app.firstVisitHelp"
-              components={{ command: <code />, step: <span /> }}
-            />
-          </p>
+          <Button mt="2" variant="soft" disabled={busy} onClick={() => setFirstVisit(true)}>
+            {t("app.setupPasskey")}
+          </Button>
         </aside>
       )}
     </SessionScreen>

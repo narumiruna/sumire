@@ -335,6 +335,84 @@ test("changing language updates the list in place without reading the Issues API
   await expect(title).toBeVisible()
 })
 
+test("issue details and deletion warnings follow the language without changing report data or drafts", async ({
+  page,
+}) => {
+  const state = await fixture(page)
+  const issue = sampleIssue(21, "改善案を検討", { description: "不要翻譯這份回饋。" })
+  state.issues.push(issue)
+  await page.clock.setFixedTime(new Date(issue.updatedAt))
+  await page.route("**/api/issues/21/analysis", (route) =>
+    route.fulfill({
+      json: {
+        available: true,
+        analyses: [
+          { ...analysisFixture(), issueId: 21, state: "completed", report: proposalReport },
+        ],
+      },
+    }),
+  )
+  await navigate(page, "Issues")
+  await issueTitle(page, issue.title).click()
+  const detail = page.getByRole("article", { name: "#21 改善案を検討", exact: true })
+  const context = detail.getByRole("textbox")
+  await context.fill("Keep my draft")
+  const reads = [...state.reads]
+  const prompts: string[] = []
+  page.on("dialog", (dialog) => {
+    prompts.push(dialog.message())
+    return dialog.dismiss()
+  })
+  for (const [locale, status, close, remove, warning] of [
+    [
+      "en",
+      "Open",
+      "Close issue",
+      "Delete permanently",
+      "Permanently delete issue #21 and its screenshot? This cannot be undone. Copies in backups must be deleted separately.",
+    ],
+    [
+      "ja",
+      "オープン",
+      "報告をクローズ",
+      "完全に削除",
+      "報告 #21 とそのスクリーンショットを完全に削除しますか？ この操作は取り消せません。バックアップに残るコピーは別途削除してください。",
+    ],
+    [
+      "zh-TW",
+      "開啟中",
+      "關閉回饋",
+      "永久刪除",
+      "要永久刪除回饋 #21 及其截圖嗎？此操作無法復原，備份中的副本須另行刪除。",
+    ],
+  ] as const) {
+    await page.locator(".language-selector select").selectOption(locale)
+    await expect(detail.getByText(status, { exact: true })).toBeVisible()
+    await expect(detail.getByRole("button", { name: close, exact: true })).toBeEnabled()
+    await expect(detail.getByText(issue.description, { exact: true })).toBeVisible()
+    await expect(detail.getByText(proposalReport.summary, { exact: true })).toBeVisible()
+    await expect(context).toHaveValue("Keep my draft")
+    const { date, time } = await page.evaluate(
+      ({ locale, at }) => ({
+        date: new Date(at).toLocaleString(locale),
+        time: new Date(at).toLocaleTimeString(locale),
+      }),
+      { locale, at: issue.createdAt },
+    )
+    await expect(detail.locator(".issue-report-meta")).toContainText(`${issue.section} · ${date}`)
+    await expect(detail.getByRole("region")).toContainText(time)
+    await detail.getByRole("button", { name: remove, exact: true }).click()
+    expect(prompts.at(-1)).toBe(warning)
+    expect(state.issues).toEqual([issue])
+    expect(state.reads).toEqual(reads)
+  }
+  await detail.getByRole("button", { name: "關閉回饋", exact: true }).click()
+  await expect(detail.getByText("已關閉", { exact: true })).toBeVisible()
+  await detail.getByRole("button", { name: "重新開啟", exact: true }).click()
+  await expect(detail.getByText("開啟中", { exact: true })).toBeVisible()
+  expect(issue.revision).toBe(3)
+})
+
 test("keyboard return restores the title, or focuses the filter if the row is gone", async ({
   page,
 }) => {
@@ -355,7 +433,7 @@ test("keyboard return restores the title, or focuses the filter if the row is go
   await page.getByRole("button", { name: "Next page", exact: true }).press("Enter")
   const earlier = issueTitle(page, "Earlier report")
   const selection = page.getByRole("heading", { name: "#1 Earlier report", exact: true })
-  const back = page.getByRole("button", { name: "返回列表", exact: true })
+  const back = page.getByRole("button", { name: "Back to list", exact: true })
   const listReads = () => state.reads.filter((read) => /^\/api\/issues(?:\?|$)/.test(read))
   const pages = ["/api/issues", "/api/issues?state=open", "/api/issues?state=open&before=2"]
   await earlier.press("Enter")
@@ -379,10 +457,10 @@ test("keyboard return restores the title, or focuses the filter if the row is go
   try {
     await page.keyboard.press("Enter")
     await expect(selection).toBeVisible()
-    const close = page.getByRole("button", { name: "關閉回饋", exact: true })
+    const close = page.getByRole("button", { name: "Close issue", exact: true })
     await expect(close).toBeEnabled()
     await close.press("Enter")
-    await expect(page.getByRole("button", { name: "重新開啟", exact: true })).toBeVisible()
+    await expect(page.getByRole("button", { name: "Reopen issue", exact: true })).toBeVisible()
     await expect(back).toBeEnabled()
     await back.press("Enter")
     await expect(listStatus(page, "Loading feedback…")).toBeVisible()
@@ -583,9 +661,9 @@ test("lists Issues MCP grants and revokes only the grant explicitly confirmed", 
 })
 
 async function textFeedback(page: Page, text: string) {
-  await page.getByRole("button", { name: "回報問題", exact: true }).click()
-  await page.getByRole("button", { name: "文字", exact: true }).click()
-  const dialog = page.getByRole("dialog", { name: "回報問題", exact: true })
+  await page.getByRole("button", { name: "Report an issue", exact: true }).click()
+  await page.getByRole("button", { name: "Text only", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "Report an issue", exact: true })
   await dialog.getByRole("textbox").fill(text)
   return dialog
 }
@@ -597,7 +675,7 @@ for (const width of [1440, 390]) {
     const state = await fixture(page)
     await navigate(page, "Model Providers")
     const dialog = await textFeedback(page, "讓模型選擇器更清楚 <script>alert(1)</script>")
-    await dialog.getByRole("button", { name: "送出回饋", exact: true }).click()
+    await dialog.getByRole("button", { name: "Send feedback", exact: true }).click()
     await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible()
     await expect(
       page
@@ -615,9 +693,9 @@ for (const width of [1440, 390]) {
       "requestId",
       "source",
     ])
-    await page.getByRole("button", { name: "關閉回饋", exact: true }).click()
-    await expect(page.getByRole("button", { name: "重新開啟", exact: true })).toBeVisible()
-    await page.getByRole("button", { name: "返回列表", exact: true }).click()
+    await page.getByRole("button", { name: "Close issue", exact: true }).click()
+    await expect(page.getByRole("button", { name: "Reopen issue", exact: true })).toBeVisible()
+    await page.getByRole("button", { name: "Back to list", exact: true }).click()
     await expect(page.getByRole("table")).toContainText("Closed")
     await filters(page).getByRole("button", { name: "Open", exact: true }).click()
     await expect(page.getByText("No feedback matches this filter.", { exact: true })).toBeVisible()
@@ -630,9 +708,9 @@ test("captures a frozen page, draws, redacts, crops, previews and submits image-
   page,
 }) => {
   const state = await fixture(page)
-  await page.getByRole("button", { name: "回報問題", exact: true }).click()
-  await page.getByRole("button", { name: "截圖", exact: true }).click()
-  const dialog = page.getByRole("dialog", { name: "回報問題", exact: true })
+  await page.getByRole("button", { name: "Report an issue", exact: true }).click()
+  await page.getByRole("button", { name: "Screenshot", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "Report an issue", exact: true })
   await expect(dialog).toBeVisible({ timeout: 20000 })
   const canvas = dialog.locator("canvas")
   const box = await canvas.boundingBox()
@@ -644,12 +722,12 @@ test("captures a frozen page, draws, redacts, crops, previews and submits image-
     await page.mouse.up()
   }
   await drag(0.2, 0.2, 0.3, 0.3)
-  await dialog.getByRole("button", { name: "遮蔽", exact: true }).click()
+  await dialog.getByRole("button", { name: "Redact", exact: true }).click()
   await drag(0.1, 0.1, 0.4, 0.4)
-  await dialog.getByRole("button", { name: "裁切", exact: true }).click()
+  await dialog.getByRole("button", { name: "Crop", exact: true }).click()
   await drag(0.05, 0.05, 0.6, 0.6)
-  await dialog.getByRole("button", { name: "預覽送出圖片", exact: true }).click()
-  const preview = dialog.getByRole("img", { name: "即將送出的裁切與標註圖片" })
+  await dialog.getByRole("button", { name: "Preview image", exact: true }).click()
+  const preview = dialog.getByRole("img", { name: "Cropped and annotated image to submit" })
   await expect(preview).toBeVisible()
   const dimensions = await preview.evaluate((image: HTMLImageElement) => ({
     width: image.naturalWidth,
@@ -674,8 +752,12 @@ test("captures a frozen page, draws, redacts, crops, previews and submits image-
     ]
   })
   expect(redactedPixel).toEqual([17, 17, 17, 255])
-  await dialog.getByRole("button", { name: "送出回饋", exact: true }).click()
+  await dialog.getByRole("button", { name: "Send feedback", exact: true }).click()
   await expect(page.locator(".issue-screenshot")).toBeVisible()
+  await expect(
+    page.getByRole("img", { name: "Annotated screenshot for issue #1", exact: true }),
+  ).toBeVisible()
+  await expect(page.getByText("No description provided.", { exact: true })).toBeVisible()
   const savedDimensions = await page
     .locator(".issue-screenshot")
     .evaluate(async (image: HTMLImageElement) => {
@@ -691,10 +773,43 @@ test("captures a frozen page, draws, redacts, crops, previews and submits image-
 test("sensitive pages disable capture without disabling text reports", async ({ page }) => {
   await fixture(page)
   await navigate(page, "Secrets & variables")
-  await page.getByRole("button", { name: "回報問題", exact: true }).click()
-  await expect(page.getByRole("button", { name: "截圖", exact: true })).toBeDisabled()
-  await page.getByRole("button", { name: "文字", exact: true }).click()
-  await expect(page.getByRole("dialog", { name: "回報問題", exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "Report an issue", exact: true }).click()
+  await expect(page.getByRole("button", { name: "Screenshot", exact: true })).toBeDisabled()
+  await page.getByRole("button", { name: "Text only", exact: true }).click()
+  await expect(page.getByRole("dialog", { name: "Report an issue", exact: true })).toBeVisible()
+})
+
+test("localized text feedback keeps sensitive capture disabled and submits the stable page ID", async ({
+  page,
+}) => {
+  const state = await fixture(page)
+  await navigate(page, "Secrets & variables")
+  const language = page.locator(".language-selector select")
+  await language.selectOption("ja")
+  await page.getByRole("button", { name: "問題を報告", exact: true }).click()
+  await expect(page.getByRole("button", { name: "スクリーンショット", exact: true })).toBeDisabled()
+  await page.getByRole("button", { name: "テキストのみ", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "問題を報告", exact: true })
+  await expect(dialog).toContainText("報告元：シークレットと変数。")
+  const description = dialog.getByRole("textbox", { name: "説明", exact: true })
+  await description.fill("A report in English")
+  let warning = ""
+  page.once("dialog", (prompt) => {
+    warning = prompt.message()
+    return prompt.dismiss()
+  })
+  await dialog.getByRole("button", { name: "キャンセル", exact: true }).click()
+  expect(warning).toBe("未送信のフィードバックを破棄しますか？")
+  await expect(description).toHaveValue("A report in English")
+  await dialog.getByRole("button", { name: "フィードバックを送信", exact: true }).click()
+  await expect(listStatus(page, "フィードバック #1 を保存しました。")).toBeVisible()
+  expect(state.submissions[0]?.source.section).toBe("Secrets & variables")
+  await language.selectOption("zh-TW")
+  await expect(listStatus(page, "回饋 #1 已儲存。")).toBeVisible()
+  await expect(
+    page.getByRole("heading", { name: "#1 A report in English", exact: true }),
+  ).toBeVisible()
+  expect(state.submissions).toHaveLength(1)
 })
 
 test("an ambiguous network result retries the exact same request ID and content", async ({
@@ -730,9 +845,22 @@ test("an ambiguous network result retries the exact same request ID and content"
     })
   })
   const dialog = await textFeedback(page, "Retry safely")
-  await dialog.getByRole("button", { name: "送出回饋", exact: true }).click()
+  await dialog.getByRole("button", { name: "Send feedback", exact: true }).click()
   await expect(dialog.getByRole("textbox")).toBeDisabled()
-  await dialog.getByRole("button", { name: "重試相同提交", exact: true }).click()
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Retrying the same submission won’t create a duplicate.",
+  )
+  let warning = ""
+  page.once("dialog", (prompt) => {
+    warning = prompt.message()
+    return prompt.dismiss()
+  })
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  expect(warning).toBe(
+    "Your feedback may already be saved. Close and discard the local draft anyway?",
+  )
+  await expect(dialog.getByRole("textbox")).toHaveValue("Retry safely")
+  await dialog.getByRole("button", { name: "Retry the same submission", exact: true }).click()
   await expect(dialog).not.toBeVisible()
   expect(submissions).toHaveLength(2)
   expect(submissions[1]).toEqual(submissions[0])
@@ -744,7 +872,7 @@ test("expiry clears feedback drafts and returns to sign-in", async ({ page }) =>
     route.fulfill({ status: 401, json: { error: "Session expired" } }),
   )
   const dialog = await textFeedback(page, "private draft")
-  await dialog.getByRole("button", { name: "送出回饋", exact: true }).click()
+  await dialog.getByRole("button", { name: "Send feedback", exact: true }).click()
   await expect(dialog).not.toBeVisible()
   await expect(
     page.getByRole("button", { name: "Sign in with passkey", exact: true }),
@@ -932,7 +1060,7 @@ for (const width of [1440, 390]) {
     })
     const dialog = await textFeedback(page, "改善操作區")
     await expect(dialog.getByRole("checkbox")).not.toBeChecked()
-    await dialog.getByRole("button", { name: "送出回饋", exact: true }).click()
+    await dialog.getByRole("button", { name: "Send feedback", exact: true }).click()
     const panel = page.getByRole("region", { name: "Agent analysis", exact: true })
     await expect(panel.getByText("Previous analyses", { exact: true })).toHaveCount(0)
     await panel.getByText("Run details", { exact: true }).click()
@@ -966,7 +1094,7 @@ test("analysis consent is explicit on feedback collection", async ({ page }) => 
   const state = await fixture(page)
   const dialog = await textFeedback(page, "送出後分析")
   await dialog.getByRole("checkbox").check()
-  await dialog.getByRole("button", { name: "送出回饋", exact: true }).click()
+  await dialog.getByRole("button", { name: "Send feedback", exact: true }).click()
   await expect(dialog).not.toBeVisible()
   expect(state.submissions[0]?.analyze).toBe(true)
 })
@@ -984,7 +1112,7 @@ test("analysis polling recovers from a failed metadata read", async ({ page }) =
     await route.fulfill({ json: { available: true, analyses: [analysis] } })
   })
   const dialog = await textFeedback(page, "Poll for analysis")
-  await dialog.getByRole("button", { name: "送出回饋", exact: true }).click()
+  await dialog.getByRole("button", { name: "Send feedback", exact: true }).click()
   const panel = page.getByRole("region", { name: "Agent analysis", exact: true })
   await expect(panel.getByText("Analyzing", { exact: true })).toBeVisible()
   await expect(panel.getByRole("alert")).toHaveText("Analysis temporarily unavailable")
@@ -1022,15 +1150,19 @@ test("analysis admission retries the same immutable payload and supports cancell
     await route.fulfill({ json: { available: true, analyses: [analysis] } })
   })
   const dialog = await textFeedback(page, "等待確認")
-  await dialog.getByRole("button", { name: "送出回饋", exact: true }).click()
+  await dialog.getByRole("button", { name: "Send feedback", exact: true }).click()
   const panel = page.getByRole("region", { name: "Agent analysis", exact: true })
   await panel.getByLabel("Additional context (optional)").fill("只需線框")
   await panel.getByRole("button", { name: "Request analysis", exact: true }).click()
   await expect(panel.getByLabel("Additional context (optional)")).toBeDisabled()
+  await expect(panel.getByRole("alert")).toHaveText(
+    "Analysis operation failed. Refresh to confirm the saved state.",
+  )
   await panel.getByRole("button", { name: "Retry the same request", exact: true }).click()
   await expect(
     panel.getByRole("button", { name: "Retry the same request", exact: true }),
   ).toBeEnabled()
+  await expect(panel.getByRole("alert")).toHaveText("Rate limited")
   await expect(panel.getByLabel("Additional context (optional)")).toBeDisabled()
   await panel.getByRole("button", { name: "Retry the same request", exact: true }).click()
   await expect.poll(() => inputs.length).toBe(3)
@@ -1051,11 +1183,11 @@ async function whiteImageFeedback(page: Page) {
     context.fillRect(0, 0, 400, 200)
     return canvas.toDataURL("image/png").split(",")[1] ?? ""
   })
-  await page.getByRole("button", { name: "回報問題", exact: true }).click()
+  await page.getByRole("button", { name: "Report an issue", exact: true }).click()
   await page
     .locator('.feedback-launcher input[type="file"]')
     .setInputFiles({ name: "white.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") })
-  const dialog = page.getByRole("dialog", { name: "回報問題", exact: true })
+  const dialog = page.getByRole("dialog", { name: "Report an issue", exact: true })
   await expect(dialog.locator("canvas")).toBeVisible()
   return dialog
 }
@@ -1077,14 +1209,16 @@ test("discards a capture if the viewport changes while its first lazy import is 
     await route.continue()
   })
   try {
-    await page.getByRole("button", { name: "回報問題", exact: true }).click()
-    await page.getByRole("button", { name: "截圖", exact: true }).click()
+    await page.getByRole("button", { name: "Report an issue", exact: true }).click()
+    await page.getByRole("button", { name: "Screenshot", exact: true }).click()
     await importStarted
     await page.setViewportSize({ width: 1100, height: 850 })
     release()
-    await expect(page.getByRole("alert")).toContainText("擷取期間視窗大小已變更")
-    await expect(page.getByRole("dialog", { name: "回報問題", exact: true })).not.toBeVisible()
-    await expect(page.getByRole("button", { name: "回報問題", exact: true })).toBeEnabled()
+    await expect(page.getByRole("alert")).toContainText("The window size changed during capture")
+    await expect(
+      page.getByRole("dialog", { name: "Report an issue", exact: true }),
+    ).not.toBeVisible()
+    await expect(page.getByRole("button", { name: "Report an issue", exact: true })).toBeEnabled()
   } finally {
     release()
   }
@@ -1095,7 +1229,7 @@ test("keeps a redaction gesture owned by one touch pointer and ignores unrelated
   await page.setViewportSize({ width: 1280, height: 1000 })
   await fixture(page)
   const dialog = await whiteImageFeedback(page)
-  await dialog.getByRole("button", { name: "遮蔽", exact: true }).click()
+  await dialog.getByRole("button", { name: "Redact", exact: true }).click()
   const canvas = dialog.locator("canvas")
   await canvas.scrollIntoViewIfNeeded()
   const box = await canvas.boundingBox()
@@ -1136,7 +1270,7 @@ test("keeps a redaction gesture owned by one touch pointer and ignores unrelated
     touchPoints: [point(1, 0.6, 0.8)],
   })
   await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
-  await dialog.getByRole("button", { name: "預覽送出圖片", exact: true }).click()
+  await dialog.getByRole("button", { name: "Preview image", exact: true }).click()
   const pixels = await dialog
     .locator(".feedback-preview")
     .evaluate(async (image: HTMLImageElement) => {
@@ -1176,13 +1310,15 @@ test("stopping a stalled submit and a rejected retry retain the original locked 
     await route.fallback()
   })
   const dialog = await textFeedback(page, "Original payload")
-  await dialog.getByRole("button", { name: "送出回饋", exact: true }).click()
+  await dialog.getByRole("button", { name: "Send feedback", exact: true }).click()
   await dialog.getByRole("button", { name: "Stop waiting", exact: true }).click()
   await expect(dialog.getByRole("textbox")).toBeDisabled()
-  await dialog.getByRole("button", { name: "重試相同提交", exact: true }).click()
-  await expect(dialog.getByRole("button", { name: "重試相同提交", exact: true })).toBeEnabled()
+  await dialog.getByRole("button", { name: "Retry the same submission", exact: true }).click()
+  await expect(
+    dialog.getByRole("button", { name: "Retry the same submission", exact: true }),
+  ).toBeEnabled()
   await expect(dialog.getByRole("textbox")).toBeDisabled()
-  await dialog.getByRole("button", { name: "重試相同提交", exact: true }).click()
+  await dialog.getByRole("button", { name: "Retry the same submission", exact: true }).click()
   await expect(dialog).not.toBeVisible()
   expect(inputs).toHaveLength(3)
   expect(inputs[1]).toEqual(inputs[0])
@@ -1206,10 +1342,11 @@ test("a first-attempt 429 does not lock the draft or reuse a rejected payload", 
     await route.fallback()
   })
   const dialog = await textFeedback(page, "Rejected draft")
-  await dialog.getByRole("button", { name: "送出回饋", exact: true }).click()
+  await dialog.getByRole("button", { name: "Send feedback", exact: true }).click()
   await expect(dialog.getByRole("textbox")).toBeEnabled()
+  await expect(dialog.getByRole("alert")).toHaveText("Slow down")
   await dialog.getByRole("textbox").fill("Edited draft")
-  await dialog.getByRole("button", { name: "送出回饋", exact: true }).click()
+  await dialog.getByRole("button", { name: "Send feedback", exact: true }).click()
   await expect(dialog).not.toBeVisible()
   expect(inputs[1]?.description).toBe("Edited draft")
   expect(inputs[1]?.requestId).not.toBe(inputs[0]?.requestId)
@@ -1230,11 +1367,11 @@ test("submission timeout restores retry without discarding the immutable draft",
     await route.fallback()
   })
   const dialog = await textFeedback(page, "Timeout draft")
-  await dialog.getByRole("button", { name: "送出回饋", exact: true }).click()
+  await dialog.getByRole("button", { name: "Send feedback", exact: true }).click()
   await expect(dialog.getByRole("button", { name: "Stop waiting", exact: true })).toBeVisible()
   await page.clock.runFor(30000)
   await expect(dialog.getByRole("textbox")).toBeDisabled()
-  await dialog.getByRole("button", { name: "重試相同提交", exact: true }).click()
+  await dialog.getByRole("button", { name: "Retry the same submission", exact: true }).click()
   await expect(dialog).not.toBeVisible()
   expect(inputs).toHaveLength(2)
   expect(inputs[1]).toEqual(inputs[0])
@@ -1245,7 +1382,7 @@ for (const operation of ["read", "update", "delete"] as const) {
   }) => {
     await fixture(page)
     const first = await textFeedback(page, "Issue A")
-    await first.getByRole("button", { name: "送出回饋", exact: true }).click()
+    await first.getByRole("button", { name: "Send feedback", exact: true }).click()
     await expect(page.getByRole("heading", { name: "#1 Issue A", exact: true })).toBeVisible()
     let release!: () => void
     let started!: () => void
@@ -1267,22 +1404,22 @@ for (const operation of ["read", "update", "delete"] as const) {
     })
     try {
       if (operation === "read") {
-        await page.getByRole("button", { name: "返回列表", exact: true }).click()
+        await page.getByRole("button", { name: "Back to list", exact: true }).click()
         await issueTitle(page, "Issue A").click()
       } else if (operation === "update")
-        await page.getByRole("button", { name: "關閉回饋", exact: true }).click()
+        await page.getByRole("button", { name: "Close issue", exact: true }).click()
       else {
         page.once("dialog", (dialog) => dialog.accept())
-        await page.getByRole("button", { name: "永久刪除", exact: true }).click()
+        await page.getByRole("button", { name: "Delete permanently", exact: true }).click()
       }
       await pending
       const second = await textFeedback(page, "Issue B")
-      await second.getByRole("button", { name: "送出回饋", exact: true }).click()
+      await second.getByRole("button", { name: "Send feedback", exact: true }).click()
       await expect(page.getByRole("heading", { name: "#2 Issue B", exact: true })).toBeVisible()
       release()
-      await expect(page.getByRole("button", { name: "返回列表", exact: true })).toBeEnabled()
+      await expect(page.getByRole("button", { name: "Back to list", exact: true })).toBeEnabled()
       await expect(page.getByRole("heading", { name: "#2 Issue B", exact: true })).toBeVisible()
-      await expect(page.getByRole("button", { name: "關閉回饋", exact: true })).toBeVisible()
+      await expect(page.getByRole("button", { name: "Close issue", exact: true })).toBeVisible()
     } finally {
       release()
     }
@@ -1305,11 +1442,11 @@ test("a detail refresh cannot conceal a failed background list request", async (
     await route.fallback()
   })
   const dialog = await textFeedback(page, "Issue A")
-  await dialog.getByRole("button", { name: "送出回饋", exact: true }).click()
+  await dialog.getByRole("button", { name: "Send feedback", exact: true }).click()
   await expect.poll(() => failures).toBeGreaterThan(0)
-  await page.getByRole("button", { name: "重新整理回饋", exact: true }).click()
-  await expect(page.getByRole("button", { name: "返回列表", exact: true })).toBeEnabled()
-  await page.getByRole("button", { name: "返回列表", exact: true }).click()
+  await page.getByRole("button", { name: "Refresh issue", exact: true }).click()
+  await expect(page.getByRole("button", { name: "Back to list", exact: true })).toBeEnabled()
+  await page.getByRole("button", { name: "Back to list", exact: true }).click()
   await expect(page.getByRole("alert")).toContainText("List unavailable")
   await expect(page.getByText("Feedback has not loaded.", { exact: true })).toBeVisible()
   fail = false
@@ -1342,13 +1479,13 @@ test("refresh retries a failed attachment and keeps its error until the image ac
   })
   try {
     const dialog = await whiteImageFeedback(page)
-    await dialog.getByRole("button", { name: "預覽送出圖片", exact: true }).click()
-    await dialog.getByRole("button", { name: "送出回饋", exact: true }).click()
-    await expect(page.getByRole("alert")).toContainText("截圖無法載入")
+    await dialog.getByRole("button", { name: "Preview image", exact: true }).click()
+    await dialog.getByRole("button", { name: "Send feedback", exact: true }).click()
+    await expect(page.getByRole("alert")).toContainText("Could not load the screenshot")
     await expect(page.locator(".issue-screenshot")).not.toBeVisible()
-    await page.getByRole("button", { name: "重新整理回饋", exact: true }).click()
+    await page.getByRole("button", { name: "Refresh issue", exact: true }).click()
     await retried
-    await expect(page.getByRole("alert")).toContainText("截圖無法載入")
+    await expect(page.getByRole("alert")).toContainText("Could not load the screenshot")
     await expect(page.locator(".issue-screenshot")).not.toBeVisible()
     release()
     await expect(page.locator(".issue-screenshot")).toBeVisible()
@@ -1364,7 +1501,7 @@ test("preview ends a held gesture before unmounting its canvas", async ({ page }
   await page.setViewportSize({ width: 1280, height: 1000 })
   await fixture(page)
   const dialog = await whiteImageFeedback(page)
-  await dialog.getByRole("button", { name: "遮蔽", exact: true }).click()
+  await dialog.getByRole("button", { name: "Redact", exact: true }).click()
   const draw = async (from: number, to: number, held = false) => {
     const canvas = dialog.locator("canvas")
     await canvas.scrollIntoViewIfNeeded()
@@ -1376,12 +1513,12 @@ test("preview ends a held gesture before unmounting its canvas", async ({ page }
     if (!held) await page.mouse.up()
   }
   await draw(0.1, 0.25, true)
-  const preview = dialog.getByRole("button", { name: "預覽送出圖片", exact: true })
+  const preview = dialog.getByRole("button", { name: "Preview image", exact: true })
   await preview.focus()
   await preview.press("Enter") // Keyboard activation while the mouse still owns the old canvas.
   await expect(dialog.locator(".feedback-preview")).toBeVisible()
   await page.mouse.up() // The canvas has gone; it cannot receive this release.
-  await dialog.getByRole("button", { name: "返回編輯圖片", exact: true }).click()
+  await dialog.getByRole("button", { name: "Back to image editor", exact: true }).click()
   await draw(0.6, 0.9)
   await preview.click()
   const pixels = await dialog

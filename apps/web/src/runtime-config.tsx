@@ -95,7 +95,9 @@ export function RuntimeConfig({
   useEffect(() => {
     if (error && !deleting) alert.current?.focus()
     else if (!busy && focusTarget.current) {
-      document.getElementById(focusTarget.current)?.focus()
+      const field = document.getElementById(focusTarget.current)
+      field?.focus()
+      if (focusTarget.current === "runtime-value") field?.scrollIntoView({ block: "center" })
       focusTarget.current = undefined
     }
   }, [error, busy, deleting, draft])
@@ -327,30 +329,36 @@ export function RuntimeConfig({
                     />
                   )}
                 </label>
-                <Prose size="2">
-                  {t("runtime.saveHelp")}
-                  {draft.existing && kind === "secret" && t("runtime.previousNotLoaded")}
-                </Prose>
-                <Flex gap="3" wrap="wrap" mt="3">
-                  <Button
-                    type="submit"
-                    disabled={disabled || unavailable || (kind === "secret" && !draft.value)}
-                  >
-                    {t(kind === "secret" ? "runtime.saveSecret" : "runtime.saveVariable")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="soft"
-                    disabled={busy}
-                    onClick={() => {
-                      focusTarget.current = "runtime-add"
-                      clear()
-                      if (!recovery) setError("")
-                    }}
-                  >
-                    {draft.existing ? t("runtime.keepUnchanged") : t("settings.cancel")}
-                  </Button>
-                </Flex>
+                <div className="runtime-actions">
+                  <Badge role="status" color="orange">
+                    {t("save.unsubmitted")}
+                  </Badge>
+                  <Prose size="2" id="runtime-save-help">
+                    {t("runtime.saveHelp")}
+                    {draft.existing && kind === "secret" && t("runtime.previousNotLoaded")}
+                  </Prose>
+                  <Flex gap="3" wrap="wrap" mt="3">
+                    <Button
+                      type="submit"
+                      aria-describedby="runtime-save-help"
+                      disabled={disabled || unavailable || (kind === "secret" && !draft.value)}
+                    >
+                      {t(kind === "secret" ? "runtime.saveSecret" : "runtime.saveVariable")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="soft"
+                      disabled={busy}
+                      onClick={() => {
+                        focusTarget.current = "runtime-add"
+                        clear()
+                        if (!recovery) setError("")
+                      }}
+                    >
+                      {draft.existing ? t("runtime.keepUnchanged") : t("settings.cancel")}
+                    </Button>
+                  </Flex>
+                </div>
               </Panel>
             </form>
           )}

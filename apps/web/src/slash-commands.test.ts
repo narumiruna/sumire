@@ -42,6 +42,37 @@ describe("slash command editor", () => {
     expect(switches.toSorted()).toEqual(commandIds.toSorted())
   })
 
+  it("counts row restrictions separately from selections and follows the tool draft", () => {
+    const policy = initialPolicy()
+    const unsupported = render(policy, "qemu")
+    for (const text of [
+      "10 of 10 selected",
+      "Available: 8",
+      "Needs native backend: 1",
+      "Admin only: 1",
+    ])
+      expect(unsupported).toContain(text)
+    policy.tools = []
+    expect(render(policy, "native")).toContain("Needs bash permission: 1")
+    policy.tools = ["bash"]
+    expect(render(policy, "native")).toContain("Available: 9")
+  })
+
+  it("matches the paused row state even for commands that were not selected", () => {
+    const policy = initialPolicy()
+    policy.slashCommands.enabled = ["help"]
+    const active = render(policy)
+    expect(active).toContain("Available: 1")
+    expect(active).toContain("Disabled: 9")
+    expect(active).not.toContain("Admin only")
+    policy.slashCommands.paused = true
+    const paused = render(policy)
+    expect(paused).toContain("1 of 10 selected")
+    expect(paused).toContain("Available: 0")
+    expect(paused).toContain("Paused: 10")
+    expect(paused).not.toContain("Disabled: 9")
+  })
+
   it("requires the built-in tool, not just a same-named tool or a historical grant", () => {
     const policy = initialPolicy()
     policy.tools = ["bash"]
