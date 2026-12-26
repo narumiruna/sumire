@@ -178,11 +178,16 @@ describe("Three.js public display", () => {
     expect((await visit(host, "/download")).status).toBe(404)
   })
 
-  it.each(['<html lang="zh-Hant"><head data-label="作品 > demo">', '<html lang="zh-Hant">', ""])(
-    "preserves standards mode and the original head: %s",
-    async (opening) => {
+  it.each([
+    { opening: '<html lang="zh-Hant"><head data-label="作品 > demo">', padding: 0 },
+    { opening: '<html lang="zh-Hant"><head data-label="作品 > demo">', padding: 300_000 },
+    { opening: '<html lang="zh-Hant">', padding: 0 },
+    { opening: "", padding: 0 },
+  ])(
+    "preserves standards mode and head $opening after $padding bytes of padding",
+    async ({ opening, padding }) => {
       const dir = join(publicPath, first, "revisions", "1")
-      const prologue = `\uFEFF<!-- 作品 <head> -->\r\n<!DOCTYPE html>${opening}`
+      const prologue = `\uFEFF<!-- 作品 <head> ${"x".repeat(padding)} -->\r\n<!DOCTYPE html>${opening}`
       const html = '<title>作品</title><script type="module" src="./app.js"></script>'
       const artifact = [{ path: "index.html", bytes: Buffer.from(prologue + html) }]
       const manifest = makeManifest(artifact)
@@ -190,10 +195,10 @@ describe("Three.js public display", () => {
       writeArtifact(dir, manifest, artifact)
       select(first, 1, digest(manifest))
       const saved = await visit(hostFor(first), "/download")
-      expect(saved.body.toString().startsWith(`${prologue}<meta charset="utf-8">`)).toBe(true)
-      expect(saved.body.toString().endsWith(html)).toBe(true)
       const document = parse(saved.body.toString().slice(1))
       expect(document.mode).toBe("no-quirks")
+      expect(saved.body.toString().startsWith(`${prologue}<meta charset="utf-8">`)).toBe(true)
+      expect(saved.body.toString().endsWith(html)).toBe(true)
       const root = document.childNodes.find(defaultTreeAdapter.isElementNode)
       const head = root?.childNodes.find(defaultTreeAdapter.isElementNode)
       expect(head?.tagName).toBe("head")

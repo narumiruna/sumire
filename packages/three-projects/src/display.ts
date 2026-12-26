@@ -1,7 +1,6 @@
 import { lstatSync } from "node:fs"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { dirname, join } from "node:path"
-import { defaultTreeAdapter, parse } from "parse5"
 import {
   artifactType,
   assertDirectory,
@@ -11,6 +10,7 @@ import {
   readState,
 } from "./artifacts.js"
 import { validateThreeProjectBaseDomain } from "./domain.js"
+import { metadataOffset } from "./html-prologue.js"
 import { canvasPolicy, projectDirectives } from "./project-policy.js"
 import { threeProjectIdPattern, threeProjectLimits } from "./types.js"
 
@@ -79,25 +79,14 @@ function empty(response: ServerResponse, status: number, extra?: Record<string, 
   response.end()
 }
 
-// Parse only the prologue. An omitted head or html element has no source location.
-function metadataOffset(bytes: Buffer) {
-  const bom = bytes.toString("utf8", 0, 3) === "\uFEFF" ? 3 : 0
-  const prefix = bytes.toString("utf8", bom, 8192)
-  const document = parse(prefix, { sourceCodeLocationInfo: true })
-  const html = document.childNodes.find(defaultTreeAdapter.isElementNode)
-  const head = html?.childNodes.find(defaultTreeAdapter.isElementNode)
-  const offset =
-    head?.sourceCodeLocation?.startTag?.endOffset ??
-    html?.sourceCodeLocation?.startTag?.endOffset ??
-    document.childNodes.find(defaultTreeAdapter.isDocumentTypeNode)?.sourceCodeLocation
-      ?.endOffset ??
-    0
-  return bom + Buffer.byteLength(prefix.slice(0, offset))
-}
-
 // Keep relative module and asset URLs on the verified revision when opened from disk.
-function downloadHtml(response: ServerResponse, bytes: Buffer, root: string, filename: string) {
-  const offset = metadataOffset(bytes)
+function downloadHtml(
+  response: ServerResponse,
+  bytes: Buffer,
+  offset: number,
+  root: string,
+  filename: string,
+) {
   const meta = Buffer.from(
     `<meta charset="utf-8"><meta name="referrer" content="no-referrer">` +
       `<meta http-equiv="Content-Security-Policy" content="${projectDirectives(root, root)}">` +
@@ -181,6 +170,10 @@ function createFileSender() {
     })
     try {
       const bytes = await readDisplayFile(file.dir, file.entry, stop.signal)
+      const offset =
+        action && "downloadRoot" in action && response.req.method !== "HEAD"
+          ? await metadataOffset(bytes, stop.signal)
+          : 0
       if (response.destroyed) return
       if (!file.current() || !stillPublic()) return empty(response, 404)
       if (action && "redirect" in action) return empty(response, 302, { Location: action.redirect })
@@ -188,6 +181,7 @@ function createFileSender() {
         return downloadHtml(
           response,
           bytes,
+          offset,
           action.downloadRoot,
           `sumire-${action.id}-v${file.revision}.html`,
         )
