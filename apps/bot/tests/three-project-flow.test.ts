@@ -1281,7 +1281,7 @@ it("does not grant a first-build retry for a save failure", async () => {
   const info = vi.spyOn(f.pi.logger, "info")
   const warn = vi.spyOn(f.pi.logger, "warn")
   vi.spyOn(f.store, "save").mockImplementationOnce(() => {
-    throw new Error("Project limit reached")
+    throw new Error("Three.js private draft limit reached")
   })
   f.pi.enqueue(threeProjectToolName, { path: "demo" }, false)
   f.pi.enqueueAnswer("Could not save.")

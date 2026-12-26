@@ -283,14 +283,16 @@ export class SceneStore {
     return this.transaction(() => {
       const previous = this.replay(key, receipt)
       if (previous) return previous
-      const creatorCount = this.db
-        .prepare("SELECT COUNT(*) AS count FROM scenes WHERE user_id=?")
-        .get(owner.userId) as { count: number }
-      const totalCount = this.db.prepare("SELECT COUNT(*) AS count FROM scenes").get() as {
-        count: number
+      if (!live) {
+        const creatorCount = this.db
+          .prepare("SELECT COUNT(*) AS count FROM scenes WHERE user_id=?")
+          .get(owner.userId) as { count: number }
+        const totalCount = this.db.prepare("SELECT COUNT(*) AS count FROM scenes").get() as {
+          count: number
+        }
+        if (creatorCount.count >= SCENE_CREATOR_LIMIT || totalCount.count >= sceneLimit)
+          throw new SceneStoreError("quota", "Scene publication limit reached")
       }
-      if (creatorCount.count >= SCENE_CREATOR_LIMIT || totalCount.count >= sceneLimit)
-        throw new SceneStoreError("quota", "Scene publication limit reached")
       let id: string
       do {
         id = randomBytes(16).toString("hex")

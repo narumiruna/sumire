@@ -357,7 +357,7 @@ Published projects define their own controls. The following controls apply to ol
 
 Click the middle mouse button on the scene to reset the view. Scrolling the mouse wheel still zooms. Select **Scene information** (ⓘ) in the upper-right corner for the title, description, and view controls, including **Reset view**. If the scene includes animation, use the same panel to play or pause it. Animation starts paused when the browser reports a reduced-motion preference.
 
-Select **Unpublish** to stop public access without deleting the scene. Select **Restore publication** to make the same URL public again. Both actions require confirmation and take effect immediately, without saving policy drafts. A scene edit does not restore its visibility. Old copies that visitors saved are not recalled. Publication changes from this page appear in **Audit log**. A creator can retain up to 50 scenes, and an installation can retain up to 2,000. Unpublished scenes count toward these limits. Reaching a limit blocks new scenes, not edits to existing ones.
+Select **Unpublish** to stop public access without deleting the scene. Select **Restore publication** to make the same URL public again. Both actions require confirmation and take effect immediately, without saving policy drafts. A scene edit does not restore its visibility. Old copies that visitors saved are not recalled. Publication changes from this page appear in **Audit log**.
 
 Proxy the whole `/three/` path to Sumire, including `/three/<id>/data`, `/three/<id>/live` and `/three/<id>/project/<revision>/`. Preserve `Host`, `X-Sumire-Live`, `X-Sumire-Revision`, `X-Sumire-Project-Revision`, the Content Security Policy and the project files' CORS headers. Do not cache responses, including errors. Do not record scene bodies or share paths in ingress logs. There is no public directory.
 
@@ -401,6 +401,8 @@ Standalone projects reject checkpoints and require creator confirmation after pr
 
 ### Project capacity
 
+Sumire does not limit the number of Three.js projects or live canvases per creator or per installation. Monitor available disk space. [Unpublishing a canvas](#create-update-and-withdraw) does not delete its files.
+
 Three.js does not define a maximum project size. The server limits input and output separately to **128 MiB each** by default, with up to **384 files per tree**. Set `THREE_PROJECT_MAX_MIB` to an integer from 24 to 512 in the root `.env` or in a non-secret GitHub Actions repository variable. Rebuild matching bot and worker images and recreate the services together using the commands above. Do not lower this value below the size of stored artifacts. The display service also validates them.
 
 Budget for a full build and offline render checks on desktop and mobile for each checkpoint and the final version. This budget does not guarantee a successful render. Allow for the [worker memory and temporary storage](../packages/three-projects/resources/README.md#isolation), retained releases, decoded textures and viewer GPU memory. Verify on target devices. The preview time and screenshot limits still apply.
@@ -424,7 +426,7 @@ Pi should always pass the exact root `/threejs/<canvasId>` as the live build `pa
 
 Put `index.html`, `src/` and optional `public/` assets in the project root. Use external JavaScript and CSS files, relative URLs, WebGL 2, and the installed Three.js package. For example, put images, `.glb` or `.gltf` models and their buffers in `public/`. Load `./model.glb` with `GLTFLoader` from `three/addons/loaders/GLTFLoader.js`. Use `ShaderMaterial` for custom GLSL and `AnimationMixer` or a render loop for animation. Edit the source files that change and rebuild the project. Project-specific build configuration, remote assets, browser workers and extra npm packages are not supported. For complex scenes, use instancing for repeated objects and merge static geometry. The preview stops animation frames for the screenshot. This does not stop animation on the published page.
 
-Native builds and previews run in separate processes in one offline container. QEMU uses separate offline VMs. Neither worker receives the bot's credentials. A creator can retain 10 projects and four unpublished drafts; an installation can retain 32 of each. Standalone drafts expire after 24 hours and confirmation buttons after 30 minutes. Publish only trusted code and assets you have permission to distribute.
+Native builds and previews run in separate processes in one offline container. QEMU uses separate offline VMs. Neither worker receives the bot's credentials. Sumire retains up to four standalone drafts per creator and 32 per installation. Standalone drafts expire after 24 hours and confirmation buttons after 30 minutes. Publish only trusted code and assets you have permission to distribute.
 
 ### Project recovery
 

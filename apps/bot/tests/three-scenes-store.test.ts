@@ -324,7 +324,7 @@ it("keeps content and visibility revisions independent through unpublish, edit, 
   expect(scenes.readPublic(id)).toEqual(editedHouse)
 })
 
-it("counts retained IDs across a creator's chats and reserves them even when unpublished", () => {
+it("counts unpublished scenes across chats for legacy creation but allows live canvases", () => {
   const first = scenes.create(owner, house, "first")
   scenes.unpublish(owner, first.id, "hide")
   for (let i = 1; i < SCENE_CREATOR_LIMIT; i++) {
@@ -337,6 +337,7 @@ it("counts retained IDs across a creator's chats and reserves them even when unp
   expect(() => scenes.create(owner, house, "one-more")).toThrow(
     expect.objectContaining({ code: "quota" }),
   )
+  expect(scenes.openCanvas(owner, "live")).toMatchObject({ status: "published" })
   expect(scenes.create({ ...owner, userId: 74 }, house, "one-more").id).not.toBe(first.id)
   expect(scenes.update(owner, first.id, 1, house, "edit")).toMatchObject({
     status: "unpublished",

@@ -175,6 +175,22 @@ describe("live canvas selection", () => {
 })
 
 describe("Three.js project storage", () => {
+  it("retains live and standalone projects past the former creator and installation limits", () => {
+    const releases = Array.from({ length: 33 }, (_, i) => {
+      const canvas = deliveredCanvas(i + 1)
+      const target = publishLive(canvas, undefined, `project:${i}`, "final")
+      return { canvas, target }
+    })
+    const draft = store.save(owner, undefined, "standalone", fixture("standalone"))
+    const token = store.bindPreview(owner, draft.id, 100)
+    store.confirm(owner, token, 100, authorize)
+
+    restart()
+    for (const { canvas, target } of releases)
+      expect(store.activeCanvasRelease(actor, canvas)).toMatchObject(target)
+    expect(store.target(owner, 100)).toEqual({ projectId: draft.projectId, revision: 1 })
+  })
+
   it("publishes only fresh bytes, binds the canvas for edits, and verifies the current release on replay", () => {
     const canvas = deliveredCanvas()
     const draft = store.save(owner, undefined, "first", fixture("private"), undefined, canvas)
