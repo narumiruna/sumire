@@ -93,11 +93,12 @@ function slowFirstCancellation() {
       if (!handle) return handle
       const abort = handle.abort.bind(handle)
       handle.abort = async (...options) => {
-        await abort(...options)
+        const result = await abort(...options)
         if (!delayed) {
           delayed = true
           await delay(100)
         }
+        return result
       }
       return handle
     })

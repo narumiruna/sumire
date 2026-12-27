@@ -28,6 +28,7 @@ COPY packages/login/package.json packages/login/package.json
 COPY packages/progress/package.json packages/progress/package.json
 COPY packages/imagegen/package.json packages/imagegen/package.json
 COPY packages/github-notifications/package.json packages/github-notifications/package.json
+COPY packages/cheerio-domutils/package.json packages/cheerio-domutils/package.json
 COPY packages/url-reader/package.json packages/url-reader/package.json
 COPY packages/pi-threejs/package.json packages/pi-threejs/package.json
 COPY packages/pi-url-reader/package.json packages/pi-url-reader/package.json
@@ -169,6 +170,7 @@ COPY --from=production-dependencies /build/node_modules /app/node_modules
 COPY --from=production-dependencies /build/apps/bot /app/apps/bot
 COPY --from=production-dependencies /build/packages /app/packages
 COPY --from=compiled-packages /packages /app/packages
+COPY packages/cheerio-domutils/index.js /app/packages/cheerio-domutils/index.js
 COPY --from=build /build/apps/bot/dist /app/apps/bot/dist
 COPY --from=admin-build /build/apps/web/dist /app/apps/web/dist
 
