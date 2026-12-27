@@ -8,6 +8,8 @@ For a bound Three.js edit, supply `currentCanvas` in the sandbox options. This t
 
 `sandbox.run` passes `(vm, signal, resolvePath)` to its action. Call `resolvePath` on file-tool paths before guest file operations. It rejects paths under `/threejs` that do not match the current mount.
 
+Direct and CodeMode `bash` calls return the last 2,000 lines or 50 KiB of combined output, whichever limit is reached first. For truncated output, `fullOutputPath` points to the complete file under `/workspace/.sumire-output/`.
+
 From the repository root, after installing dependencies:
 
 ```sh
