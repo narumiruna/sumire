@@ -1,3 +1,4 @@
+import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
@@ -9,9 +10,15 @@ const dir = await mkdtemp(join(tmpdir(), project))
 const compose = (...args) =>
   execFileSync("docker", ["compose", "-p", project, "-f", "compose.yaml", ...args], {
     cwd: dir,
-    stdio: "inherit",
+    encoding: "utf8",
+    stdio: args[0] === "ps" ? ["ignore", "pipe", "inherit"] : "inherit",
     timeout: 120000,
   })
+const agentId = () => {
+  const id = compose("ps", "--quiet", "agent").trim()
+  assert.ok(id, "Expected a running workerd agent")
+  return id
+}
 const probe = (phase) => compose("exec", "-T", "host", "node", "/app/probe.mjs", phase)
 
 try {
@@ -36,8 +43,11 @@ try {
   try {
     compose("up", "-d")
     probe("before")
+    const original = agentId()
     compose("kill", "-s", "SIGKILL", "agent")
-    compose("start", "agent")
+    // A plain start can return without starting the just-killed agent.
+    compose("up", "--no-deps", "--force-recreate", "--wait", "--wait-timeout", "10", "agent")
+    assert.notEqual(agentId(), original, "Compose did not replace the workerd agent")
     probe("after")
   } catch (error) {
     compose("logs", "--tail=30")
