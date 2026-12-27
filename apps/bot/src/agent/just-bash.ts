@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-durable/env"
 import { createBashTool } from "@earendil-works/pi-durable/tools"
 import type { ExecResult } from "just-bash"
+import { Type } from "typebox"
 import { Semaphore } from "../semaphore.js"
 import { RestrictedFiles } from "./restricted-files.js"
 import { createPrivateFile } from "./restricted-filesystem.js"
@@ -24,16 +25,25 @@ const workerURL = new URL(
 )
 
 export function createJustBashTool(): ReturnType<typeof createBashTool> {
-  const bash = createBashTool({
-    prepare(_execution, api) {
-      if (!(api.env instanceof RestrictedExecutionEnv))
-        throw new Error("Missing just-bash environment")
-    },
-  })
+  const bash = createBashTool()
   return {
     ...bash,
     name: "just_bash",
     description: `Run just-bash offline. This chat's /workspace persists. When a canvas is bound, its /threejs/<canvasId>/ is also writable and persistent. Approved /skills are read-only. /tmp is temporary. No host programs, git, gh, otter, Python or Node.js. Returns stdout followed by stderr. Keeps the last 2000 lines or 50KB and saves longer output in the working directory. Maximum: ${maxSeconds} seconds.`,
+    structuredOutputSchema: Type.Object({
+      output: Type.String({
+        description: "Last 2,000 lines or 50 KiB of stdout followed by stderr",
+      }),
+      truncated: Type.Boolean(),
+      fullOutputPath: Type.Optional(Type.String()),
+      exitCode: Type.Number(),
+    }),
+    execute(args, api, context) {
+      if (!(api.env instanceof RestrictedExecutionEnv))
+        throw new Error("Missing just-bash environment")
+      // Keep the same bounded tail for CodeMode instead of rereading the spill file.
+      return bash.execute(args, { ...api, outputWindow: undefined }, context)
+    },
     parameters: {
       ...bash.parameters,
       properties: {

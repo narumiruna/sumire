@@ -19,11 +19,10 @@
     "ssh2": false
   },
   "overrides": {
-    "@earendil-works/pi-coding-agent@1.10.0": {
-      "minimatch": "11.0.13"
-    },
-    "cheerio-select@2.1.0": {
-      "css-what": "8.1.0"
+    "cheerio@1.2.0": {
+      "css-what": "8.1.0",
+      "domutils": "4.1.2-sumire.0",
+      "parse5": "8.1.1"
     }
   },
   "workspaces": [
@@ -44,10 +43,10 @@
     "test:ci": "node --test scripts/build-packages.test.mjs scripts/repository-policy.test.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "version-packages": "changeset version && npm install --package-lock-only --ignore-scripts",
-    "update": "npx npm-check-updates -u -w --root"
+    "update": "npx npm-check-updates -u -w --root --reject @earendil-works/gondolin,@opentelemetry/api,@opentelemetry/sdk-trace,@polymarket/client,domutils-upstream,typescript-compiler"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.6.12",
     "@changesets/changelog-github": "2.0.1",
     "@changesets/cli": "3.2.0"
   }

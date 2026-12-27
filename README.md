@@ -20,6 +20,7 @@ Monorepo for the Sumire Telegram AI bot, its WebUI and shared packages.
 | [`packages/pi-threejs`](packages/pi-threejs/README.md) | Private Pi Durable tool factories and the `create-threejs-project` skill. |
 | [`packages/three-projects`](packages/three-projects/README.md) | Isolated Three.js builds, render checks and project display. |
 | [`packages/url-reader`](packages/url-reader/README.md) | Source-aware URL reading library and CLI. |
+| [`packages/cheerio-domutils`](packages/cheerio-domutils) | Private adapter for Cheerio selectors with domutils 4. |
 | [`packages/pi-url-reader`](packages/pi-url-reader/README.md) | Pi URL-reading tool and bundled skill, backed by `url-reader`. |
 
 Bot-owned shared runtime resources stay at the repository root:
@@ -133,17 +134,25 @@ Biome checks the whole repository, while zizmor checks matching staged files.
 Use `prek run --all-files` to include all tracked supported files or test a new
 or unstaged `prek.toml`.
 
-After `npm run update`, review the version changes before you run `npm install`.
-Keep `@opentelemetry/api` and `@opentelemetry/sdk-trace` within the peer ranges
-supported by Logfire. The Polymarket catalog generator uses the TypeScript 6
-compiler API, and SDK updates require a separate review of the exposed actions.
+Review the changes from `npm run update` before you run `npm install`.
+The command skips dependencies that need a separate compatibility check:
+
+- Keep `@opentelemetry/api` and `@opentelemetry/sdk-trace` compatible with Logfire.
+- Review the exposed actions before updating `@polymarket/client`. Its catalog
+  generator uses the TypeScript 6 compiler API through `typescript-compiler`.
+- Update Gondolin together with the Docker guest builder and the QEMU integration.
+- Update `domutils-upstream` together with the Cheerio adapter and its override.
+
 When updating `impers`, update the checksum-verified
 [libcurl-impersonate bundle](apps/bot/README.md#docker) with it.
 
-When updating Pi or `cheerio-select`, review the root `overrides`. Remove each
-one when its dependency chain resolves a patched version of `minimatch` or
-`css-what` without it. Run `npm audit` and `npm install-scripts ls` after the
-update. Keep the `koffi` install script pinned to the reviewed version. The
+The root `overrides` keep Cheerio on patched versions of `css-what`, `domutils`,
+and `parse5`. The private `domutils` workspace restores the `isTag` export that
+Cheerio's selectors still use. Remove the adapter and overrides when Cheerio
+supports patched versions directly. Verify with `npm test --workspace packages/url-reader`.
+
+Run `npm audit` and `npm install-scripts ls` after the update.
+Keep the `koffi` install script pinned to the reviewed version. The
 `ssh2` and `cpu-features` native builds are optional and stay disabled.
 
 Run one workspace with `--workspace`, for example:

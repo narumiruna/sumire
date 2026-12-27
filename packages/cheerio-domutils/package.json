@@ -1,0 +1,25 @@
+{
+  "name": "domutils",
+  "version": "4.1.2-sumire.0",
+  "private": true,
+  "description": "Compatibility adapter for Cheerio 1.2.0 and domutils 4",
+  "type": "module",
+  "engines": {
+    "node": ">=26.15.1"
+  },
+  "exports": "./index.js",
+  "scripts": {
+    "check": "biome check .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "lint": "biome lint .",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "domhandler": "6.0.1",
+    "domutils-upstream": "npm:domutils@4.1.2"
+  },
+  "devDependencies": {
+    "cheerio": "1.2.0"
+  }
+}

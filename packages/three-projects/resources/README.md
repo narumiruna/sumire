@@ -21,10 +21,10 @@ See the [worker limits](../src/types.ts) for caps, per-phase deadlines, and view
 
 ## Build dependencies
 
-The lockfile generator currently requires a flat Vite and Three.js dependency
-tree. Vite 8.4.2 introduces a nested dependency in the root lockfile that the
-generator cannot stage. Before updating Vite, verify the guest dependency
-install from the repository root:
+The lockfile generator requires a flat Vite and Three.js dependency tree.
+Keep Rolldown's version of `@oxc-project/types` at the root. Sentry's
+`oxc-parser` can use a nested version. After updating Vite or Sentry, verify
+the guest dependency install from the repository root:
 
 ```sh
 docker build --target three-build-dependencies .

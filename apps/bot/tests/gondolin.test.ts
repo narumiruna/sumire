@@ -63,7 +63,8 @@ it("keeps direct and CodeMode tools on QEMU with the same chat-only mount", asyn
         const result = Promise.resolve({ exitCode: 0 })
         return Object.assign(result, {
           async *output() {
-            yield { text: "guest-only", data: Buffer.from("guest-only"), stream: "stdout" }
+            const text = "guest-only".padStart(60_000, "x")
+            yield { text, data: Buffer.from(text), stream: "stdout" }
           },
         })
       },
@@ -122,11 +123,15 @@ it("keeps direct and CodeMode tools on QEMU with the same chat-only mount", asyn
   const nested = await callDurableTool(session, "codemode", {
     code: `text(await tools.read({path:"answer.txt"}));
       image(await tools.read({path:"image.png"}));
-      text(await tools.bash({command:"uname -a"}));`,
+      text(await api("bash"));
+      const result = await tools.bash({command:"uname -a"});
+      text([result.output.length, result.truncated, result.output.slice(-10), result.fullOutputPath].join(":"));`,
   })
   expect(nested.isError).toBeFalsy()
-  expect(JSON.stringify(nested.content)).toContain("after")
-  expect(JSON.stringify(nested.content)).toContain("guest-only")
+  const content = JSON.stringify(nested.content)
+  expect(content).toContain("after")
+  expect(content).toContain("last 2,000 lines or 50 KiB")
+  expect(content).toContain("51200:true:guest-only:/workspace/.sumire-output/")
   expect(execs.at(-1)?.slice(-2, -1)).toEqual(["uname -a"])
   const image = nested.content.find((block) => block.type === "image")
   if (!image) throw new Error("CodeMode did not return the image")

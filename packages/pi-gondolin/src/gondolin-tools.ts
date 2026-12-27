@@ -16,7 +16,7 @@ import {
   createReadTool,
   DEFAULT_IMAGE_LIMITS,
 } from "@earendil-works/pi-durable/tools"
-import type { TSchema } from "typebox"
+import { type TSchema, Type } from "typebox"
 import { boundedFile, type GondolinSandbox, guestWorkdir, imageType } from "./gondolin.js"
 
 const paths =
@@ -190,6 +190,14 @@ export async function gondolinCodingTools(
   })
   const bash = defineTool({
     ...createBashTool(),
+    structuredOutputSchema: Type.Object({
+      output: Type.String({
+        description: "Combined stdout and stderr, limited to the last 2,000 lines or 50 KiB",
+      }),
+      truncated: Type.Boolean(),
+      fullOutputPath: Type.Optional(Type.String()),
+      exitCode: Type.Number(),
+    }),
     description: `Execute bash inside a disposable Gondolin VM. This chat's /workspace persists. When a canvas is bound, its /threejs/<canvasId>/ is also writable and persistent. Approved /skills are read-only. Combined output is limited to the last 2000 lines or 50KB; full output is saved under /workspace/.sumire-output. Default timeout: 300 seconds; maximum: 3600 seconds.`,
     replay: "unsafe",
     async execute(args, api, context) {
