@@ -33,7 +33,7 @@
     "@earendil-works/pi-coding-agent": "1.10.0",
     "@earendil-works/pi-durable": "1.10.0",
     "@narumitw/otter-cli": "0.5.1",
-    "typebox": "1.4.9"
+    "typebox": "1.4.10"
   },
   "devDependencies": {
     "@types/node": "26.6.12",

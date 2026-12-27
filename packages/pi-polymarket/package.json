@@ -43,7 +43,7 @@
   },
   "dependencies": {
     "@polymarket/client": "0.23.0",
-    "typebox": "1.4.9"
+    "typebox": "1.4.10"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",

@@ -58,7 +58,7 @@
     "just-bash": "3.6.5",
     "playwright": "1.66.0",
     "taiwan-exchange-rates": "0.2.1",
-    "typebox": "1.4.9",
+    "typebox": "1.4.10",
     "zod": "4.6.7"
   },
   "optionalDependencies": {
