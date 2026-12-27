@@ -65,7 +65,7 @@
     "@narumitw/sumire-pi-gondolin": "0.1.0"
   },
   "devDependencies": {
-    "@earendil-works/gondolin": "0.14.0",
+    "@earendil-works/gondolin": "0.15.0",
     "@opentelemetry/sdk-trace": "2.12.1",
     "@types/node": "26.6.12",
     "tsx": "4.23.16",
