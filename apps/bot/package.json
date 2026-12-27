@@ -56,7 +56,7 @@
     "@simplewebauthn/server": "14.2.0",
     "grammy": "1.48.0",
     "just-bash": "3.6.5",
-    "playwright": "1.66.0",
+    "playwright": "1.66.1",
     "taiwan-exchange-rates": "0.2.1",
     "typebox": "1.4.9",
     "zod": "4.6.7"
