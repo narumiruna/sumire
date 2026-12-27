@@ -29,7 +29,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@earendil-works/gondolin": "0.14.0",
+    "@earendil-works/gondolin": "0.15.0",
     "@earendil-works/pi-coding-agent": "1.12.0",
     "@earendil-works/pi-durable": "1.12.0",
     "@narumitw/otter-cli": "0.5.1",
