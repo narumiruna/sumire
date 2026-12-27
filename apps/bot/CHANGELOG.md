@@ -1,5 +1,17 @@
 # @narumitw/sumire
 
+## 0.29.0
+
+### Minor Changes
+
+- [#441](https://github.com/narumiruna/sumire/pull/441) [`6023bb0`](https://github.com/narumiruna/sumire/commit/6023bb0231cc9b0de9865b10ee3b54f918ce1ed4) Thanks [@narumiruna](https://github.com/narumiruna)! - Add 開啟 and 下載 buttons to Telegram links for Three.js canvases and published projects. The downloaded HTML loads assets from the current public version and requires a network connection.
+
+### Patch Changes
+
+- [#439](https://github.com/narumiruna/sumire/pull/439) [`385dd93`](https://github.com/narumiruna/sumire/commit/385dd939421b87dfe98924582e957bafa2dd3573) Thanks [@narumiruna](https://github.com/narumiruna)! - Remove per-creator and installation-wide count limits for Three.js projects and live canvases. Standalone draft and file size limits still apply.
+
+- [#442](https://github.com/narumiruna/sumire/pull/442) [`032a3d2`](https://github.com/narumiruna/sumire/commit/032a3d2901e4cfb3531d45d4c18f85f2b1516f22) Thanks [@narumiruna](https://github.com/narumiruna)! - Make WebUI navigation and mobile chat actions easier to find. Preview permission changes and repeated schedules, clarify setup and recovery steps, and use local dates in the audit log. Match issue actions to the interface language and expose scene publication and camera controls.
+
 ## 0.28.0
 
 ### Minor Changes
