@@ -37,7 +37,7 @@ sequenceDiagram
     Chat-->>Host: Settled answer and checkpoint
 ```
 
-A passing run checks independent positive and negative chat IDs, a reply fork from an earlier answer, duplicate submissions, a busy conversation and targeted cancellation. It then disconnects the observer and sends `SIGKILL` to **only the test agent** mid-answer. After restart the host must see the next completion request before it contacts the chat. The six completed tool calls must stay at six. A repeated model request is expected; this does not prove exactly-once execution of arbitrary tools.
+A passing run checks independent positive and negative chat IDs, a reply fork from an earlier answer, duplicate submissions, a busy conversation and targeted cancellation. It then disconnects the observer and sends `SIGKILL` to **only the test agent** mid-answer. The runner replaces that container and checks that a new one is running with the same state volume. The host stays up and must see the next completion request before it contacts the chat. The six completed tool calls must stay at six. A repeated model request is expected; this does not prove exactly-once execution of arbitrary tools.
 
 The runner removes its own containers, volume and temporary files on normal completion or test failure. If the runner itself is killed, use `docker compose ls -a` to identify the exact `sumire-probe-…` project. Check its config path and remove only that project's resources and private temporary directory. Never use the root bot project for cleanup.
 
