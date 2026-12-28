@@ -94,6 +94,8 @@ Sumire explicitly requests QEMU for every coding-tool VM. The SDK's `GONDOLIN_VM
 
 Docker builds a guest image from `packages/pi-gondolin/resources/image.json`, using the SDK-matched sandbox helpers and Alpine 3.23.7. It includes Bash, Node/npm, Python/uv, curl, Git, GitHub CLI, ripgrep, file utilities, ffmpeg, and the root-lockfile's Otter CLI with its license. On ARM64, the build extracts the raw Linux Image from Alpine's EFI zboot kernel and updates the Gondolin manifest before packaging. Without this step, QEMU 7.2 direct boot never reaches guest readiness. The x86-64 kernel is unchanged.
 
+The Docker build also includes elan, Lean 4, and Lake in the coding VM. The guest mounts a compressed, read-only copy of the default Lean toolchain from its own disk. No host toolchain directory is mounted. Changes to elan settings or installed toolchains last only for that VM. The standalone guest build below does not bundle Lean.
+
 The trusted container includes architecture-matched QEMU, `qemu-img`, and the required iPXE device ROMs; it does not receive a privileged flag or Docker socket. Guest assets are copied into `/opt/gondolin/guest`, the fixed path the bot uses. A separate cache volume stores Gondolin image metadata and its private TLS CA, never mounted in the guest.
 
 Docker initializes new `gondolin-cache` volumes from the image's `app`-owned `/app/.cache/gondolin` directory. If an existing volume has a root-owned cache directory and Gondolin reports `EACCES` when creating `ssl`, repair the directory from the repository root. This preserves the volume and does not restart the bot.
@@ -144,7 +146,7 @@ docker run --rm --init --network none \
   --entrypoint node sumire:local /app/apps/bot/scripts/check-gondolin.mjs
 ```
 
-For a local guest build, run `node apps/bot/scripts/check-gondolin.mjs ./gondolin-guest` after building the bot. This check exercises guest commands and bundled tools, read/write symlink denial, workspace persistence, and fresh rootfs state.
+For a local guest build, run `node apps/bot/scripts/check-gondolin.mjs ./gondolin-guest` after building the bot. This check exercises guest commands and bundled tools, read/write symlink denial, workspace persistence, and fresh rootfs state. With the Docker image and no directory argument, it also checks a Lean example through Lake.
 
 On 2026-11-27, the full ARM64 Docker image built successfully and passed this check on OrbStack using QEMU 7.2.22 TCG and the deployment seccomp profile.
 

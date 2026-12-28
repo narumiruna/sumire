@@ -43,6 +43,21 @@ try {
     await assert.rejects(vm.fs.writeFile("/workspace/escape", "changed", { signal }))
     assert.equal(await readFile(path.join(directory, "outside"), "utf8"), "private smoke fixture")
   })
+  // Standalone guest builds do not include the Docker toolchain.
+  if (!namedImage) {
+    await sandbox.run("bash", undefined, 300, async (vm, signal) => {
+      const result = await vm.exec(
+        [
+          "/bin/bash",
+          "-lc",
+          "set -e; elan --version; lean --version; lake --version; echo 'example : 1 + 1 = 2 := rfl' | lake env lean --stdin",
+        ],
+        { cwd: "/workspace", signal },
+      )
+      assert.equal(result.exitCode, 0, result.stderr.trim())
+      console.log(result.stdout.trim())
+    })
+  }
   await sandbox.run("read", undefined, 90, async (vm, signal) => {
     assert.equal(
       await vm.fs.readFile("/workspace/retained", { encoding: "utf8", signal }),

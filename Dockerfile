@@ -1,16 +1,35 @@
 # syntax=docker/dockerfile:1
 
-# Match the libcurl release pinned by impers 0.1.6; verify each platform's archive.
-FROM node:26.15.1-bookworm-slim AS curl-impersonate
+FROM node:26.15.1-bookworm-slim AS download-tools
 
 ARG TARGETARCH
 RUN rm -f /etc/apt/apt.conf.d/docker-clean
 RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
     apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl
+    && apt-get install -y --no-install-recommends ca-certificates curl zstd
+
+# Match the libcurl release pinned by impers 0.1.6; verify each platform's archive.
+FROM download-tools AS curl-impersonate
 RUN --mount=type=bind,source=scripts/install-curl-impersonate.sh,target=/tmp/install-curl-impersonate.sh \
     sh /tmp/install-curl-impersonate.sh
+
+FROM download-tools AS lean
+RUN --mount=type=bind,source=scripts/install-lean.sh,target=/tmp/install-lean.sh \
+    sh /tmp/install-lean.sh
+
+# /workdir is a volume. Keep elan outside it, including for shells with a filtered environment.
+RUN mkdir /lean-bin && for tool in /opt/elan/bin/*; do \
+      printf '#!/bin/sh\nELAN_HOME=/opt/elan exec %s "$@"\n' "$tool" > "/lean-bin/${tool##*/}"; \
+    done && chmod 0755 /lean-bin/*
+
+# Keep a compressed copy inside the disposable VM instead of mounting host files.
+FROM lean AS lean-guest
+RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends squashfs-tools
+RUN --mount=type=bind,source=packages/pi-gondolin/resources/package-lean.sh,target=/tmp/package-lean.sh \
+    sh /tmp/package-lean.sh
 
 FROM node:26.15.1-bookworm-slim AS dependencies
 
@@ -189,7 +208,9 @@ RUN --network=none node --input-type=module -e "await import('/app/apps/bot/dist
 FROM dependencies AS gondolin-image
 ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates cpio lz4 e2fsprogs
-COPY packages/pi-gondolin/resources/image.json packages/pi-gondolin/resources/otter packages/pi-gondolin/resources/
+COPY packages/pi-gondolin/resources/image.json packages/pi-gondolin/resources/init-lean.sh packages/pi-gondolin/resources/
+COPY packages/pi-gondolin/resources/rootfs/ packages/pi-gondolin/resources/rootfs/
+COPY --from=lean-guest /lean-guest/ packages/pi-gondolin/resources/rootfs/
 RUN case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1 ;; esac \
     && node node_modules/@earendil-works/gondolin/dist/bin/gondolin.js build \
       --arch "$arch" --config packages/pi-gondolin/resources/image.json --output /gondolin-guest
@@ -315,6 +336,9 @@ RUN groupadd --system app \
 
 COPY --from=browser-download --chown=app:app /ms-playwright /ms-playwright
 COPY --from=audio-dependencies /opt/audio /opt/audio
+COPY --link --from=lean /opt/lean /opt/lean
+COPY --from=lean --chown=app:app /opt/elan /opt/elan
+COPY --from=lean /lean-bin/ /usr/local/bin/
 COPY --from=runtime-application --chown=app:app /app /app
 
 ENV NODE_ENV=production
@@ -348,6 +372,10 @@ RUN --network=none node /app/apps/bot/scripts/check-url-failures.mjs
 
 # Fail the build if Git, GitHub CLI, or SSH tools are unavailable to the bot user.
 RUN --network=none git --version && gh --version && ssh -V && command -v ssh-keygen
+
+# Exercise the default Lean 4 toolchain through both elan and Lake without downloading anything.
+RUN --network=none elan --version && lean --version && lake --version \
+    && printf 'example : 1 + 1 = 2 := rfl\n' | lake env lean --stdin
 
 # BuildKit skips the QEMU packages and all guest stages for this target.
 FROM runtime-base AS runtime-native
