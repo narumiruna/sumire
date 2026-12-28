@@ -1,5 +1,11 @@
 # @narumitw/sumire
 
+## 0.30.0
+
+### Minor Changes
+
+- [#457](https://github.com/narumiruna/sumire/pull/457) [`ae8fc15`](https://github.com/narumiruna/sumire/commit/ae8fc1509d7a1d275e7f33a24c5b9cb457af3ef1) Thanks [@narumiruna](https://github.com/narumiruna)! - Bundle Lean 4, elan, and Lake for offline use in Docker and the QEMU coding VM.
+
 ## 0.29.1
 
 ### Patch Changes
