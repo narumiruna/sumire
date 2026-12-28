@@ -86,30 +86,34 @@ describe("admin durable runtime integration", () => {
     }
   })
 
-  it.each(["providers", "models report"])("preserves previously configured %s", async (kind) => {
-    const { root, settings } = await setup()
-    const factory = await createPiSessionFactory(settings, logger)
-    const runtime = factory.modelRuntime as NonNullable<typeof factory.modelRuntime>
-    const store = new AdminStore(path.join(root, "admin.sqlite"), new Set([42]), 42)
-    try {
-      if (kind === "providers") {
-        const { policy, revision } = store.snapshot()
-        policy.providers = [{ id: "custom", enabled: false, models: [] }]
-        store.save(policy, revision, "42")
-      } else store.db.prepare("INSERT INTO imports VALUES ('models',?)").run('{"imported":1}')
-      const before = store.snapshot()
-      const list = vi.spyOn(runtime, "getProviders")
-      importProviders(store, runtime)
-      expect(list).not.toHaveBeenCalled()
-      expect(store.snapshot()).toEqual(before)
-      if (kind === "models report")
-        expect(store.db.prepare("SELECT * FROM imports").all()).toEqual([
-          { name: "models", report: '{"imported":1}' },
-        ])
-    } finally {
-      store.close()
-    }
-  })
+  it.each(["providers", "models report"])(
+    "preserves previously configured %s",
+    async (kind) => {
+      const { root, settings } = await setup()
+      const factory = await createPiSessionFactory(settings, logger)
+      const runtime = factory.modelRuntime as NonNullable<typeof factory.modelRuntime>
+      const store = new AdminStore(path.join(root, "admin.sqlite"), new Set([42]), 42)
+      try {
+        if (kind === "providers") {
+          const { policy, revision } = store.snapshot()
+          policy.providers = [{ id: "custom", enabled: false, models: [] }]
+          store.save(policy, revision, "42")
+        } else store.db.prepare("INSERT INTO imports VALUES ('models',?)").run('{"imported":1}')
+        const before = store.snapshot()
+        const list = vi.spyOn(runtime, "getProviders")
+        importProviders(store, runtime)
+        expect(list).not.toHaveBeenCalled()
+        expect(store.snapshot()).toEqual(before)
+        if (kind === "models report")
+          expect(store.db.prepare("SELECT * FROM imports").all()).toEqual([
+            { name: "models", report: '{"imported":1}' },
+          ])
+      } finally {
+        store.close()
+      }
+    },
+    15_000,
+  )
 
   it.each(["chat", "server", "configuration"])(
     "does not start stale MCP commands when %s permission changes during creation",

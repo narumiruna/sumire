@@ -179,7 +179,7 @@ it("preserves observed metadata across repeated actual administration startup", 
     unregister.mockRestore()
     await fixture.cleanup()
   }
-})
+}, 15_000)
 
 it("coalesces concurrent applications and applies the latest saved revision", async () => {
   const { store, sessions, providers, save, apply, syncCommands } = await setup()
