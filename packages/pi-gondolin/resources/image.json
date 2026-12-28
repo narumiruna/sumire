@@ -30,10 +30,11 @@
     "krunfwVersion": "v5.2.1"
   },
   "rootfs": { "label": "sumire-sandbox" },
+  "init": { "rootfsInitExtra": "init-lean.sh" },
   "postBuild": {
     "copy": [
       { "src": "../../../node_modules/@narumitw/otter-cli", "dest": "/opt/otter" },
-      { "src": "otter", "dest": "/usr/local/bin/otter" }
+      { "src": "rootfs", "dest": "/" }
     ]
   }
 }

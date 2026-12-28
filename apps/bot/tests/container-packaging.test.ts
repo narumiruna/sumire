@@ -100,6 +100,24 @@ describe("container application packaging", () => {
     )
   })
 
+  it("checks Lean 4, elan and Lake offline in the shared runtime and the coding VM", async () => {
+    const dockerfile = await readFile(dockerfileUrl, "utf8")
+    const runtime = dockerfile.split(" AS runtime-base\n")[1]?.split("\nFROM ")[0]
+    const botUser = runtime?.split("\nUSER app\n")[1]
+    expect(botUser).toContain(
+      "RUN --network=none elan --version && lean --version && lake --version",
+    )
+    expect(botUser).toContain("lake env lean --stdin")
+
+    const guest = dockerfile.split(" AS gondolin-image\n")[1]?.split("\nFROM ")[0]
+    expect(guest).toContain(
+      "COPY --from=lean-guest /lean-guest/ packages/pi-gondolin/resources/rootfs/",
+    )
+    const check = await readFile(new URL("../scripts/check-gondolin.mjs", import.meta.url), "utf8")
+    expect(check).toContain("elan --version; lean --version; lake --version")
+    expect(check).toContain("lake env lean --stdin")
+  })
+
   it("installs YouTube JavaScript dependencies and checks them offline as the bot user", async () => {
     const dockerfile = await readFile(dockerfileUrl, "utf8")
     const audio = dockerfile.split(" AS audio-dependencies\n")[1]?.split("\nFROM ")[0]
