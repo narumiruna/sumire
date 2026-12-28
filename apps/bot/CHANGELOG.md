@@ -1,5 +1,11 @@
 # @narumitw/sumire
 
+## 0.29.1
+
+### Patch Changes
+
+- [#454](https://github.com/narumiruna/sumire/pull/454) [`5649eeb`](https://github.com/narumiruna/sumire/commit/5649eebe0997ce40d0631f2e8ffeb9451f0433f2) Thanks [@narumiruna](https://github.com/narumiruna)! - Update Pi to 1.12, align OpenTelemetry with Logfire, and patch the HTML parsing and HTTP dependencies.
+
 ## 0.29.0
 
 ### Minor Changes
